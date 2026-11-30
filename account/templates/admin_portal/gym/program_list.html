@@ -32,6 +32,7 @@
                             {% if program.end_date %} — {% trans 'پایان' %}: {{ program.end_date|date:"Y/m/d" }}{% endif %}
                             — {% if program.requires_payment %}{% blocktrans with price=program.price %}پولی، {{ price }} تومان{% endblocktrans %}{% else %}{% trans 'رایگان' %}{% endif %}
                         </p>
+                        {% if program.generation_seed %}<small>{% trans 'بذر تولید' %}: <code dir="ltr">{{ program.generation_seed }}</code></small>{% endif %}
                     </div>
                     <span class="admin-program-status {% if program.is_published %}is-published{% endif %}">
                         {% if program.is_published %}{% trans 'نمایش برای کاربر' %}{% else %}{% trans 'پیش‌نویس' %}{% endif %}
@@ -59,6 +60,10 @@
                 {% endif %}
                 <div class="admin-program-card__actions">
                     <a href="{% url 'register:admin_program_edit' target_user.id program.pk %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'ویرایش' %}</a>
+                    <form method="post" action="{% url 'register:admin_program_copy' target_user.id program.pk %}">
+                        {% csrf_token %}
+                        <button type="submit" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'کپی برنامه' %}</button>
+                    </form>
                     <a
                         href="{% url 'register:admin_program_pdf' target_user.id program.pk %}"
                         class="admin-secondary-btn admin-secondary-btn--small admin-program-pdf-download"

@@ -32,7 +32,7 @@ class RolePortalTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.admin = User.objects.create_user(
-            fullname="Role Admin", phone="09122000001", password="test-pass-123", is_admin=True
+            fullname="Role Admin", phone="09122000001", password="test-pass-123", is_admin=True, is_superuser=True
         )
         cls.coach = User.objects.create_user(
             fullname="Role Coach", phone="09122000002", password="test-pass-123", is_coach=True
@@ -267,7 +267,7 @@ class RoleApiTests(ApiTestCase):
     def setUp(self):
         super().setUp()
         self.admin = User.objects.create_user(
-            fullname="api-role-admin", phone="09120000401", password="StrongPass123", is_admin=True
+            fullname="api-role-admin", phone="09120000401", password="StrongPass123", is_admin=True, is_superuser=True
         )
         self.coach = User.objects.create_user(
             fullname="api-role-coach", phone="09120000402", password="StrongPass123", is_coach=True

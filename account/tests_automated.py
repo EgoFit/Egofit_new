@@ -41,13 +41,13 @@ class UserModelTests(TestCase):
             fullname="مدیر مجوز",
             phone="09120000105",
             password="StrongPass123",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
         )
         inactive_admin = User.objects.create_user(
             fullname="مدیر غیرفعال",
             phone="09120000106",
             password="StrongPass123",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
             is_active=False,
         )
 
@@ -156,7 +156,7 @@ class ViewPermissionTests(TestCase):
             fullname="مدیر سامانه",
             phone="09120000103",
             password="StrongPass123",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
         )
 
     def test_anonymous_user_is_redirected_from_profile(self):

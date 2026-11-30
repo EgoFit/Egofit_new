@@ -21,6 +21,18 @@ from account.domain.exercise_goals import (
     goal_lookup_aliases,
     training_goal_for_program_goal,
 )
+from account.domain.automatic_program_rules import (
+    AGONIST_ANTAGONIST_PAIRS,
+    FULL_BODY_PART_ORDER,
+    MAX_MOVEMENTS_PER_SESSION,
+    MIN_MOVEMENTS_PER_SESSION,
+    SPLIT_DAY_PARTS,
+    agonist_antagonist_week_schedule,
+    effective_importance,
+    fixed_method_prescription,
+    movement_count_from_weekly_volume,
+    session_count_error,
+)
 from account.domain.workout_prescriptions import (
     is_valid_repetition_prescription,
     parse_set_prescription,
@@ -30,10 +42,10 @@ from account.models import (
     CardioExercise,
     CorrectiveExercise,
     Exercise,
+    ExerciseBodyPart,
     ExerciseDifficultyLevel,
     ExerciseStrengthEstimate,
     ExerciseMovementType,
-    ExerciseSecondaryMovementType,
     ExerciseSetType,
     ExerciseRepetitionType,
     ExerciseRestType,
@@ -46,10 +58,12 @@ from account.models import (
     ProgramTemplate,
     WorkoutSession,
     WorkoutSetResult,
+    WorkoutProgram,
     WorkoutProgramDay,
     TrainingGoal,
 )
 from account.utils import normalize_digits
+from account.services.exercise_pressure_service import ExercisePressureService
 from account.services.training_adherence_service import TrainingAdherenceService
 
 
@@ -62,7 +76,7 @@ class AutomaticProgramService:
     validated with ``account.tests_gym_programs``.
     """
 
-    ALGORITHM_VERSION = "2026.11.19.1"
+    ALGORITHM_VERSION = "2026.11.30.1"
     SET_MATCHED_REPETITION_METHODS = frozenset({
         ExerciseTrainingMethod.PYRAMID,
         ExerciseTrainingMethod.REVERSE_PYRAMID,
@@ -74,25 +88,35 @@ class AutomaticProgramService:
         0: (
             "beginner",
             "novice",
-            "basic",
             "مبتدی",
+        ),
+        1: (
+            "elementary",
+            "basic",
+            "مقدماتی",
             "ابتدایی",
             "آسان",
         ),
-        1: (
+        2: (
             "intermediate",
             "medium",
             "moderate",
             "متوسط",
             "میانی",
         ),
-        2: (
+        3: (
             "advanced",
             "difficult",
-            "hard",
-            "expert",
             "پیشرفته",
             "دشوار",
+        ),
+        4: (
+            "highly advanced",
+            "very advanced",
+            "expert",
+            "hard",
+            "بسیار پیشرفته",
+            "خیلی پیشرفته",
             "سخت",
         ),
     }
@@ -119,32 +143,51 @@ class AutomaticProgramService:
         "upper_back": ("upper back", "بخش بالایی پشت"),
         "biceps": ("biceps", "bicep", "جلو بازو"),
     }
-    FULL_BODY_SECTION_ORDER = (
-        "legs",
-        "glutes",
-        "calves",
-        "chest",
-        "upper_back",
-        "shoulders",
-        "lower_back",
-        "biceps",
-        "triceps",
-        "lumbar",
-        "abs",
-    )
+    FULL_BODY_SECTION_ORDER = FULL_BODY_PART_ORDER
+    BODY_PART_KEY_ALIASES = {
+        "chest": ("Chest", "سینه"),
+        "upper_back": ("Upper Back", "بخش بالایی پشت"),
+        "lower_back": ("Lower Back", "بخش پایینی پشت"),
+        "shoulders": ("Shoulders", "سرشانه"),
+        "arms": ("Arms", "بازو"),
+        "biceps": ("Biceps", "جلو بازو"),
+        "triceps": ("Triceps", "پشت بازو"),
+        "forearm": ("Wrist and Forearm", "مچ و ساعد"),
+        "legs": ("Legs", "بخش پا"),
+        "quadriceps": ("Quadriceps", "جلو ران"),
+        "hamstrings": ("Hamstrings", "پشت ران"),
+        "adductors": ("Inner Thigh", "داخل ران"),
+        "abductors": ("Outer Thigh", "خارج ران"),
+        "glutes": ("Glutes", "سرینی"),
+        "calves": ("Calves", "ساق"),
+        "tibialis_anterior": ("Tibialis Anterior", "جلو ساق"),
+        "abs": ("Abdomen", "شکم"),
+        "lumbar": ("Lumbar", "کمر"),
+        "lats": ("Latissimus", "زیربغل"),
+        "lower_traps": ("Lower Trapezius", "بخش پایینی ذوزنقه"),
+    }
     PATTERN_ALIASES = {
         "push": ("push", "هل دادن", "هل‌دادن"),
         "pull": ("pull", "کشیدن"),
         "legs": ("legs", "leg", "پا"),
+        "arms": ("arms", "arm", "بازو"),
         "core": ("core", "central", "مرکزی بدن"),
     }
     METHOD_NOTES = {
-        ExerciseTrainingMethod.PYRAMID: "هر ست وزنه سنگین و سپس برعکس رفتار کنید.",
-        ExerciseTrainingMethod.REVERSE_PYRAMID: "هر ست وزنه سبک به سنگین پیش برود و سپس برعکس رفتار کنید.",
-        ExerciseTrainingMethod.TWENTY_ONE_REPS: "21 Reps: ۷ تکرار نیمه پایین + ۷ تکرار نیمه بالا + ۷ تکرار کامل.",
-        ExerciseTrainingMethod.DROP_SET: "هر ست اول تکرار کمتر و بعد با سبک کردن وزنه تکرار بعدی بلافاصله اجرا شود.",
-        ExerciseTrainingMethod.LOW_TO_HIGH: "Low To High: بار را از سبک به سنگین افزایش دهید؛ تکرارها نزولی باشند.",
-        ExerciseTrainingMethod.HIGH_TO_LOW: "High To Low: بار را از سنگین به سبک کاهش دهید؛ تکرارها صعودی باشند.",
+        ExerciseTrainingMethod.PYRAMID: "Pyramid: وزنه از سبک به سنگین و سپس دوباره از سنگین به سبک تغییر کند.",
+        ExerciseTrainingMethod.REVERSE_PYRAMID: "Reverse Pyramid: وزنه از سنگین به سبک و سپس دوباره از سبک به سنگین تغییر کند.",
+        ExerciseTrainingMethod.TWENTY_ONE_REPS: "21 Reps: ۷ تکرار دامنه کامل، ۷ تکرار نیمه پایین و ۷ تکرار نیمه بالا.",
+        ExerciseTrainingMethod.DROP_SET: "تکرار تعیین‌شده را انجام دهید، وزنه را سبک کنید و تکرار تعیین‌شده را ادامه دهید.",
+        ExerciseTrainingMethod.LOW_TO_HIGH: "Low To High: وزنه از سبک به سنگین افزایش یابد و تکرارها از زیاد به کم باشد.",
+        ExerciseTrainingMethod.HIGH_TO_LOW: "High To Low: وزنه از سنگین به سبک کاهش یابد و تکرارها از کم به زیاد باشد.",
+        ExerciseTrainingMethod.TRISET: "Triset: این حرکت را همراه دو حرکت بعدی، پشت سر هم و بدون وقفهٔ طولانی اجرا کنید.",
+        ExerciseTrainingMethod.SUPER_SET: "Super-Set: این حرکت را همراه حرکت دوم، پشت سر هم اجرا کنید.",
+        ExerciseTrainingMethod.GVT: "GVT: وزنه‌ای انتخاب کنید که تکرارهای تعیین‌شده را با فرم صحیح کامل کنید.",
+        ExerciseTrainingMethod.FST_7: "FST-7: ۷ ست با ۳۰ ثانیه استراحت بین ست‌ها اجرا شود.",
+        ExerciseTrainingMethod.EXPRESS_CIRCUITS: "Express Circuits: حرکت بعدی را با حداقل استراحت آغاز کنید.",
+        ExerciseTrainingMethod.SUPER_SLOW: "حرکت را آهسته، ۵ تا ۱۰ ثانیه در فاز مثبت و ۵ تا ۱۰ ثانیه در فاز منفی اجرا کنید.",
+        ExerciseTrainingMethod.NEGATIVE: "بخش مثبت حرکت با یار کمکی انجام شود و بخش منفی به‌صورت کنترل‌شده ۵ ثانیه طول بکشد.",
+        ExerciseTrainingMethod.REST_PAUSE: "پس از ناتوانی، ۱۵ ثانیه استراحت کنید و دوباره تا ناتوانی اجرا کنید؛ این کار را سه بار تکرار کنید.",
     }
 
     @classmethod
@@ -155,159 +198,273 @@ class AutomaticProgramService:
         sessions: int,
         current_targets: Sequence[dict[str, Any]] | None = None,
         selected_ids: Sequence[int] | None = None,
+        seed: str | int | None = None,
     ) -> tuple[list[dict[str, Any]], list[str]]:
         session_count = int(sessions)
+        if message := session_count_error(program_type, session_count):
+            raise ValidationError(_(message))
         if program_type == "normal":
             targets = list(current_targets or [])[:session_count]
             while len(targets) < session_count:
                 targets.append({"name": f"روز {len(targets) + 1}", "targets": [], "patterns": []})
             return targets, sorted(
                 {
-                    str(entry.get("movement_type"))
+                    str(entry.get("muscle"))
                     for session in targets
                     for entry in session.get("targets", [])
-                    if entry.get("movement_type")
+                    if entry.get("muscle")
                 }
             )
 
-        if program_type == "split" and session_count not in {3, 4, 5, 6}:
-            raise ValidationError(_("Split فقط برای ۳ تا ۶ جلسه در هفته قالب آماده دارد."))
-        if program_type == "push_pull_legs" and session_count not in {3, 6}:
-            raise ValidationError(_("Push/Pull/Leg برای ۳ یا ۶ جلسه در هفته قابل استفاده است."))
-
-        split_presets = {
-            3: [
-                ("سینه، سرشانه و پشت بازو", {"chest": 3, "shoulders": 3, "triceps": 2}),
-                ("پا، باسن، ساق، شکم و کمر", {"legs": 3, "glutes": 1, "calves": 1, "abs": 1, "lumbar": 1}),
-                ("پشت و جلو بازو", {"upper_back": 3, "lower_back": 3, "biceps": 2}),
-            ],
-            4: [
-                ("سینه و پشت بازو", {"chest": 4, "triceps": 3, "abs": 1}),
-                ("پشت و جلو بازو", {"lower_back": 4, "biceps": 3, "lumbar": 1}),
-                ("پا", {"legs": 4, "glutes": 1, "calves": 1, "abs": 1}),
-                ("سرشانه و پشت", {"shoulders": 4, "upper_back": 3, "lumbar": 1}),
-            ],
-            5: [
-                ("سینه و پشت بازو", {"chest": 5, "triceps": 2}),
-                ("پشت و جلو بازو", {"lower_back": 5, "biceps": 2}),
-                ("پا", {"legs": 5, "glutes": 1, "calves": 2}),
-                ("سرشانه، پشت بازو و شکم", {"shoulders": 5, "triceps": 1, "abs": 2}),
-                ("پشت، جلو بازو و کمر", {"upper_back": 5, "biceps": 1, "lumbar": 2}),
-            ],
-            6: [
-                ("سینه و شکم", {"chest": 6, "abs": 2}),
-                ("پشت و کمر", {"lower_back": 6, "lumbar": 2}),
-                ("پا", {"legs": 5, "glutes": 2, "calves": 2}),
-                ("سرشانه و شکم", {"shoulders": 6, "abs": 2}),
-                ("پشت و کمر", {"upper_back": 6, "lumbar": 2}),
-                ("بازو", {"biceps": 4, "triceps": 4}),
-            ],
-        }
-
         if program_type == "split":
             days = [
-                cls._section_target_day(name, counts)
-                for name, counts in split_presets[session_count]
+                cls._body_part_target_day(
+                    f"Split {index + 1}",
+                    body_part_keys,
+                )
+                for index, body_part_keys in enumerate(SPLIT_DAY_PARTS[session_count])
             ]
         elif program_type == "full_body":
-            sections = ExerciseSecondaryMovementType.objects.filter(
-                exercises__isnull=False
-            ).distinct().order_by("pk")
-            ordered_sections = []
-            used_section_ids = set()
-            for section_key in cls.FULL_BODY_SECTION_ORDER:
-                aliases = tuple(cls._normalized_label(value) for value in cls.SECTION_ALIASES[section_key])
-                section = next(
-                    (
-                        candidate
-                        for candidate in sections
-                        if candidate.pk not in used_section_ids
-                        and any(
-                            alias and any(alias == label or (len(alias) > 4 and alias in label) for label in (
-                                cls._normalized_label(candidate.name),
-                                cls._normalized_label(candidate.name_en),
-                            ))
-                            for alias in aliases
-                        )
-                    ),
-                    None,
-                )
-                if section is not None:
-                    ordered_sections.append(section)
-                    used_section_ids.add(section.pk)
+            full_body_targets = cls._body_part_target_day(
+                "تمام بدن",
+                cls.FULL_BODY_SECTION_ORDER,
+            )
+            if not full_body_targets["body_parts"]:
+                raise ValidationError(_("برای Full Body بخش‌های هدف دارای حرکت پیدا نشدند."))
             days = [
                 {
+                    **full_body_targets,
                     "name": f"تمام بدن — روز {index + 1}",
-                    "targets": [
-                        {"movement_type": str(section.pk), "count": 1}
-                        for section in ordered_sections
-                    ],
-                    "patterns": [],
+                    "body_parts": [dict(entry) for entry in full_body_targets["body_parts"]],
                 }
                 for index in range(session_count)
             ]
-            if not days or not days[0]["targets"]:
-                raise ValidationError(_("برای Full Body بخش‌های هدف دارای حرکت پیدا نشدند."))
         elif program_type == "push_pull":
             days = []
             for index in range(session_count):
-                push = index % 2 == 0
-                pattern_key = "push" if push else "pull"
+                is_push_day = index % 2 == 0
+                pattern_key = "push" if is_push_day else "pull"
                 days.append(
                     cls._pattern_target_day(
-                        "Push" if push else "Pull",
-                        {pattern_key: 6, "legs": 2, "core": 1},
+                        "Push" if is_push_day else "Pull",
+                        {"legs": 2, pattern_key: 4, "arms": 1, "core": 1},
                     )
                 )
         elif program_type == "push_pull_legs":
-            base_days = [
-                cls._pattern_target_day(
-                    "Push",
-                    {"push": 6},
-                    section_counts={"abs": 2},
-                ),
-                cls._pattern_target_day(
-                    "Pull",
-                    {"pull": 6},
-                    section_counts={"abs": 2},
-                ),
-                cls._section_target_day(
-                    "پا و کمر",
-                    {"legs": 4, "glutes": 1, "calves": 2, "lumbar": 2},
-                ),
-            ]
-            if session_count == 6:
+            if session_count == 3:
                 days = [
-                    {
-                        **day,
-                        "name": f"{day['name']} — چرخه {cycle}",
-                        "targets": [dict(target) for target in day["targets"]],
-                        "patterns": [dict(pattern) for pattern in day["patterns"]],
-                    }
-                    for cycle in (1, 2)
-                    for day in base_days
+                    cls._pattern_target_day("کشیدن، بازو و مرکز بدن", {"pull": 4, "arms": 2, "core": 1}),
+                    cls._pattern_target_day("پا و مرکز بدن", {"legs": 5, "core": 1}),
+                    cls._pattern_target_day("هل دادن، بازو و مرکز بدن", {"push": 4, "arms": 2, "core": 1}),
                 ]
             else:
-                days = base_days
+                days = [
+                    cls._pattern_target_day("کشیدن", {"pull": 6}),
+                    cls._pattern_target_day("پا و مرکز بدن", {"legs": 5, "core": 2}),
+                    cls._pattern_target_day("هل دادن", {"push": 6}),
+                    cls._pattern_target_day("بازو", {"arms": 6}),
+                ]
+        elif program_type == WorkoutProgram.ProgramType.PUSH_LEG_PULL_LEG:
+            days = [
+                cls._pattern_target_day("کشیدن و بازو", {"pull": 5, "arms": 2}),
+                cls._pattern_target_day("پا و مرکز بدن", {"legs": 5, "core": 2}),
+                cls._pattern_target_day("هل دادن و بازو", {"push": 5, "arms": 2}),
+                cls._pattern_target_day("پا و مرکز بدن", {"legs": 5, "core": 2}),
+            ]
+        elif program_type == WorkoutProgram.ProgramType.AGONIST_ANTAGONIST:
+            weekly_schedule, omitted_pair_indexes = agonist_antagonist_week_schedule(
+                session_count,
+                seed=seed,
+            )
+            days = [
+                cls._agonist_antagonist_target_day(
+                    f"Agonist/Antagonist {index + 1}",
+                    pair_indexes,
+                )
+                for index, pair_indexes in enumerate(weekly_schedule)
+            ]
+            omitted_pairs = [
+                cls._agonist_pair_id(index)
+                for index in omitted_pair_indexes
+            ]
+            if days:
+                days[0]["omitted_agonist_pairs"] = omitted_pairs
+                days[0]["agonist_pair_rotation"] = cls._agonist_pair_rotation(seed)
         else:
             raise ValidationError(_("نوع برنامهٔ انتخاب‌شده پشتیبانی نمی‌شود."))
 
         selected_ids = sorted(
             {
-                entry["movement_type"]
+                entry["muscle"]
                 for day in days
                 for entry in day.get("targets", [])
+                if entry.get("muscle")
             },
             key=int,
         )
         return days, selected_ids
+
+    @staticmethod
+    def _agonist_pair_id(pair_index: int) -> str:
+        first, second = AGONIST_ANTAGONIST_PAIRS[pair_index]
+        return f"{first}:{second}"
+
+    @classmethod
+    def _agonist_pair_rotation(cls, seed: str | int | None) -> int:
+        value = str(seed or "")
+        if match := re.match(r"^aa([0-3])_", value):
+            return int(match.group(1))
+        if not value:
+            return 0
+        return int(hashlib.sha256(value.encode("utf-8")).hexdigest()[:8], 16) % 4
+
+    @classmethod
+    def _body_part_ids_for_key(cls, key: str) -> list[int]:
+        if key == "lats_lower_traps":
+            keys = ("lats", "lower_traps")
+        elif key == "glutes_abductors":
+            keys = ("glutes", "abductors")
+        else:
+            keys = (key,)
+        body_part_ids = []
+        body_parts = list(ExerciseBodyPart.objects.order_by("pk"))
+        for part_key in keys:
+            normalized_aliases = {
+                cls._normalized_label(alias)
+                for alias in cls.BODY_PART_KEY_ALIASES.get(part_key, ())
+            }
+            category = next(
+                (
+                    part for part in body_parts
+                    if cls._normalized_label(part.name) in normalized_aliases
+                    or cls._normalized_label(part.name_en) in normalized_aliases
+                ),
+                None,
+            )
+            if category and category.pk not in body_part_ids:
+                body_part_ids.append(category.pk)
+        return body_part_ids
+
+    @classmethod
+    def _agonist_antagonist_target_day(
+        cls,
+        name: str,
+        pair_indexes: Sequence[int],
+    ) -> dict[str, Any]:
+        body_parts = []
+        agonist_pairs = []
+        catalog_shortages = []
+        for pair_index in pair_indexes:
+            first_key, second_key = AGONIST_ANTAGONIST_PAIRS[pair_index]
+            first_ids = cls._body_part_ids_for_key(first_key)
+            second_ids = cls._body_part_ids_for_key(second_key)
+            pair_id = cls._agonist_pair_id(pair_index)
+            agonist_pairs.append(
+                {
+                    "id": pair_id,
+                    "first_body_parts": [str(value) for value in first_ids],
+                    "second_body_parts": [str(value) for value in second_ids],
+                    "first_key": first_key,
+                    "second_key": second_key,
+                    "catalog_missing_sides": [
+                        *([first_key] if not first_ids else []),
+                        *([second_key] if not second_ids else []),
+                    ],
+                }
+            )
+            for body_part_id in (*first_ids, *second_ids):
+                body_parts.append(
+                    {"body_part": str(body_part_id), "count": 1, "mode": "auto"}
+                )
+            missing_sides = []
+            if not first_ids:
+                missing_sides.append(first_key)
+            if not second_ids:
+                missing_sides.append(second_key)
+            if missing_sides:
+                catalog_shortages.append({"pair_id": pair_id, "missing_sides": missing_sides})
+        return {
+            "name": name,
+            "body_parts": body_parts,
+            "patterns": [],
+            "agonist_pairs": agonist_pairs,
+            "agonist_pair_indexes": list(pair_indexes),
+            "agonist_catalog_shortages": catalog_shortages,
+        }
+
+    @classmethod
+    def _body_part_target_day(
+        cls,
+        name: str,
+        body_part_keys: Sequence[str],
+    ) -> dict[str, Any]:
+        body_part_ids = []
+        for key in body_part_keys:
+            if key == "lats_lower_traps":
+                keys = ("lats", "lower_traps")
+            elif key == "glutes_abductors":
+                keys = ("glutes", "abductors")
+            else:
+                keys = (key,)
+            resolved = []
+            for part_key in keys:
+                aliases = cls.BODY_PART_KEY_ALIASES.get(part_key, ())
+                normalized_aliases = {cls._normalized_label(alias) for alias in aliases}
+                category = next(
+                    (
+                        part for part in ExerciseBodyPart.objects.order_by("pk")
+                        if cls._normalized_label(part.name) in normalized_aliases
+                        or cls._normalized_label(part.name_en) in normalized_aliases
+                    ),
+                    None,
+                )
+                if category:
+                    resolved.append(category.pk)
+            for body_part_id in resolved:
+                if body_part_id not in body_part_ids:
+                    body_part_ids.append(body_part_id)
+
+        if not body_part_ids:
+            raise ValidationError(
+                _("برای چیدمان «%(name)s» بخش بدن معتبر در کتابخانه پیدا نشد؛ ابتدا دسته‌بندی حرکات را تکمیل کنید.")
+                % {"name": name}
+            )
+        return {
+            "name": name,
+            "body_parts": [
+                {"body_part": str(body_part_id), "count": 1, "mode": "auto"}
+                for body_part_id in body_part_ids
+            ],
+            "patterns": [],
+        }
+
+    @staticmethod
+    def _priority_session_indexes(sessions: int, count: int) -> list[int]:
+        sessions, count = int(sessions), int(count)
+        if count <= 0 or sessions <= 0:
+            return []
+        if count == 2 and sessions == 4:
+            return [0, 2]
+        if count == 3 and sessions == 6:
+            return [1, 3, 5]
+        indexes = []
+        for index in range(count):
+            candidate = min(sessions - 1, int(((index + 0.5) * sessions / count)))
+            if candidate not in indexes:
+                indexes.append(candidate)
+        for candidate in range(sessions):
+            if len(indexes) >= min(count, sessions):
+                break
+            if candidate not in indexes:
+                indexes.append(candidate)
+        return sorted(indexes[:min(count, sessions)])
 
     @classmethod
     def _section_target_day(cls, name: str, counts: Mapping[str, int]) -> dict[str, Any]:
         targets = []
         for key, count in counts.items():
             section = cls._lookup_section(key)
-            targets.append({"movement_type": str(section.pk), "count": count})
+            targets.append({"muscle": str(section.pk), "count": count})
         return {"name": name, "targets": targets, "patterns": []}
 
     @classmethod
@@ -321,7 +478,7 @@ class AutomaticProgramService:
         targets = []
         for key, count in (section_counts or {}).items():
             section = cls._lookup_section(key)
-            targets.append({"movement_type": str(section.pk), "count": count})
+            targets.append({"muscle": str(section.pk), "count": count})
         patterns = []
         for key, count in pattern_counts.items():
             pattern = cls._lookup_pattern(key)
@@ -329,16 +486,17 @@ class AutomaticProgramService:
                 {
                     "movement_pattern": str(pattern.pk),
                     "count": count,
+                    "mode": "auto",
                     "label": pattern.name,
                 }
             )
         return {"name": name, "targets": targets, "patterns": patterns}
 
     @classmethod
-    def _lookup_section(cls, key: str) -> ExerciseSecondaryMovementType:
+    def _lookup_section(cls, key: str) -> Muscle:
         aliases = tuple(cls._normalized_label(value) for value in cls.SECTION_ALIASES[key])
-        candidates = ExerciseSecondaryMovementType.objects.filter(
-            exercises__isnull=False
+        candidates = Muscle.objects.filter(
+            primary_exercises__isnull=False
         ).distinct().order_by("pk")
         for section in candidates:
             labels = (
@@ -408,15 +566,20 @@ class AutomaticProgramService:
                     exercise.name,
                     exercise.primary_muscle_id,
                     exercise.body_part_id,
+                    exercise.body_part.parent_id if exercise.body_part_id and exercise.body_part.parent_id else None,
+                    exercise.body_part_needs_review,
                     exercise.joint_type_id,
                     exercise.power_type_id,
                     exercise.difficulty_level_id,
                     exercise.movement_type_id,
-                    exercise.secondary_movement_type_id,
+                    exercise.sport_type_id,
+                    exercise.importance_factor,
                     exercise.equipment_type_id,
                     str(exercise.equipment_type.load_increment_kg) if exercise.equipment_type_id else None,
                     tuple(sorted(item.pk for item in exercise.required_equipment_types.all())),
                     tuple(sorted(item.pk for item in exercise.excluded_abnormalities.all())),
+                    tuple(sorted(item.pk for item in exercise.discouraged_abnormalities.all())),
+                    tuple(sorted(item.pk for item in exercise.suitable_abnormalities.all())),
                 )
             )
         payload = json.dumps(rows, separators=(",", ":"), ensure_ascii=True)
@@ -441,9 +604,22 @@ class AutomaticProgramService:
             reasons.append(_("تجهیزات لازم در فهرست انتخاب‌شده برای این برنامه قرار دارد."))
         else:
             reasons.append(_("تجهیزات ورزشکار ثبت نشده و باید پیش از اجرا بررسی شود."))
-        if profile and profile.experience_years is not None:
-            reasons.append(_("سابقهٔ ثبت‌شده: %(years)s سال.") % {"years": profile.experience_years})
+        if profile and (profile.experience_months is not None or profile.experience_years is not None):
+            months = profile.experience_months
+            if months is None:
+                months = profile.experience_years * 12
+            reasons.append(_("سابقهٔ ثبت‌شده: %(months)s ماه.") % {"months": months})
         return " ".join(str(reason) for reason in reasons)
+
+    @classmethod
+    def _is_bodyweight_equipment(cls, equipment: Any) -> bool:
+        if not equipment:
+            return False
+        label = cls._normalized_label(equipment)
+        return any(
+            token in label
+            for token in ("bodyweight", "body weight", "بدونوسیله", "وزنبـدن", "وزنبدن")
+        )
 
     @staticmethod
     def _readiness_snapshot(athlete_id: int | None) -> dict[str, Any]:
@@ -644,7 +820,11 @@ class AutomaticProgramService:
             reps = sum(rep_values[:2]) / min(2, len(rep_values)) if rep_values else 10
             rest_values = [int(value) for value in re.findall(r"\d+", normalize_digits(item.get("rest") or ""))]
             rest = sum(rest_values[:2]) / min(2, len(rest_values)) if rest_values else 90
-            seconds += sets * ((reps * 3) + rest)
+            if "ثانیه" in str(item.get("reps") or ""):
+                # Second-based prescriptions already measure the work time.
+                seconds += sets * (reps + rest)
+            else:
+                seconds += sets * ((reps * 3) + rest)
         return max(1, int((seconds + 59) // 60))
 
     @classmethod
@@ -706,40 +886,56 @@ class AutomaticProgramService:
         exercises_by_id: Mapping[int, Exercise],
         week: int | None = None,
     ) -> dict[str, dict[str, Any]]:
-        totals = defaultdict(lambda: {"direct_min": 0.0, "direct_max": 0.0, "indirect_min": 0.0, "indirect_max": 0.0})
+        totals = defaultdict(lambda: {"direct_min": 0.0, "direct_max": 0.0})
         labels = {}
         for day in days:
             for item in day.get("items", []):
-                exercise = exercises_by_id.get(int(item.get("exercise") or 0))
-                if not exercise:
-                    continue
-                set_value = (
-                    (item.get("weekly_set_targets") or {}).get(str(week), item.get("sets"))
-                    if week is not None
-                    else item.get("sets")
+                prescribed_exercises = (
+                    (item.get("exercise"), "sets"),
+                    (item.get("superset_exercise"), "superset_sets"),
+                    (item.get("third_exercise"), "third_sets"),
                 )
-                low, high = cls._set_count(set_value)
-                if exercise.primary_muscle_id:
-                    muscle_id = exercise.primary_muscle_id
-                    totals[muscle_id]["direct_min"] += low
-                    totals[muscle_id]["direct_max"] += high
-                    labels[muscle_id] = exercise.primary_muscle.name
-                if exercise.secondary_muscle_id and exercise.secondary_muscle_id != exercise.primary_muscle_id:
-                    muscle_id = exercise.secondary_muscle_id
-                    totals[muscle_id]["indirect_min"] += low * 0.5
-                    totals[muscle_id]["indirect_max"] += high * 0.5
-                    labels[muscle_id] = exercise.secondary_muscle.name
+                for exercise_id, set_field in prescribed_exercises:
+                    exercise = exercises_by_id.get(int(exercise_id or 0))
+                    if not exercise:
+                        continue
+                    set_value = (
+                        (item.get("weekly_set_targets") or {}).get(str(week), item.get(set_field))
+                        if week is not None
+                        else item.get(set_field)
+                    )
+                    low, high = cls._set_count(set_value)
+                    body_part = exercise.body_part.parent if exercise.body_part_id and exercise.body_part.parent_id else exercise.body_part
+                    if body_part:
+                        part_id = body_part.pk
+                        totals[part_id]["direct_min"] += low
+                        totals[part_id]["direct_max"] += high
+                        labels[part_id] = body_part.name
         return {
-            labels[muscle_id]: {
+            labels[part_id]: {
                 "direct_sets": [round(values["direct_min"], 1), round(values["direct_max"], 1)],
-                "indirect_sets": [round(values["indirect_min"], 1), round(values["indirect_max"], 1)],
                 "weighted_total_sets": [
-                    round(values["direct_min"] + values["indirect_min"], 1),
-                    round(values["direct_max"] + values["indirect_max"], 1),
+                    round(values["direct_min"], 1),
+                    round(values["direct_max"], 1),
                 ],
             }
-            for muscle_id, values in sorted(totals.items(), key=lambda row: labels.get(row[0], ""))
+            for part_id, values in sorted(totals.items(), key=lambda row: labels.get(row[0], ""))
         }
+
+    @staticmethod
+    def _generated_movement_counts_by_body_part(
+        items: Sequence[dict[str, Any]],
+        exercises_by_id: Mapping[int, Exercise],
+    ) -> dict[str, int]:
+        counts = defaultdict(int)
+        for item in items:
+            for exercise_id in (item.get("exercise"), item.get("superset_exercise"), item.get("third_exercise")):
+                exercise = exercises_by_id.get(int(exercise_id or 0))
+                if not exercise or not exercise.body_part_id:
+                    continue
+                root = exercise.body_part.parent if exercise.body_part.parent_id else exercise.body_part
+                counts[root.name] += 1
+        return dict(counts)
 
     @classmethod
     def _weekly_volume_target(
@@ -747,14 +943,18 @@ class AutomaticProgramService:
         goal: str,
         profile: AthleteTrainingProfile | None,
         muscle: Muscle | None = None,
+        body_part: ExerciseBodyPart | None = None,
         training_goal: str | None = None,
+        experience_band: str | None = None,
     ) -> dict[str, Any]:
         if cls._label_contains(goal, cls.GOAL_ALIASES["volume"]):
             goal_band = "hypertrophy"
             ranges = {
                 "beginner": (6, 14),
+                "novice": (7, 16),
                 "intermediate": (8, 18),
                 "experienced": (10, 20),
+                "very_advanced": (10, 20),
                 "unspecified": (8, 18),
             }
         elif cls._label_contains(goal, cls.GOAL_ALIASES["strength"]) or cls._label_contains(
@@ -763,25 +963,23 @@ class AutomaticProgramService:
             goal_band = "strength_power"
             ranges = {
                 "beginner": (3, 8),
+                "novice": (4, 9),
                 "intermediate": (4, 10),
                 "experienced": (5, 12),
+                "very_advanced": (5, 12),
                 "unspecified": (4, 10),
             }
         else:
             goal_band = "general"
             ranges = {
                 "beginner": (4, 12),
+                "novice": (5, 13),
                 "intermediate": (6, 14),
                 "experienced": (6, 16),
+                "very_advanced": (6, 16),
                 "unspecified": (6, 14),
             }
-        years = profile.experience_years if profile else None
-        experience_band = (
-            "beginner" if years is not None and years <= 1
-            else "intermediate" if years == 2
-            else "experienced" if years is not None
-            else "unspecified"
-        )
+        experience_band = experience_band or cls._profile_experience_band(profile)
         minimum, maximum = ranges[experience_band]
         default_target = {
             "minimum": minimum,
@@ -791,11 +989,19 @@ class AutomaticProgramService:
             "experience_band": experience_band,
             "source": "fallback",
         }
-        if not muscle:
+        if body_part is None and muscle:
+            body_part = (
+                ExerciseBodyPart.objects.filter(exercises__primary_muscle=muscle, parent__isnull=False)
+                .values_list("parent", flat=True).order_by("parent").first()
+            )
+            body_part = ExerciseBodyPart.objects.filter(pk=body_part).first() if body_part else None
+        if not body_part:
             return default_target
+        if body_part.parent_id:
+            body_part = body_part.parent
         resolved_training_goal = training_goal_for_program_goal(training_goal or goal)
         target = MuscleVolumeLandmark.objects.filter(
-            muscle=muscle,
+            body_part=body_part,
             training_goal=resolved_training_goal,
             experience_band=experience_band,
         ).first()
@@ -804,11 +1010,248 @@ class AutomaticProgramService:
                 "minimum": target.mev,
                 "optimum": target.mav,
                 "maximum": target.mrv,
+                "mev": target.mev,
+                "mav": target.mav,
+                "mrv": target.mrv,
                 "goal_band": resolved_training_goal,
                 "experience_band": experience_band,
                 "source": "library",
             }
         return default_target
+
+    @staticmethod
+    def _select_weekly_volume_start(
+        target: Mapping[str, Any],
+        *,
+        readiness: Mapping[str, Any],
+        adherence: Mapping[str, Any],
+        fatigue: Mapping[int, Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        selected = dict(target)
+        high_fatigue = any(float(item.get("fatigue", 0) or 0) >= 75 for item in fatigue.values())
+        conservative = bool(readiness.get("low") or adherence.get("low") or high_fatigue)
+        selected["starting"] = selected.get("minimum") if conservative else selected.get("optimum")
+        selected["selected_landmark"] = "MEV" if conservative else "MAV"
+        selected["selection_reason"] = (
+            "low_readiness_or_adherence_or_high_fatigue" if conservative else "readiness_allows_normal_volume"
+        )
+        return selected
+
+    @classmethod
+    def _typical_sets_per_movement(cls, set_values: Sequence[str]) -> float:
+        """Use the goal-specific set library to size an automatic movement count."""
+        estimates = []
+        for value in set_values:
+            low, high = cls._set_count(value)
+            if low > 0 and high >= low:
+                estimates.append((low + high) / 2)
+        if not estimates:
+            return 0
+        estimates.sort()
+        middle = len(estimates) // 2
+        return estimates[middle] if len(estimates) % 2 else (estimates[middle - 1] + estimates[middle]) / 2
+
+    @classmethod
+    def _automatic_body_part_movement_counts(
+        cls,
+        session_targets: Sequence[dict[str, Any]] | None,
+        body_part_map: Mapping[int, ExerciseBodyPart],
+        weekly_targets: Mapping[int, dict[str, Any]],
+        *,
+        sets_per_movement: float,
+        priority_root_id: int | None = None,
+        priority_session_indexes: Sequence[int] = (),
+        priority_movements: int = 0,
+        full_body_sessions: int = 0,
+    ) -> tuple[dict[tuple[int, int], int], dict[int, int]]:
+        """Spread the weekly set target over each body's scheduled sessions.
+
+        The per-movement set size adapts to the weekly exposure count: a body
+        trained on every session gets a smaller set count per movement so all
+        scheduled sessions keep a movement while the weekly recovery ceiling
+        (MRV) still holds. Returns the per-slot movement counts plus a map of
+        root ids whose per-movement sets were capped.
+        """
+        entries_by_root = defaultdict(list)
+        entries_by_root_and_session = defaultdict(list)
+        for session_index, session in enumerate(session_targets or []):
+            if not isinstance(session, dict):
+                continue
+            for body_part_id, count, mode in cls._session_body_part_target_entries(session):
+                body_part = body_part_map.get(body_part_id)
+                if not body_part:
+                    continue
+                root_id = body_part.parent_id or body_part.pk
+                entries_by_root_and_session[(root_id, session_index)].append(
+                    (session_index, body_part_id, count, mode)
+                )
+
+        manual_sets = defaultdict(float)
+        priority_indexes = set(priority_session_indexes)
+        for (root_id, session_index), entries in entries_by_root_and_session.items():
+            manual_count = sum(count for _day, _part_id, count, mode in entries if mode == "manual")
+            auto_entries = [
+                (session_index, part_id)
+                for _day, part_id, _count, mode in entries
+                if mode == "auto"
+            ]
+            if root_id == priority_root_id and session_index in priority_indexes:
+                covered_count = max(manual_count, priority_movements)
+                manual_sets[root_id] += covered_count * sets_per_movement
+                # Priority movements satisfy this body's auto row for that day.
+                continue
+            manual_sets[root_id] += manual_count * sets_per_movement
+            entries_by_root[root_id].extend(auto_entries)
+
+        # Priority-only exposures are still part of the body's weekly set budget.
+        if priority_root_id and priority_movements:
+            for session_index in priority_indexes:
+                if (priority_root_id, session_index) not in entries_by_root_and_session:
+                    manual_sets[priority_root_id] += priority_movements * sets_per_movement
+
+        result = {}
+        set_caps = {}
+        for root_id, exposures in entries_by_root.items():
+            if not exposures:
+                continue
+            target = weekly_targets.get(root_id) or {}
+            weekly_minimum = float(target.get("starting", target.get("minimum", 0)) or 0)
+            weekly_maximum = float(target.get("maximum", 0) or 0)
+            remaining = max(0.0, weekly_minimum - manual_sets[root_id])
+            by_day = defaultdict(list)
+            for session_index, body_part_id in exposures:
+                by_day[session_index].append(body_part_id)
+            effective_sets = sets_per_movement
+            if (
+                sets_per_movement
+                and weekly_maximum
+                and len(by_day) * sets_per_movement > weekly_maximum
+            ):
+                # Many weekly exposures: shrink the per-movement set size so a
+                # movement on every scheduled session still fits the weekly
+                # recovery ceiling instead of starving later sessions.
+                effective_sets = max(1.0, math.floor(weekly_maximum / len(by_day)))
+                set_caps[root_id] = int(effective_sets)
+            total_count = movement_count_from_weekly_volume(remaining, 1, effective_sets)
+            if effective_sets and len(by_day) * effective_sets <= weekly_maximum:
+                # The preset schedules this body on every session; a session
+                # without any movement would hollow out the plan (e.g. the last
+                # day of a full-body week), so keep at least one movement per
+                # session while the weekly recovery ceiling can absorb the sets.
+                total_count = max(total_count, len(by_day))
+            total_count = min(total_count, len(exposures) * 20)
+            ordered_days = sorted(by_day.items())
+            day_counts, day_remainder = divmod(total_count, len(ordered_days))
+            rotation = root_id % len(ordered_days)
+            for day_index in range(len(ordered_days)):
+                session_index, part_ids = ordered_days[(rotation + day_index) % len(ordered_days)]
+                day_total = day_counts + (1 if day_index < day_remainder else 0)
+                leaf_counts, leaf_remainder = divmod(day_total, len(part_ids))
+                for leaf_index, body_part_id in enumerate(part_ids):
+                    result[(session_index, body_part_id)] = leaf_counts + (1 if leaf_index < leaf_remainder else 0)
+
+        for session_index in range(max(0, min(int(full_body_sessions), len(session_targets or [])))):
+            manual_exposure = any(
+                mode == "manual" and count > 0
+                for (root_id, day_index), entries in entries_by_root_and_session.items()
+                if day_index == session_index
+                for _entry_day, _part_id, count, mode in entries
+            )
+            if manual_exposure or any(day == session_index and count > 0 for (day, _part_id), count in result.items()):
+                continue
+            for root_id, exposures in entries_by_root.items():
+                candidate = next(
+                    (part_id for day, part_id in exposures if day == session_index),
+                    None,
+                )
+                target = weekly_targets.get(root_id) or {}
+                current = sum(
+                    count
+                    for (day, part_id), count in result.items()
+                    if (body_part := body_part_map.get(part_id))
+                    and (body_part.parent_id or body_part.pk) == root_id
+                )
+                if (
+                    candidate is not None
+                    and (current + 1) * float(set_caps.get(root_id, sets_per_movement)) + manual_sets[root_id]
+                    <= float(target.get("maximum", 0) or 0)
+                ):
+                    result[(session_index, candidate)] = result.get((session_index, candidate), 0) + 1
+                    break
+        return result, set_caps
+
+    @classmethod
+    def _fit_session_slots(
+        cls,
+        slots: Sequence[tuple[str, int, int, bool]],
+        movements: int,
+        session_number: int,
+    ) -> tuple[list[tuple[str, int, int, bool]], list[str]]:
+        """Enforce the session cap while preserving manual counts and target groups."""
+        normalized = [(kind, target_id, max(0, int(count)), bool(auto)) for kind, target_id, count, auto in slots if count]
+        requested = sum(count for _kind, _target_id, count, _auto in normalized)
+        if requested <= movements:
+            return normalized, []
+
+        fixed_total = sum(count for _kind, _target_id, count, auto in normalized if not auto)
+        automatic_minimum = sum(1 for _kind, _target_id, count, auto in normalized if auto and count > 0)
+        if fixed_total > movements or fixed_total + automatic_minimum > movements:
+            if not fixed_total:
+                rotation = (session_number - 1) % len(normalized)
+                rotated_indexes = [(rotation + offset) % len(normalized) for offset in range(len(normalized))]
+                fitted_counts = [0] * len(normalized)
+                remaining = movements
+                for index in rotated_indexes:
+                    if remaining <= 0:
+                        break
+                    fitted_counts[index] = 1
+                    remaining -= 1
+                while remaining > 0:
+                    progressed = False
+                    for index in rotated_indexes:
+                        if fitted_counts[index] >= normalized[index][2]:
+                            continue
+                        fitted_counts[index] += 1
+                        remaining -= 1
+                        progressed = True
+                        if remaining <= 0:
+                            break
+                    if not progressed:
+                        break
+                fitted = [
+                    (*slot[:2], fitted_counts[index], slot[3])
+                    for index, slot in enumerate(normalized)
+                    if fitted_counts[index]
+                ]
+                warning = str(_(
+                    "تعداد خودکار حرکت‌های روز %(day)s از %(requested)s به %(actual)s کاهش یافت تا سقف %(limit)s رعایت شود؛ بخش‌ها میان جلسه‌ها چرخانده می‌شوند."
+                ) % {"day": session_number, "requested": requested, "actual": sum(fitted_counts), "limit": movements})
+                return fitted, [warning]
+            raise ValidationError({
+                "movements_per_session": _(
+                    "روز %(day)s به %(required)s حرکت نیاز دارد تا تعدادهای دستی و همهٔ بخش‌های برنامه حفظ شوند؛ سقف جلسه را افزایش دهید."
+                ) % {"day": session_number, "required": fixed_total + automatic_minimum}
+            })
+
+        overflow = requested - movements
+        fitted = list(normalized)
+        for index in range(len(fitted) - 1, -1, -1):
+            kind, target_id, count, auto = fitted[index]
+            if not auto or count <= 1:
+                continue
+            reduction = min(overflow, count - 1)
+            fitted[index] = (kind, target_id, count - reduction, auto)
+            overflow -= reduction
+            if overflow <= 0:
+                break
+        if overflow > 0:
+            raise ValidationError({
+                "movements_per_session": _("تعداد حرکت‌های این جلسه از سقف تعیین‌شده بیشتر است.")
+            })
+        warning = str(_(
+            "تعداد خودکار حرکت‌های روز %(day)s از %(requested)s به %(actual)s تنظیم شد تا سقف %(limit)s حرکت رعایت شود."
+        ) % {"day": session_number, "requested": requested, "actual": movements, "limit": movements})
+        return fitted, [warning]
 
     @classmethod
     def _apply_weekly_volume_progression(
@@ -818,31 +1261,32 @@ class AutomaticProgramService:
         current_volume: Mapping[str, dict[str, Any]],
         targets: Mapping[str, dict[str, Any]],
         cycle_weeks: int = 4,
+        allow_ramp: bool = True,
     ) -> None:
         """Move primary-muscle set counts from current volume toward MAV, then deload."""
-        for muscle_name, target in targets.items():
-            volume = current_volume.get(muscle_name)
+        for body_part_name, target in targets.items():
+            volume = current_volume.get(body_part_name)
             if not volume:
                 continue
             lower, upper = volume["weighted_total_sets"]
             minimum_add = min(
                 max(0, math.ceil(float(target.get("minimum", lower)) - lower)),
                 max(0, int(target["maximum"] - upper)),
-            )
+            ) if allow_ramp else 0
             ramp_headroom = max(
                 0,
                 min(
                     math.ceil(float(target["optimum"] - lower - minimum_add)),
                     int(target["maximum"] - upper - minimum_add),
                 ),
-            )
+            ) if allow_ramp else 0
             items = [
                 item
                 for day in days
                 for item in day.get("items", [])
                 if (exercise := exercises_by_id.get(int(item.get("exercise") or 0)))
-                and exercise.primary_muscle
-                and exercise.primary_muscle.name == muscle_name
+                and exercise.body_part
+                and (exercise.body_part.parent.name if exercise.body_part.parent_id else exercise.body_part.name) == body_part_name
             ]
             if not items:
                 continue
@@ -882,8 +1326,12 @@ class AutomaticProgramService:
         movements: int,
         goal: str,
         training_methods: Sequence[str] | None = None,
-        secondary_movement_counts: Mapping[Any, Any] | Sequence[Any] | None = None,
-        session_movement_targets: Sequence[dict[str, Any]] | None = None,
+        muscle_counts: Mapping[Any, Any] | Sequence[Any] | None = None,
+        session_muscle_targets: Sequence[dict[str, Any]] | None = None,
+        priority_body_part: ExerciseBodyPart | int | None = None,
+        priority_sessions: int | None = None,
+        priority_movements: int | None = None,
+        program_type: str = WorkoutProgram.ProgramType.NORMAL,
         athlete: Any = None,
         training_goal: str | None = None,
         training_goal_source: str | None = None,
@@ -894,23 +1342,61 @@ class AutomaticProgramService:
         """Generate editable daily exercise and corrective-item payloads.
 
         ``difficulty`` accepts either the model instance used by admin forms or
-        its primary key. ``secondary_movement_counts`` and
-        ``session_movement_targets`` retain both legacy and row-based input
+        its primary key. ``muscle_counts`` and
+        ``session_muscle_targets`` retain both legacy and row-based input
         shapes for compatibility with saved editor payloads.
         """
+        try:
+            movements = int(movements)
+        except (TypeError, ValueError):
+            raise ValidationError({"movements_per_session": _("سقف حرکت هر جلسه معتبر نیست.")})
+        if not MIN_MOVEMENTS_PER_SESSION <= movements <= MAX_MOVEMENTS_PER_SESSION:
+            raise ValidationError({
+                "movements_per_session": _(
+                    "تعداد هدف حرکت هر جلسه باید بین %(minimum)s تا %(maximum)s باشد؛ تعداد واقعی در صورت کمبود با هشدار مشخص می‌شود."
+                ) % {"minimum": MIN_MOVEMENTS_PER_SESSION, "maximum": MAX_MOVEMENTS_PER_SESSION}
+            })
         profile = self._training_profile(athlete)
         template_payload = template.payload if template and isinstance(template.payload, dict) else {}
         goal = canonical_goal_key(goal) or "general"
         if template:
             sessions = template.days_per_week
             difficulty = template.difficulty
-            if not training_goal:
+            if template.training_goal:
                 training_goal = template.training_goal
                 training_goal_source = "template"
-            if not session_movement_targets:
-                session_movement_targets = template_payload.get("session_movement_targets") or None
-            if not secondary_movement_counts:
-                secondary_movement_counts = template_payload.get("secondary_movement_counts") or None
+            if template_payload.get("session_muscle_targets"):
+                session_muscle_targets = template_payload["session_muscle_targets"]
+            if not muscle_counts:
+                muscle_counts = template_payload.get("muscle_counts") or None
+        elif not training_goal and profile and profile.primary_goal:
+            training_goal = profile.primary_goal
+            training_goal_source = "athlete_profile"
+        if message := session_count_error(program_type, sessions):
+            raise ValidationError({"sessions": _(message)})
+        template_has_layout = bool(template_payload.get("session_muscle_targets"))
+        if program_type != WorkoutProgram.ProgramType.NORMAL and not template_has_layout:
+            session_muscle_targets, _preset_ids = self.build_session_targets(
+                program_type=program_type,
+                sessions=sessions,
+                seed=seed,
+            )
+        if priority_body_part is not None:
+            priority_body_part = (
+                priority_body_part
+                if isinstance(priority_body_part, ExerciseBodyPart)
+                else ExerciseBodyPart.objects.filter(pk=priority_body_part).first()
+            )
+            if not priority_body_part or priority_body_part.parent_id:
+                raise ValidationError({"priority_body_part": _("بخش اولویت باید یک دستهٔ اصلی معتبر باشد.")})
+            priority_sessions = int(priority_sessions or 0)
+            priority_movements = int(priority_movements or 0)
+            if not 1 <= priority_sessions <= min(3, sessions):
+                raise ValidationError({"priority_sessions": _("جلسات اولویت‌دار باید بین ۱ تا ۳ و حداکثر برابر جلسه‌های برنامه باشد.")})
+            if not 1 <= priority_movements <= min(5, movements):
+                raise ValidationError({"priority_movements": _("تعداد حرکت اولویت‌دار باید بین ۱ تا ۵ و از کل حرکت‌های جلسه بیشتر نباشد.")})
+        else:
+            priority_sessions = priority_movements = 0
         selected_training_goal = training_goal
         mapped_training_goal = self.program_goal_for_training_goal(selected_training_goal)
         if mapped_training_goal and not self._is_cardio_goal(goal):
@@ -924,12 +1410,18 @@ class AutomaticProgramService:
             if equipment_ids is None
             else {int(item) for item in equipment_ids}
         )
-        filter_by_equipment = equipment_ids is not None or bool(profile_equipment_ids)
+        # An empty equipment selection means bodyweight/no-equipment only. It
+        # must never silently widen the candidate pool to the full library.
+        filter_by_equipment = True
         abnormalities = list(abnormalities or [])
         readiness = self._readiness_snapshot(athlete_id)
         adherence = TrainingAdherenceService.snapshot(athlete) if athlete_id else {"available": False, "percent": None, "low": False}
         requested_sessions = sessions
         sessions = TrainingAdherenceService.effective_sessions(sessions, adherence)
+        priority_warnings = []
+        if priority_body_part and priority_sessions > sessions:
+            priority_warnings.append(_("به‌دلیل کاهش تعداد جلسات اجرایی، تعداد جلسه‌های Priority System نیز کاهش یافت."))
+            priority_sessions = sessions
         approved_loads = self._approved_progression_loads(athlete_id)
         approved_deloads = self._approved_deload_recommendations(athlete_id)
         approved_rep_progressions = self._approved_rep_progressions(athlete_id)
@@ -948,7 +1440,11 @@ class AutomaticProgramService:
             sessions=sessions,
             movements=movements,
             difficulty=getattr(difficulty, "pk", difficulty),
-            targets=session_movement_targets,
+            targets=session_muscle_targets,
+            program_type=program_type,
+            priority_body_part_id=priority_body_part.pk if priority_body_part else None,
+            priority_sessions=priority_sessions,
+            priority_movements=priority_movements,
             equipment=sorted(selected_equipment_ids),
             session_duration_minutes=profile.session_duration_minutes if profile else None,
             readiness=readiness,
@@ -961,6 +1457,10 @@ class AutomaticProgramService:
             template_id=template.pk if template else None,
             template_updated_at=template.updated_at.isoformat() if template else None,
         )
+        if program_type == WorkoutProgram.ProgramType.AGONIST_ANTAGONIST and seed in (None, ""):
+            # Persist the default pair rotation in the visible seed so entering
+            # that seed later reproduces the same weekly pair coverage.
+            seed_value = f"aa{self._agonist_pair_rotation(seed)}_{seed_value}"
         rng = random.Random(seed_value)
         seed_offset = int(hashlib.sha256(seed_value.encode("utf-8")).hexdigest()[:8], 16)
         if self._is_cardio_goal(goal):
@@ -978,22 +1478,57 @@ class AutomaticProgramService:
                 training_goal_source=training_goal_source,
             )
 
-        selected_ids = self._selected_movement_type_ids(
-            secondary_movement_counts,
-            session_movement_targets,
+        priority_leaf_ids = list(
+            ExerciseBodyPart.objects.filter(parent=priority_body_part).values_list("pk", flat=True)
+        ) if priority_body_part else []
+        priority_muscle_ids = list(
+            Exercise.objects.filter(
+                body_part_id__in=priority_leaf_ids,
+                body_part_needs_review=False,
+            ).values_list("primary_muscle_id", flat=True).distinct().order_by("primary_muscle_id")
+        ) if priority_body_part else []
+        if priority_body_part and not priority_muscle_ids:
+            raise ValidationError({"priority_body_part": _("برای این دستهٔ اصلی حرکتِ آمادهٔ برنامه‌سازی ثبت نشده است.")})
+        body_part_target_ids = self._selected_body_part_ids(session_muscle_targets)
+        body_part_targets = {
+            item.pk: item
+            for item in ExerciseBodyPart.objects.filter(pk__in=body_part_target_ids)
+            .exclude(name_en__in=("Needs Review", "Unclassified"))
+            .exclude(parent__name_en="Needs Review")
+            .select_related("parent")
+        }
+        body_part_target_ids = [item_id for item_id in body_part_target_ids if item_id in body_part_targets]
+        body_part_exercise_ids = set(body_part_target_ids)
+        selected_root_ids = {
+            item.pk for item in body_part_targets.values() if not item.parent_id
+        }
+        if selected_root_ids:
+            body_part_exercise_ids.update(
+                ExerciseBodyPart.objects.filter(parent_id__in=selected_root_ids)
+                .exclude(name_en__in=("Needs Review", "Unclassified"))
+                .values_list("pk", flat=True)
+            )
+        body_part_muscle_ids = Exercise.objects.filter(
+            body_part_id__in=body_part_exercise_ids,
+            body_part_needs_review=False,
+        ).values_list("primary_muscle_id", flat=True).distinct()
+        selected_ids = self._selected_muscle_ids(
+            muscle_counts,
+            session_muscle_targets,
         )
-        selected_pattern_ids = self._selected_pattern_ids(session_movement_targets)
-        movement_type_map = {
-            item.pk: item for item in self._secondary_movement_types(selected_ids)
+        selected_ids = sorted(set(selected_ids) | set(priority_muscle_ids) | set(body_part_muscle_ids))
+        selected_pattern_ids = self._selected_pattern_ids(session_muscle_targets)
+        muscle_map = {
+            item.pk: item for item in self._primary_muscles(selected_ids)
         }
         pattern_type_map = {
             item.pk: item
             for item in ExerciseMovementType.objects.filter(pk__in=selected_pattern_ids)
         }
-        selected_ids = [pk for pk in selected_ids if pk in movement_type_map]
+        selected_ids = [pk for pk in selected_ids if pk in muscle_map]
         selected_pattern_ids = [pk for pk in selected_pattern_ids if pk in pattern_type_map]
-        if not selected_ids and not selected_pattern_ids:
-            raise ValidationError(_("برای جلسه‌ها بخش عضله یا الگوی حرکت انتخاب نشده است."))
+        if not selected_ids and not selected_pattern_ids and not body_part_target_ids:
+            raise ValidationError(_("برای جلسه‌ها بخش بدن، عضله یا الگوی حرکت انتخاب نشده است."))
 
         prescription_catalogs = self._prescription_catalogs(
             goal,
@@ -1005,32 +1540,91 @@ class AutomaticProgramService:
                 for method in (training_methods or [])
                 if method in dict(ExerciseTrainingMethod.choices)
                 and method != ExerciseTrainingMethod.NORMAL
+                and method in self.METHOD_NOTES
             )
         )
         method_catalogs = {}
+        catalog_methods = {
+            ExerciseTrainingMethod.PYRAMID,
+            ExerciseTrainingMethod.REVERSE_PYRAMID,
+            ExerciseTrainingMethod.TWENTY_ONE_REPS,
+            ExerciseTrainingMethod.DROP_SET,
+            ExerciseTrainingMethod.LOW_TO_HIGH,
+            ExerciseTrainingMethod.HIGH_TO_LOW,
+        }
+        use_normal_catalog_methods = {
+            ExerciseTrainingMethod.TRISET,
+            ExerciseTrainingMethod.SUPER_SET,
+            ExerciseTrainingMethod.SUPER_SLOW,
+            ExerciseTrainingMethod.NEGATIVE,
+        }
         for method in requested_methods:
-            method_catalogs[method] = self._prescription_catalogs(goal, method)
+            if method in use_normal_catalog_methods:
+                method_catalogs[method] = prescription_catalogs
+                continue
+            if method not in catalog_methods:
+                continue
+            try:
+                method_catalogs[method] = self._prescription_catalogs(goal, method)
+            except ValidationError:
+                continue
+        strength_estimates = {}
+        if athlete_id and ExerciseTrainingMethod.GVT in requested_methods:
+            estimate_cutoff = timezone.now() - timedelta(days=180)
+            for row in ExerciseStrengthEstimate.objects.filter(
+                user_id=athlete_id,
+                measured_on__gte=estimate_cutoff,
+                e1rm_kg__gt=0,
+            ).order_by("exercise_id", "-measured_on", "-pk").values("exercise_id", "e1rm_kg"):
+                strength_estimates.setdefault(row["exercise_id"], row["e1rm_kg"])
         difficulty_id = getattr(difficulty, "pk", difficulty)
         allowed_difficulty_ids = self._allowed_difficulty_level_ids(difficulty)
+        difficulty_level = (
+            difficulty
+            if isinstance(difficulty, ExerciseDifficultyLevel)
+            else ExerciseDifficultyLevel.objects.filter(pk=difficulty_id).first()
+        )
+        difficulty_rank = self._difficulty_rank(difficulty_level)
+        difficulty_band = self._experience_band_for_rank(difficulty_rank)
+        profile_band = self._profile_experience_band(profile)
+        has_profile_experience = bool(
+            profile and (profile.experience_months is not None or profile.experience_years is not None)
+        )
+        effective_experience_band = difficulty_band or profile_band
+        auto_excluded_body_part_ids = self._auto_excluded_body_part_ids()
         exercise_filter = Q()
         if selected_ids:
-            exercise_filter |= Q(secondary_movement_type_id__in=selected_ids)
+            exercise_filter |= Q(primary_muscle_id__in=selected_ids)
         if selected_pattern_ids:
             exercise_filter |= Q(movement_type_id__in=selected_pattern_ids)
+        if body_part_exercise_ids:
+            exercise_filter |= Q(body_part_id__in=body_part_exercise_ids)
+        if priority_leaf_ids:
+            exercise_filter |= Q(body_part_id__in=priority_leaf_ids)
         queryset = Exercise.objects.select_related(
             "primary_muscle",
             "secondary_muscle",
             "equipment_type",
-            "equipment_type",
             "body_part",
+            "body_part__parent",
             "joint_type",
             "power_type",
             "difficulty_level",
-            "secondary_movement_type",
             "movement_type",
-        ).prefetch_related("required_equipment_types", "excluded_abnormalities").filter(
+            "sport_type",
+            "pressure_type",
+        ).prefetch_related(
+            "required_equipment_types",
+            "excluded_abnormalities",
+            "discouraged_abnormalities",
+            "suitable_abnormalities",
+        ).filter(
             exercise_filter,
             difficulty_level_id__in=allowed_difficulty_ids,
+        ).exclude(
+            # Neck movements stay coach-only: they are never picked
+            # automatically, but remain available for manual addition.
+            body_part_id__in=auto_excluded_body_part_ids,
         )
         candidate_rows = list(queryset)
         exercises = []
@@ -1040,15 +1634,24 @@ class AutomaticProgramService:
         excluded_target_signatures = defaultdict(set)
         abnormality_ids = {item.pk for item in abnormalities}
         for exercise in candidate_rows:
+            if exercise.body_part_needs_review:
+                continue
             target_keys = []
-            if exercise.secondary_movement_type_id:
-                target_keys.append(("section", exercise.secondary_movement_type_id))
+            if exercise.primary_muscle_id:
+                target_keys.append(("muscle", exercise.primary_muscle_id))
             if exercise.movement_type_id:
                 target_keys.append(("pattern", exercise.movement_type_id))
+            body_part_target_keys = []
+            if exercise.body_part_id in body_part_targets:
+                body_part_target_keys.append(exercise.body_part_id)
+            if exercise.body_part.parent_id in body_part_targets:
+                body_part_target_keys.append(exercise.body_part.parent_id)
+            target_keys.extend(("body_part", body_part_id) for body_part_id in body_part_target_keys)
             signature = (exercise.primary_muscle_id, exercise.movement_type_id)
             required_equipment = {item.pk for item in exercise.required_equipment_types.all()}
             if not required_equipment and exercise.equipment_type_id:
-                required_equipment = {exercise.equipment_type_id}
+                if not self._is_bodyweight_equipment(exercise.equipment_type):
+                    required_equipment = {exercise.equipment_type_id}
             if filter_by_equipment and required_equipment - selected_equipment_ids:
                 excluded_by_equipment += 1
                 for key in target_keys:
@@ -1079,22 +1682,32 @@ class AutomaticProgramService:
         fallback_by_target = defaultdict(list)
         fallback_query = Q()
         for (target_kind, _target_id), signatures in excluded_target_signatures.items():
-            if target_kind == "section":
+            if target_kind == "muscle":
                 for muscle_id, pattern_id in signatures:
                     fallback_query |= Q(primary_muscle_id=muscle_id, movement_type_id=pattern_id)
         if fallback_query:
             fallback_rows = Exercise.objects.select_related(
                 "primary_muscle", "body_part", "joint_type", "power_type", "equipment_type",
-                "difficulty_level", "secondary_movement_type", "movement_type",
-            ).prefetch_related("required_equipment_types", "excluded_abnormalities").filter(
+                "body_part__parent",
+                "difficulty_level", "movement_type", "sport_type", "pressure_type",
+            ).prefetch_related(
+                "required_equipment_types",
+                "excluded_abnormalities",
+                "discouraged_abnormalities",
+                "suitable_abnormalities",
+            ).filter(
                 fallback_query,
                 difficulty_level_id__in=allowed_difficulty_ids,
+                body_part_needs_review=False,
+            ).exclude(
+                body_part_id__in=auto_excluded_body_part_ids,
             )
             eligible_fallbacks = []
             for exercise in fallback_rows:
                 required_equipment = {item.pk for item in exercise.required_equipment_types.all()}
                 if not required_equipment and exercise.equipment_type_id:
-                    required_equipment = {exercise.equipment_type_id}
+                    if not self._is_bodyweight_equipment(exercise.equipment_type):
+                        required_equipment = {exercise.equipment_type_id}
                 if filter_by_equipment and required_equipment - selected_equipment_ids:
                     continue
                 if exercise.pk in preferences["pain"]:
@@ -1103,21 +1716,43 @@ class AutomaticProgramService:
                     continue
                 eligible_fallbacks.append(exercise)
             for target_key, signatures in excluded_target_signatures.items():
-                if target_key[0] != "section":
+                if target_key[0] != "muscle":
                     continue
                 for exercise in eligible_fallbacks:
                     signature = (exercise.primary_muscle_id, exercise.movement_type_id)
-                    if signature in signatures and exercise.secondary_movement_type_id != target_key[1]:
+                    if signature in signatures and exercise.primary_muscle_id != target_key[1]:
                         fallback_by_target[target_key].append(exercise)
             exercises.extend(
                 exercise for exercise in eligible_fallbacks
                 if exercise.pk not in {item.pk for item in exercises}
             )
+        suitable_exercise_ids = {
+            exercise.pk
+            for exercise in exercises
+            if abnormality_ids.intersection(
+                abnormality.pk for abnormality in exercise.suitable_abnormalities.all()
+            )
+        }
+        discouraged_exercise_ids = {
+            exercise.pk
+            for exercise in exercises
+            if abnormality_ids.intersection(
+                abnormality.pk for abnormality in exercise.discouraged_abnormalities.all()
+            )
+        }
+        effective_importance_by_exercise = {
+            exercise.pk: effective_importance(
+                exercise.importance_factor,
+                suitable=exercise.pk in suitable_exercise_ids,
+                discouraged=exercise.pk in discouraged_exercise_ids,
+            )
+            for exercise in exercises
+        }
         by_target = defaultdict(list)
         preferred_by_target = defaultdict(list)
         for exercise in exercises:
-            if exercise.secondary_movement_type_id:
-                key = ("section", exercise.secondary_movement_type_id)
+            if exercise.primary_muscle_id:
+                key = ("muscle", exercise.primary_muscle_id)
                 by_target[key].append(exercise)
                 if exercise.difficulty_level_id == difficulty_id:
                     preferred_by_target[key].append(exercise)
@@ -1126,19 +1761,78 @@ class AutomaticProgramService:
                 by_target[key].append(exercise)
                 if exercise.difficulty_level_id == difficulty_id:
                     preferred_by_target[key].append(exercise)
+            for body_part_id in {
+                exercise.body_part_id,
+                exercise.body_part.parent_id,
+            } & body_part_targets.keys():
+                key = ("body_part", body_part_id)
+                by_target[key].append(exercise)
+                if exercise.difficulty_level_id == difficulty_id:
+                    preferred_by_target[key].append(exercise)
 
+        priority_day_indexes = self._priority_session_indexes(sessions, priority_sessions) if priority_body_part else []
+        body_part_roots = {}
+        for body_part in body_part_targets.values():
+            root = body_part.parent if body_part.parent_id else body_part
+            body_part_roots[root.pk] = root
+        if priority_body_part:
+            body_part_roots[priority_body_part.pk] = priority_body_part
+        planned_volume_targets_by_id = {
+            root_id: self._select_weekly_volume_start(
+                self._weekly_volume_target(
+                    mapped_training_goal or goal,
+                    profile,
+                    body_part=root,
+                    training_goal=selected_training_goal,
+                    experience_band=effective_experience_band,
+                ),
+                readiness=readiness,
+                adherence=adherence,
+                fatigue=fatigue,
+            )
+            for root_id, root in body_part_roots.items()
+        }
+        automatic_rows = [
+            entry
+            for session in session_muscle_targets or []
+            if isinstance(session, dict)
+            for entry in session.get("body_parts", [])
+            if isinstance(entry, dict) and entry.get("mode") == "auto"
+        ]
+        sets_per_movement = self._typical_sets_per_movement(prescription_catalogs["sets"])
+        if automatic_rows and sets_per_movement <= 0:
+            raise ValidationError({
+                "session_muscle_targets_json": _(
+                    "برای محاسبهٔ تعداد خودکار حرکت، مقدار عددی ست در کتابخانهٔ هدف برنامه لازم است."
+                )
+            })
+        automatic_body_part_counts, body_part_set_caps = self._automatic_body_part_movement_counts(
+            session_muscle_targets,
+            body_part_targets,
+            planned_volume_targets_by_id,
+            sets_per_movement=sets_per_movement,
+            priority_root_id=priority_body_part.pk if priority_body_part else None,
+            priority_session_indexes=priority_day_indexes,
+            priority_movements=priority_movements,
+            full_body_sessions=sessions if program_type == WorkoutProgram.ProgramType.FULL_BODY else 0,
+        )
         session_plans = self._session_plans(
             sessions=sessions,
             selected_ids=selected_ids,
-            secondary_movement_counts=secondary_movement_counts,
-            session_movement_targets=session_movement_targets,
-            movement_type_map=movement_type_map,
+            muscle_counts=muscle_counts,
+            session_muscle_targets=session_muscle_targets,
+            muscle_map=muscle_map,
             pattern_type_map=pattern_type_map,
+            body_part_map=body_part_targets,
+            automatic_body_part_counts=automatic_body_part_counts,
         )
         days = []
+        movement_budget_warnings = []
+        agonist_pair_warnings = []
+        movement_allocation_metadata = []
         weekly_direct_sets = defaultdict(lambda: [0, 0])
-        weekly_direct_section_names = {}
-        has_explicit_session_targets = bool(session_movement_targets)
+        weekly_direct_muscle_names = {}
+        has_explicit_session_targets = bool(session_muscle_targets)
         exercise_by_id = {exercise.pk: exercise for exercise in exercises}
         exposure_counts = defaultdict(int)
         rotation_cursors = defaultdict(int)
@@ -1146,18 +1840,23 @@ class AutomaticProgramService:
         applied_progression_ids = set()
         applied_deload_ids = set()
         duration_warnings = []
-        has_explicit_movement_counts = isinstance(secondary_movement_counts, dict)
-        for day_number, session_plan in enumerate(session_plans, start=1):
+        has_explicit_movement_counts = isinstance(muscle_counts, dict)
+        for day_index, session_plan in enumerate(session_plans):
+            day_number = day_index + 1
             items = []
             session_used_exercise_ids = set()
             shortages = []
-            section_slots = [
-                ("section", movement_type_id, count)
-                for movement_type_id, count in session_plan["sections"]
+            muscle_slots = [
+                ("muscle", movement_type_id, count, False)
+                for movement_type_id, count in session_plan["muscles"]
+            ]
+            body_part_slots = [
+                ("body_part", body_part_id, count, mode == "auto")
+                for body_part_id, count, mode in session_plan["body_parts"]
             ]
             pattern_slots = [
-                ("pattern", movement_type_id, count)
-                for movement_type_id, count in session_plan["patterns"]
+                ("pattern", movement_type_id, count, mode == "auto")
+                for movement_type_id, count, mode in session_plan["patterns"]
             ]
             primary_pattern_slots = [
                 slot for slot in pattern_slots
@@ -1167,38 +1866,88 @@ class AutomaticProgramService:
                 slot for slot in pattern_slots
                 if self._is_core_or_lower_back_movement_type(pattern_type_map[slot[1]])
             ]
-            primary_section_slots = [
-                slot for slot in section_slots
-                if not self._is_core_or_lower_back_movement_type(movement_type_map[slot[1]])
+            primary_muscle_slots = [
+                slot for slot in muscle_slots
+                if not self._is_core_or_lower_back_movement_type(muscle_map[slot[1]])
             ]
-            finishing_section_slots = [
-                slot for slot in section_slots
-                if self._is_core_or_lower_back_movement_type(movement_type_map[slot[1]])
+            finishing_muscle_slots = [
+                slot for slot in muscle_slots
+                if self._is_core_or_lower_back_movement_type(muscle_map[slot[1]])
             ]
             # PPL patterns and primary split sections stay ahead of abdominal
             # and lower-back work, regardless of how the target rows are stored.
+            priority_slots = []
+            if day_index in priority_day_indexes:
+                base_count, remainder = divmod(priority_movements, max(1, len(priority_muscle_ids)))
+                for muscle_index, muscle_id in enumerate(priority_muscle_ids):
+                    count = base_count + (1 if muscle_index < remainder else 0)
+                    if count:
+                        priority_slots.append(("muscle", muscle_id, count, False))
+                remaining_priority = priority_movements
+                for slot_index, (kind, target_id, count, auto) in enumerate(body_part_slots):
+                    body_part = body_part_targets.get(target_id)
+                    root_id = body_part.parent_id if body_part and body_part.parent_id else target_id
+                    if root_id != priority_body_part.pk or remaining_priority <= 0:
+                        continue
+                    overlap = min(count, remaining_priority)
+                    body_part_slots[slot_index] = (kind, target_id, count - overlap, auto)
+                    remaining_priority -= overlap
+                if remaining_priority:
+                    priority_counts = {muscle_id: count for _kind, muscle_id, count, _auto in priority_slots}
+                    for slot_index, (kind, target_id, count, auto) in enumerate(muscle_slots):
+                        overlap = min(count, priority_counts.get(target_id, 0), remaining_priority)
+                        if overlap:
+                            muscle_slots[slot_index] = (kind, target_id, count - overlap, auto)
+                            priority_counts[target_id] -= overlap
+                            remaining_priority -= overlap
+                        if remaining_priority <= 0:
+                            break
             slots = (
-                primary_pattern_slots
-                + primary_section_slots
-                + finishing_section_slots
+                priority_slots
+                + primary_pattern_slots
+                + body_part_slots
+                + primary_muscle_slots
+                + finishing_muscle_slots
                 + finishing_pattern_slots
             )
-            for target_order, (target_kind, movement_type_id, count) in enumerate(slots):
+            requested_slot_count = sum(count for _kind, _target_id, count, _auto in slots)
+            slots, budget_warnings = self._fit_session_slots(slots, int(movements), day_number)
+            movement_budget_warnings.extend(budget_warnings)
+            movement_allocation_metadata.append({
+                "session": day_number,
+                "requested": requested_slot_count,
+                "planned": sum(count for _kind, _target_id, count, _auto in slots),
+                "generated": 0,
+                "limit": int(movements),
+                "minimum": MIN_MOVEMENTS_PER_SESSION,
+                "maximum": MAX_MOVEMENTS_PER_SESSION,
+                "automatic_body_parts": {
+                    str(body_part_id): count
+                    for body_part_id, count, mode in session_plan["body_parts"]
+                    if mode == "auto"
+                },
+            })
+            for target_order, (target_kind, movement_type_id, count, _auto) in enumerate(slots):
                 target_key = (target_kind, movement_type_id)
                 preferred_pool = preferred_by_target.get(target_key, [])
                 pool = by_target.get(target_key, [])
                 target_label = (
-                    movement_type_map[movement_type_id].name
-                    if target_kind == "section" and movement_type_id in movement_type_map
+                    muscle_map[movement_type_id].name
+                    if target_kind == "muscle" and movement_type_id in muscle_map
                     else pattern_type_map[movement_type_id].name
+                    if target_kind == "pattern" and movement_type_id in pattern_type_map
+                    else str(body_part_targets[movement_type_id])
                 )
+                slot_max_sets = None
+                if target_kind == "body_part":
+                    slot_body_part = body_part_targets.get(movement_type_id)
+                    if slot_body_part:
+                        slot_max_sets = body_part_set_caps.get(
+                            slot_body_part.parent_id or slot_body_part.pk
+                        )
                 added = 0
                 for offset in range(count):
-                    if (
-                        not has_explicit_session_targets
-                        and not has_explicit_movement_counts
-                        and len(items) >= int(movements)
-                    ):
+                    if len(items) >= int(movements):
                         shortages.append(f"{target_label}: {count - added}")
                         break
                     if not pool:
@@ -1214,6 +1963,8 @@ class AutomaticProgramService:
                         fatigue_scores=fatigue_scores,
                         favorite_ids=preferences["favorite"],
                         avoided_ids=preferences["avoid"],
+                        suitable_ids=suitable_exercise_ids,
+                        importance_scores=effective_importance_by_exercise,
                     )
                     used_substitute = False
                     if exercise is None:
@@ -1228,6 +1979,8 @@ class AutomaticProgramService:
                             fatigue_scores=fatigue_scores,
                             favorite_ids=preferences["favorite"],
                             avoided_ids=preferences["avoid"],
+                            suitable_ids=suitable_exercise_ids,
+                            importance_scores=effective_importance_by_exercise,
                         )
                         used_substitute = exercise is not None
                     if exercise is None:
@@ -1240,6 +1993,8 @@ class AutomaticProgramService:
                         prescription_catalogs,
                         len(items),
                         method=ExerciseTrainingMethod.NORMAL,
+                        time_based=self._movement_is_time_based(exercise),
+                        max_sets=slot_max_sets,
                     )
                     reason = self._selection_reason(
                         exercise=exercise,
@@ -1248,6 +2003,15 @@ class AutomaticProgramService:
                         equipment_known=bool(selected_equipment_ids),
                         profile=profile,
                     )
+                    if exercise.pk in suitable_exercise_ids:
+                        reason += " " + str(_("برای حرکت، برچسب تناسب با یکی از ناهنجاری‌های انتخاب‌شده ثبت شده است و به‌عنوان اولویت استفاده شد؛ بازبینی مربی همچنان لازم است."))
+                    if exercise.pk in discouraged_exercise_ids:
+                        reason += " " + str(_("حرکت برای یکی از ناهنجاری‌های ثبت‌شده نامطلوب است؛ طبق قواعد اولویت با کاهش ضریب اهمیت ارزیابی شد و نیازمند بازبینی مربی است."))
+                    effective_factor = effective_importance_by_exercise.get(exercise.pk, exercise.importance_factor)
+                    if effective_factor != exercise.importance_factor:
+                        reason += " " + str(_("ضریب اهمیت مؤثر پس از بررسی ناهنجاری‌ها %(factor)s است.") % {"factor": effective_factor})
+                    elif effective_factor >= 4:
+                        reason += " " + str(_("ضریب اهمیت ثبت‌شدهٔ حرکت %(factor)s از ۵ است.") % {"factor": exercise.importance_factor})
                     if used_substitute:
                         substitution_count += 1
                         reason += " " + str(_("جایگزین هم‌عضله و هم‌الگوی حرکت انتخاب شد؛ حرکت اصلی این بخش با محدودیت تجهیزات یا ناهنجاری روبه‌رو بود."))
@@ -1292,6 +2056,7 @@ class AutomaticProgramService:
                                 + (10 if selected_equipment_ids else 0),
                             ),
                             "target_load_kg": str(progression.reviewed_load_kg) if progression else "",
+                            "target_load_percent_1rm": "",
                             "target_rpe": 8 if progression else "",
                             "target_rir": 2 if progression else "",
                             "warmup_sets": [],
@@ -1304,17 +2069,76 @@ class AutomaticProgramService:
                     if deload:
                         applied_progression_ids.add(deload.pk)
 
-            available_methods = [method for method in requested_methods if method_catalogs.get(method)]
+            companion_budget = max(0, int(movements) - len(items))
+            available_methods = [
+                method
+                for method in requested_methods
+                if method_catalogs.get(method)
+                or fixed_method_prescription(method, goal, random.Random(seed_value)) is not None
+            ]
             if available_methods and items:
                 special_count = rng.randint(1, min(2, len(items)))
                 for item_index in rng.sample(range(len(items)), special_count):
-                    method = rng.choice(available_methods)
-                    prescription = self._prescription_for_index(
-                        method_catalogs[method],
-                        item_index,
-                        method=method,
-                    )
-                    items[item_index].update(
+                    method_choices = [
+                        method for method in available_methods
+                        if method not in {ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET}
+                        or (method == ExerciseTrainingMethod.SUPER_SET and companion_budget >= 1)
+                        or (method == ExerciseTrainingMethod.TRISET and companion_budget >= 2)
+                    ]
+                    if not method_choices:
+                        continue
+                    method = rng.choice(method_choices)
+                    item = items[item_index]
+                    main_exercise = exercise_by_id.get(int(item.get("exercise") or 0))
+                    main_time_based = main_exercise is not None and self._movement_is_time_based(main_exercise)
+                    method_max_sets = None
+                    if main_exercise is not None and main_exercise.body_part_id:
+                        method_max_sets = body_part_set_caps.get(
+                            main_exercise.body_part.parent_id or main_exercise.body_part_id
+                        )
+                    prescription = fixed_method_prescription(method, goal, rng)
+                    if prescription is None:
+                        if method in {ExerciseTrainingMethod.SUPER_SLOW, ExerciseTrainingMethod.NEGATIVE,
+                                      ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET}:
+                            prescription = {key: item[key] for key in ("sets", "reps", "rest")}
+                        elif method in method_catalogs:
+                            prescription = self._prescription_for_index(
+                                method_catalogs[method],
+                                item_index,
+                                method=method,
+                                time_based=main_time_based,
+                                max_sets=method_max_sets,
+                            )
+                        else:
+                            continue
+                    if main_time_based and "ثانیه" not in str(prescription.get("reps") or ""):
+                        seconds_values = self._seconds_repetition_values(prescription_catalogs)
+                        if seconds_values:
+                            prescription["reps"] = seconds_values[item_index % len(seconds_values)]
+
+                    companion_ids = []
+                    if method in {ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET}:
+                        if not main_exercise:
+                            continue
+                        main_root = main_exercise.body_part.parent_id or main_exercise.body_part_id
+                        companion_pool = [
+                            candidate for candidate in exercises
+                            if candidate.pk != main_exercise.pk
+                            and candidate.pk not in session_used_exercise_ids
+                            and (candidate.body_part.parent_id or candidate.body_part_id) == main_root
+                        ]
+                        required_companions = 2 if method == ExerciseTrainingMethod.TRISET else 1
+                        if len(companion_pool) < required_companions:
+                            continue
+                        rng.shuffle(companion_pool)
+                        companion_pool.sort(key=lambda candidate: exposure_counts.get(candidate.pk, 0))
+                        companion_ids = [candidate.pk for candidate in companion_pool[:required_companions]]
+                        companion_budget -= required_companions
+                        for companion_id in companion_ids:
+                            session_used_exercise_ids.add(companion_id)
+                            exposure_counts[companion_id] += 1
+
+                    item.update(
                         {
                             "sets": prescription["sets"],
                             "reps": prescription["reps"],
@@ -1329,7 +2153,53 @@ class AutomaticProgramService:
                             "training_method": method,
                         }
                     )
-            items = self._order_session_items(items, exercise_by_id)
+                    if "target_load_percent_1rm" in prescription:
+                        percent = Decimal(str(prescription["target_load_percent_1rm"]))
+                        estimate = strength_estimates.get(int(item.get("exercise") or 0))
+                        load_kg = None
+                        if estimate:
+                            increment = Decimal(str(main_exercise.equipment_type.load_increment_kg or "0.5")) if main_exercise and main_exercise.equipment_type_id else Decimal("0.5")
+                            raw_load = Decimal(str(estimate)) * percent / Decimal(100)
+                            load_kg = (raw_load / increment).quantize(Decimal("1"), rounding=ROUND_DOWN) * increment
+                        item["target_load_percent_1rm"] = str(percent)
+                        item["target_load_kg"] = str(load_kg.quantize(Decimal("0.01"))) if load_kg and load_kg > 0 else ""
+                    if companion_ids:
+                        item["superset_exercise"] = companion_ids[0]
+                        item["superset_exercise_name"] = exercise_by_id[companion_ids[0]].name
+                    if method == ExerciseTrainingMethod.TRISET and len(companion_ids) > 1:
+                        item["third_exercise"] = companion_ids[1]
+                        item["third_exercise_name"] = exercise_by_id[companion_ids[1]].name
+            if program_type != WorkoutProgram.ProgramType.NORMAL or session_plan.get("agonist_pairs"):
+                items = self._order_session_items(
+                    items,
+                    exercise_by_id,
+                    agonist_pairs=session_plan.get("agonist_pairs", []),
+                    priority_body_part_id=(
+                        priority_body_part.pk
+                        if priority_body_part and day_index in priority_day_indexes
+                        else None
+                    ),
+                    body_part_map=body_part_targets,
+                )
+            if priority_body_part and day_index in priority_day_indexes:
+                priority_items = [
+                    item for item in items
+                    if (exercise := exercise_by_id.get(int(item.get("exercise") or 0)))
+                    and exercise.body_part_id in priority_leaf_ids
+                ]
+                if len(priority_items) < priority_movements:
+                    priority_warnings.append(
+                        _("جلسهٔ %(day)s برای دستهٔ اولویت‌دار حرکت کافی نداشت؛ %(available)s حرکت از %(requested)s حرکت پیدا شد.")
+                        % {"day": day_number, "available": len(priority_items), "requested": priority_movements}
+                    )
+                if not (
+                    program_type == WorkoutProgram.ProgramType.AGONIST_ANTAGONIST
+                    and session_plan.get("agonist_pairs")
+                ):
+                    priority_ids = {item.get("exercise") for item in priority_items[:priority_movements]}
+                    items = priority_items[:priority_movements] + [
+                        item for item in items if item.get("exercise") not in priority_ids
+                    ]
             for item in items:
                 exercise_id = int(item.get("exercise") or 0)
                 recommendation = approved_rep_progressions.get(exercise_id)
@@ -1435,21 +2305,105 @@ class AutomaticProgramService:
                 exercises_by_id=exercise_by_id,
             )
             duration_warnings.extend(day_duration_warnings)
+            # Lumbar (کمر) movements always close the session, even when the
+            # duration fit removed some of the other movements.
+            lumbar_items = []
+            for item in items:
+                movement_keys = ("exercise", "superset_exercise", "third_exercise")
+                for movement_key in movement_keys:
+                    if movement_key == "exercise" and str(item.get("exercise_type") or "strength").lower() == "cardio":
+                        continue
+                    try:
+                        movement = exercise_by_id.get(int(item.get(movement_key) or 0))
+                    except (TypeError, ValueError):
+                        movement = None
+                    if movement is not None and self._is_lumbar_body_part(movement.body_part):
+                        lumbar_items.append(item)
+                        break
+            if lumbar_items:
+                lumbar_item_ids = {id(item) for item in lumbar_items}
+                items = [
+                    item for item in items
+                    if id(item) not in lumbar_item_ids
+                ] + lumbar_items
+            seconds_values = self._seconds_repetition_values(prescription_catalogs)
+            for item_index, item in enumerate(items):
+                for exercise_key, reps_key in (
+                    ("exercise", "reps"),
+                    ("superset_exercise", "superset_reps"),
+                    ("third_exercise", "third_reps"),
+                ):
+                    try:
+                        movement = exercise_by_id.get(int(item.get(exercise_key) or 0))
+                    except (TypeError, ValueError):
+                        movement = None
+                    if (
+                        movement is not None
+                        and self._movement_is_time_based(movement)
+                        and "ثانیه" not in str(item.get(reps_key) or "")
+                        and seconds_values
+                    ):
+                        item[reps_key] = seconds_values[(item_index + day_index) % len(seconds_values)]
+                self._annotate_movement_rules(item, exercise_by_id)
+            pair_coverage = self._agonist_pair_coverage(
+                items,
+                session_plan.get("agonist_pairs", []),
+            )
+            movement_allocation_metadata[day_index]["agonist_pairs"] = pair_coverage
+            for pair in pair_coverage:
+                if not pair["complete"] or pair["catalog_missing_sides"]:
+                    missing = pair["catalog_missing_sides"]
+                    if not missing:
+                        missing = [
+                            side for side, count in (
+                                ("agonist", pair["agonist_movements"]),
+                                ("antagonist", pair["antagonist_movements"]),
+                            ) if not count
+                        ]
+                    agonist_pair_warnings.append(
+                        _("روز %(day)s جفت %(pair)s کامل نشد؛ سمت فاقد حرکت: %(sides)s.")
+                        % {
+                            "day": day_number,
+                            "pair": pair["id"],
+                            "sides": "، ".join(missing),
+                        }
+                    )
             for item in items:
                 exercise = exercise_by_id[item["exercise"]]
-                if exercise.secondary_movement_type_id:
+                if exercise.primary_muscle_id:
                     minimum_sets, maximum_sets = self._set_count(item.get("sets"))
-                    weekly_direct_sets[exercise.secondary_movement_type_id][0] += minimum_sets
-                    weekly_direct_sets[exercise.secondary_movement_type_id][1] += maximum_sets
-                    weekly_direct_section_names[exercise.secondary_movement_type_id] = (
-                        exercise.secondary_movement_type.name
+                    weekly_direct_sets[exercise.primary_muscle_id][0] += minimum_sets
+                    weekly_direct_sets[exercise.primary_muscle_id][1] += maximum_sets
+                    weekly_direct_muscle_names[exercise.primary_muscle_id] = (
+                        exercise.primary_muscle.name
                     )
+            movement_allocation_metadata[day_index]["generated"] = sum(
+                1 + bool(item.get("superset_exercise")) + bool(item.get("third_exercise"))
+                for item in items
+            )
+            movement_allocation_metadata[day_index]["generated_by_body_part"] = self._generated_movement_counts_by_body_part(
+                items,
+                exercise_by_id,
+            )
             day_notes = f"تنظیمات هدف «{goal}»؛ قابل ویرایش توسط ادمین."
             day_notes += f" برآورد مدت: {estimated_minutes} دقیقه."
+            if agonist_pair_warnings:
+                day_notes += " " + " ".join(
+                    str(warning) for warning in agonist_pair_warnings
+                    if f"روز {day_number} " in str(warning)
+                )
             if not items:
                 day_notes += " برای هدف‌های این جلسه حرکت قابل‌تولید پیدا نشد؛ مربی می‌تواند در پیش‌نمایش حرکت اضافه کند."
             if shortages:
                 day_notes += " تعداد حرکت قابل‌تأمین نبود: " + "، ".join(shortages)
+                movement_budget_warnings.append(_(
+                    "روز %(day)s فقط %(actual)s حرکت واجد شرایط از %(planned)s حرکت هدف پیدا کرد؛ کمبود: %(shortages)s. مربی می‌تواند حرکت‌های واجد شرایط را دستی اضافه کند."
+                ) % {
+                    "day": day_number,
+                    "actual": len(items),
+                    "planned": movement_allocation_metadata[day_index]["planned"],
+                    "shortages": "، ".join(shortages),
+                })
             if profile and profile.session_duration_minutes:
                 day_notes += f" سقف زمان ثبت‌شده: {profile.session_duration_minutes} دقیقه."
             days.append(
@@ -1466,13 +2420,38 @@ class AutomaticProgramService:
             )
 
         if len(days) > 1 and not has_explicit_session_targets:
-            days.sort(key=lambda day: day.get("_fatigue_sort", 0))
+            # Keep generation metadata aligned with the final preview order.
+            ordered_days = sorted(
+                zip(days, movement_allocation_metadata),
+                key=lambda pair: pair[0].get("_fatigue_sort", 0),
+            )
+            days = [day for day, _allocation in ordered_days]
+            movement_allocation_metadata = [allocation for _day, allocation in ordered_days]
             for day in days:
                 day.pop("_fatigue_sort", None)
         else:
             for day in days:
                 day.pop("_fatigue_sort", None)
         applied_progression_ids.update(applied_deload_ids)
+
+        for day, allocation in zip(days, movement_allocation_metadata):
+            generated_count = int(allocation.get("generated", 0) or 0)
+            movement_limit = min(MAX_MOVEMENTS_PER_SESSION, int(allocation.get("limit", MAX_MOVEMENTS_PER_SESSION)))
+            allocation["within_movement_range"] = (
+                MIN_MOVEMENTS_PER_SESSION <= generated_count <= movement_limit
+            )
+            if generated_count < MIN_MOVEMENTS_PER_SESSION or generated_count > movement_limit:
+                warning = _(
+                    "تعداد حرکت روز %(day)s برابر %(actual)s است؛ بازهٔ مجاز این برنامه %(minimum)s تا %(maximum)s حرکت است. "
+                    "محدودیت حجم، زمان یا گزینه‌های کتابخانه می‌تواند تعداد واقعی را کاهش دهد."
+                ) % {
+                    "day": allocation["session"],
+                    "actual": generated_count,
+                    "minimum": MIN_MOVEMENTS_PER_SESSION,
+                    "maximum": movement_limit,
+                }
+                movement_budget_warnings.append(warning)
+                day["notes"] += " " + str(warning)
 
         corrective_items = []
         abnormality_ids = [item.pk for item in abnormalities]
@@ -1501,9 +2480,16 @@ class AutomaticProgramService:
             if profile_goal_alias and not self._label_contains(goal, self.GOAL_ALIASES.get(profile_goal_alias, (profile_goal_alias,))):
                 profile_warnings.append(_("هدف برنامه با هدف اصلی انتخاب‌شده فرق دارد؛ بازبینی مربی پیشنهاد می‌شود."))
         if profile:
-            if profile.experience_years is not None and profile.experience_years <= 1:
-                if self._difficulty_rank(ExerciseDifficultyLevel.objects.filter(pk=difficulty_id).first()) not in (None, 0):
-                    profile_warnings.append(_("سابقه ثبت‌شده حداکثر یک سال است، اما سطح دشواری بالاتر انتخاب شده؛ مربی پیش از انتشار بررسی کند."))
+            if has_profile_experience and difficulty_band and profile_band != difficulty_band:
+                band_labels = dict(MuscleVolumeLandmark.ExperienceBand.choices)
+                profile_warnings.append(_(
+                    "سابقهٔ ثبت‌شدهٔ ورزشکار با سطح «%(profile_band)s» هم‌خوانی است، "
+                    "اما سطح دشواری انتخاب‌شده به سطح «%(difficulty_band)s» اشاره می‌کند؛ "
+                    "حجم هفتگی بر اساس سطح دشواری محاسبه شد و مربی پیش از انتشار بررسی کند."
+                ) % {
+                    "profile_band": band_labels.get(profile_band, profile_band),
+                    "difficulty_band": band_labels.get(difficulty_band, difficulty_band),
+                })
             if profile.sessions_per_week and profile.sessions_per_week != sessions:
                 profile_warnings.append(_("تعداد جلسه‌های این برنامه با تعداد ثبت‌شده در پروفایل تفاوت دارد؛ این انتخاب ادمین را بازبینی کنید."))
         if abnormality_ids:
@@ -1513,21 +2499,45 @@ class AutomaticProgramService:
         if excluded_by_restriction:
             profile_warnings.append(_("%(count)s حرکت به‌دلیل محدودیت نشانه‌گذاری‌شده در کتابخانه حذف شد.") % {"count": excluded_by_restriction})
         weekly_muscle_volume = self._weekly_muscle_volume(days, exercise_by_id)
-        muscles_by_name = {}
+        body_parts_by_name = {}
         for exercise in exercise_by_id.values():
-            if exercise.primary_muscle_id:
-                muscles_by_name[exercise.primary_muscle.name] = exercise.primary_muscle
-            if exercise.secondary_muscle_id:
-                muscles_by_name[exercise.secondary_muscle.name] = exercise.secondary_muscle
+            if exercise.body_part_id:
+                body_part = exercise.body_part.parent if exercise.body_part.parent_id else exercise.body_part
+                body_parts_by_name[body_part.name] = body_part
         weekly_volume_targets = {
-            muscle_name: self._weekly_volume_target(
-                mapped_training_goal or goal,
-                profile,
-                muscle=muscles_by_name.get(muscle_name),
-                training_goal=selected_training_goal,
+            body_part_name: self._select_weekly_volume_start(
+                self._weekly_volume_target(
+                    mapped_training_goal or goal,
+                    profile,
+                    body_part=body_parts_by_name.get(body_part_name),
+                    training_goal=selected_training_goal,
+                    experience_band=effective_experience_band,
+                ),
+                readiness=readiness,
+                adherence=adherence,
+                fatigue=fatigue,
             )
-            for muscle_name in weekly_muscle_volume
+            for body_part_name in weekly_muscle_volume
         }
+        for root_id, root in body_part_roots.items():
+            weekly_volume_targets[root.name] = planned_volume_targets_by_id[root_id]
+        omitted_agonist_pair_ids = sorted(
+            {
+                str(pair_id)
+                for plan in session_plans
+                for pair_id in plan.get("omitted_agonist_pairs", [])
+            }
+        )
+        if omitted_agonist_pair_ids:
+            agonist_pair_warnings.append(
+                _(
+                    "به‌دلیل سقف هفتگی در برنامهٔ %(sessions)s جلسه‌ای، این جفت‌های بالاتنه در این چرخه پوشش داده نشدند؛ "
+                    "با بذر بعدی می‌توان چرخششان را تغییر داد: %(pairs)s."
+                ) % {
+                    "sessions": sessions,
+                    "pairs": "، ".join(omitted_agonist_pair_ids),
+                }
+            )
         cycle_weeks = template.weeks if template else 4
         self._apply_weekly_volume_progression(
             days,
@@ -1535,23 +2545,54 @@ class AutomaticProgramService:
             weekly_muscle_volume,
             weekly_volume_targets,
             cycle_weeks=cycle_weeks,
+            allow_ramp=not bool(
+                readiness.get("low")
+                or adherence.get("low")
+                or any(float(item.get("fatigue", 0) or 0) >= 75 for item in fatigue.values())
+            ),
         )
         weekly_muscle_volume_by_week = {
             str(week): self._weekly_muscle_volume(days, exercise_by_id, week=week)
             for week in range(1, cycle_weeks + 1)
         }
-        for muscle_name, volumes in weekly_muscle_volume.items():
-            volume_target = weekly_volume_targets[muscle_name]
+        for body_part_name, volumes in weekly_muscle_volume.items():
+            volume_target = weekly_volume_targets[body_part_name]
             lower, upper = volumes["weighted_total_sets"]
             if upper < volume_target["minimum"] or lower > volume_target["maximum"]:
                 volume_warnings.append(
-                    _("حجم مؤثر هفتگی «%(muscle)s» در شروع چرخه حدود %(sets)s ست است؛ مرزهای ثبت‌شده برای این هدف MEV=%(minimum)s، MAV=%(optimum)s و MRV=%(maximum)s ست هستند. ست مستقیم کامل و ست غیرمستقیم با ضریب نیم‌ست شمرده شده‌اند.")
+                    _("حجم هفتگی «%(body_part)s» در شروع چرخه حدود %(sets)s ست است؛ مرزهای ثبت‌شده برای این هدف MEV=%(minimum)s، MAV=%(optimum)s و MRV=%(maximum)s ست هستند.")
                     % {
-                        "muscle": muscle_name,
+                        "body_part": body_part_name,
                         "sets": self._format_set_range(int(lower), int(upper)),
                         "minimum": volume_target["minimum"],
                         "optimum": volume_target["optimum"],
                         "maximum": volume_target["maximum"],
+                    }
+                )
+        for root_id, target in planned_volume_targets_by_id.items():
+            if target.get("source") == "fallback":
+                root = body_part_roots[root_id]
+                volume_warnings.append(
+                    _("برای «%(body_part)s» در کتابخانهٔ حجم هفتگی ردیف هدف برای هدف «%(goal)s» و سطح «%(experience)s» پیدا نشد؛ دامنهٔ جایگزین نشان داده شده است.")
+                    % {
+                        "body_part": root.name,
+                        "goal": target.get("goal_band"),
+                        "experience": target.get("experience_band"),
+                    }
+                )
+        if body_part_set_caps:
+            caps_by_value = defaultdict(list)
+            for root_id, cap in body_part_set_caps.items():
+                root = body_part_roots.get(root_id)
+                caps_by_value[cap].append(root.name if root else str(root_id))
+            for cap in sorted(caps_by_value):
+                volume_warnings.append(
+                    _(
+                        "این بخش‌ها در همهٔ %(sessions)s جلسهٔ هفته تمرین داده می‌شوند؛ برای حفظ مرز بازیافت هفتگی، سقف ست هر حرکتشان به %(cap)s ست تنظیم شد: %(body_parts)s."
+                    ) % {
+                        "sessions": sessions,
+                        "cap": cap,
+                        "body_parts": "، ".join(caps_by_value[cap]),
                     }
                 )
         if adherence.get("low"):
@@ -1581,9 +2622,26 @@ class AutomaticProgramService:
             "profile_updated_at": profile.updated_at.isoformat() if profile else None,
             "profile_goal": profile.primary_goal if profile else None,
             "program_goal": goal,
+            "program_type": program_type,
+            "priority_system": {
+                "enabled": bool(priority_body_part),
+                "body_part_id": priority_body_part.pk if priority_body_part else None,
+                "body_part": priority_body_part.name if priority_body_part else None,
+                "session_numbers": [index + 1 for index in priority_day_indexes],
+                "movements_per_session": priority_movements or None,
+            },
             "selected_training_goal": selected_training_goal,
             "training_goal_source": training_goal_source or ("admin" if training_goal else "program_goal"),
             "experience_years": profile.experience_years if profile else None,
+            "experience_months": profile.experience_months if profile else None,
+            "experience_band": effective_experience_band,
+            "experience_band_source": (
+                "difficulty" if difficulty_band
+                else "athlete_profile" if has_profile_experience
+                else None
+            ),
+            "difficulty_rank": difficulty_rank,
+            "profile_experience_band": profile_band if has_profile_experience else None,
             "session_duration_minutes": profile.session_duration_minutes if profile else None,
             "preferred_days": valid_days,
             "readiness": readiness,
@@ -1604,6 +2662,12 @@ class AutomaticProgramService:
                 "weeks": template.weeks,
             } if template else None,
             "equipment_ids": sorted(selected_equipment_ids),
+            "equipment_filter_applied": True,
+            "equipment_source": (
+                "explicit" if equipment_ids is not None
+                else "athlete_profile" if profile_equipment_ids
+                else "none_registered"
+            ),
             "selected_exercise_ids": [item["exercise"] for day in days for item in day["items"]],
             "eligible_exercise_count": len(exercises),
             "excluded_equipment_count": excluded_by_equipment,
@@ -1613,26 +2677,69 @@ class AutomaticProgramService:
             "progression_recommendation_ids": sorted(applied_progression_ids),
             "weekly_muscle_volume": weekly_muscle_volume,
             "weekly_muscle_volume_by_week": weekly_muscle_volume_by_week,
+            "weekly_body_part_volume": weekly_muscle_volume,
+            "weekly_body_part_volume_by_week": weekly_muscle_volume_by_week,
             "weekly_volume_targets": weekly_volume_targets,
-            "weekly_volume_target": self._weekly_volume_target(mapped_training_goal or goal, profile, training_goal=selected_training_goal),
+            "weekly_set_caps": {
+                (body_part_roots[root_id].name if root_id in body_part_roots else str(root_id)): cap
+                for root_id, cap in body_part_set_caps.items()
+            },
+            "movement_allocation": movement_allocation_metadata,
+            "movement_allocation_method": "selected_mev_or_mav_distributed_by_library_sets_and_exposure_count",
+            "movement_count_range": {
+                "minimum": MIN_MOVEMENTS_PER_SESSION,
+                "maximum": MAX_MOVEMENTS_PER_SESSION,
+                "scope": "main_and_superset_or_triset_exercises; excludes_warmups_and_correctives",
+            },
+            "agonist_antagonist_schedule": {
+                "sessions": [
+                    {
+                        "session": allocation["session"],
+                        "pairs": [pair["id"] for pair in allocation.get("agonist_pairs", [])],
+                        "coverage": allocation.get("agonist_pairs", []),
+                    }
+                    for allocation in movement_allocation_metadata
+                    if allocation.get("agonist_pairs")
+                ],
+                "omitted_pairs": omitted_agonist_pair_ids,
+                "rotation": next(
+                    (
+                        plan.get("agonist_pair_rotation")
+                        for plan in session_plans
+                        if plan.get("agonist_pair_rotation") is not None
+                    ),
+                    None,
+                ),
+            } if program_type == WorkoutProgram.ProgramType.AGONIST_ANTAGONIST else None,
+            "weekly_volume_target": self._weekly_volume_target(
+                mapped_training_goal or goal,
+                profile,
+                training_goal=selected_training_goal,
+                experience_band=effective_experience_band,
+            ),
             "periodization": {
                 "cycle_weeks": cycle_weeks,
                 "deload_week": cycle_weeks if cycle_weeks > 1 else None,
                 "deload_sets_multiplier": 0.5,
-                "volume_progression": "MEV_to_MAV",
+                "volume_progression": "MEV_to_MAV_capped_at_MRV",
+                "selected_start_landmark": next(
+                    (target.get("selected_landmark") for target in planned_volume_targets_by_id.values()),
+                    "MEV",
+                ),
+                "mrv_is_hard_cap": True,
                 "description": (
-                    str(_("ست‌های هر عضله از MEV به‌تدریج به MAV نزدیک می‌شوند و هفتهٔ %(week)s با نصف‌کردن حجم سبک‌تر اجرا می‌شود. پیشنهاد هفتهٔ سبک زودتر پس از افت عملکرد فقط با تأیید مربی اعمال می‌شود.") % {"week": cycle_weeks})
+                    str(_("ست‌های هر دستهٔ اصلی بدن از MEV به‌تدریج به MAV نزدیک می‌شوند و هفتهٔ %(week)s با نصف‌کردن حجم سبک‌تر اجرا می‌شود. پیشنهاد هفتهٔ سبک زودتر پس از افت عملکرد فقط با تأیید مربی اعمال می‌شود.") % {"week": cycle_weeks})
                     if cycle_weeks > 1
                     else str(_("چرخه یک‌هفته‌ای است؛ حجم از حداقل مؤثر هدف تعیین می‌شود و هفتهٔ سبک دوره‌ای اعمال نمی‌شود."))
                 ),
             },
             "library_fingerprint": library_fingerprint,
-            "human_review_required": bool(abnormality_ids) or not selected_equipment_ids or bool(readiness.get("low")) or bool(adherence.get("low")) or any(value["fatigue"] >= 75 for value in fatigue.values()) or bool(duration_warnings) or bool(substitution_count),
+            "human_review_required": bool(abnormality_ids) or not selected_equipment_ids or bool(readiness.get("low")) or bool(adherence.get("low")) or any(value["fatigue"] >= 75 for value in fatigue.values()) or bool(duration_warnings) or bool(substitution_count) or bool(priority_warnings) or bool(movement_budget_warnings) or bool(agonist_pair_warnings),
         }
         return {
             "days": days,
             "correctives": corrective_items,
-            "warnings": volume_warnings + profile_warnings + duration_warnings,
+            "warnings": volume_warnings + profile_warnings + duration_warnings + priority_warnings + movement_budget_warnings + agonist_pair_warnings,
             "metadata": metadata,
         }
 
@@ -1859,11 +2966,15 @@ class AutomaticProgramService:
         fatigue_scores: Mapping[int, float] | None = None,
         favorite_ids: set[int] | None = None,
         avoided_ids: set[int] | None = None,
+        suitable_ids: set[int] | None = None,
+        importance_scores: Mapping[int, int] | None = None,
     ) -> Exercise | None:
         """Prefer recovered, favored, and less-used exercises without duplicates."""
         fatigue_scores = fatigue_scores or {}
         favorite_ids = favorite_ids or set()
         avoided_ids = avoided_ids or set()
+        suitable_ids = suitable_ids or set()
+        importance_scores = importance_scores or {}
 
         def rank(items):
             available = [item for item in items if item.pk not in session_used_ids]
@@ -1871,10 +2982,12 @@ class AutomaticProgramService:
                 return None
             def score(item):
                 return (
+                    -importance_scores.get(item.pk, int(item.importance_factor or 3)),
+                    0 if item.pk in suitable_ids else 1,
+                    exposure_counts.get(item.pk, 0),
                     fatigue_scores.get(item.primary_muscle_id, 0.0),
                     1 if item.pk in avoided_ids else 0,
                     0 if item.pk in favorite_ids else 1,
-                    exposure_counts.get(item.pk, 0),
                 )
 
             best = min(score(item) for item in available)
@@ -1895,13 +3008,47 @@ class AutomaticProgramService:
         index: int,
         previous: Mapping[str, str] | None = None,
         method: str = ExerciseTrainingMethod.NORMAL,
+        time_based: bool = False,
+        max_sets: int | None = None,
     ) -> dict[str, str]:
-        """Choose a goal-specific prescription with set-matched rep sequences."""
+        """Choose a goal-specific prescription with set-matched rep sequences.
+
+        ``max_sets`` caps the set choice for bodies with many weekly exposures:
+        catalog values within the cap are preferred and otherwise the smallest
+        available catalog value is used, so the per-movement volume tracks the
+        weekly recovery budget instead of the default catalog order.
+        """
         previous = previous or {}
         prescription = {}
 
         set_values = list(catalogs.get("sets", []))
+        if max_sets is not None and set_values:
+            sized = [(value, cls._set_count(value)) for value in set_values]
+            sized = [
+                (value, (low, high))
+                for value, (low, high) in sized
+                if low > 0 and high >= low
+            ]
+            within_cap = [value for value, (_low, high) in sized if high <= max_sets]
+            if within_cap:
+                set_values = within_cap
+            elif sized:
+                smallest_high = min(high for _value, (_low, high) in sized)
+                set_values = [value for value, (_low, high) in sized if high == smallest_high]
         repetition_values = list(catalogs.get("reps", []))
+        if time_based:
+            # Pressure types that include زمان get second-based repetitions.
+            seconds_values = [
+                value for value in repetition_values
+                if "ثانیه" in str(value or "")
+            ]
+            if seconds_values:
+                repetition_values = seconds_values
+        else:
+            repetition_values = [
+                value for value in repetition_values
+                if "ثانیه" not in str(value or "")
+            ]
         if set_values and repetition_values:
             compatible_sets = [
                 (set_value, cls._repetitions_compatible_with_sets(repetition_values, set_value, method))
@@ -1971,29 +3118,134 @@ class AutomaticProgramService:
         cls,
         items: Sequence[dict[str, Any]],
         exercise_by_id: Mapping[int, Exercise],
+        *,
+        agonist_pairs: Sequence[dict[str, Any]] = (),
+        priority_body_part_id: int | None = None,
+        body_part_map: Mapping[int, ExerciseBodyPart] | None = None,
     ) -> list[dict[str, Any]]:
-        """Preserve target-group order and order each group by exercise type."""
+        """Preserve target order and keep antagonist pair members adjacent."""
         body_part_order = {}
         indexed_items = []
         has_target_order = any("_target_order" in item for item in items)
+
+        pair_groups = []
+        for pair in agonist_pairs:
+            if not isinstance(pair, dict) or not pair.get("id"):
+                continue
+            try:
+                first_ids = {int(value) for value in pair.get("first_body_parts", [])}
+                second_ids = {int(value) for value in pair.get("second_body_parts", [])}
+            except (TypeError, ValueError):
+                continue
+            if first_ids or second_ids:
+                pair_groups.append({"id": str(pair["id"]), "first": first_ids, "second": second_ids})
+
+        priority_root_id = int(priority_body_part_id) if priority_body_part_id else None
+        if priority_root_id and pair_groups:
+            body_part_map = body_part_map or {}
+
+            def includes_priority(pair):
+                for body_part_id in pair["first"] | pair["second"]:
+                    body_part = body_part_map.get(body_part_id)
+                    if (
+                        body_part_id == priority_root_id
+                        or (body_part and body_part.parent_id == priority_root_id)
+                    ):
+                        return True
+                return False
+
+            priority_index = next(
+                (
+                    index for index, pair in enumerate(pair_groups)
+                    if includes_priority(pair)
+                ),
+                None,
+            )
+            if priority_index not in (None, 0):
+                pair_groups.insert(0, pair_groups.pop(priority_index))
+
+        pair_side_counts = defaultdict(int)
         for item_index, item in enumerate(items):
             exercise = exercise_by_id[item["exercise"]]
             body_part_order.setdefault(exercise.body_part_id, item_index)
+            exercise_root_id = exercise.body_part.parent_id or exercise.body_part_id
+            pair_id = None
+            pair_side = None
+            pair_round = 0
+            for pair in pair_groups:
+                if exercise.body_part_id in pair["first"] or exercise_root_id in pair["first"]:
+                    pair_id, pair_side = pair["id"], "agonist"
+                    break
+                if exercise.body_part_id in pair["second"] or exercise_root_id in pair["second"]:
+                    pair_id, pair_side = pair["id"], "antagonist"
+                    break
+            if pair_id:
+                pair_round = pair_side_counts[(pair_id, pair_side)]
+                pair_side_counts[(pair_id, pair_side)] += 1
+                item["agonist_pair_id"] = pair_id
+                item["agonist_pair_side"] = pair_side
+                item["_pair_round"] = pair_round
             indexed_items.append((item_index, item, exercise))
 
-        indexed_items.sort(
-            key=lambda entry: (
-                entry[1].get("_target_order", entry[0]) if has_target_order else 0,
-                0 if cls._is_power_exercise(entry[2]) else 1,
-                body_part_order[entry[2].body_part_id],
-                0 if cls._is_compound_exercise(entry[2]) else 1,
-                entry[0],
+        if pair_groups:
+            pair_rank = {pair["id"]: index for index, pair in enumerate(pair_groups)}
+            indexed_items.sort(
+                key=lambda entry: (
+                    (pair_rank[entry[1]["agonist_pair_id"]],
+                     int(entry[1].get("_pair_round", 0)),
+                     0 if entry[1]["agonist_pair_side"] == "agonist" else 1)
+                    if entry[1].get("agonist_pair_id")
+                    else (len(pair_rank), 0, 0),
+                    entry[1].get("_target_order", entry[0]) if has_target_order else 0,
+                    0 if cls._is_power_exercise(entry[2]) else 1,
+                    0 if cls._is_compound_exercise(entry[2]) else 1,
+                    body_part_order[entry[2].body_part_id],
+                    entry[0],
+                )
             )
-        )
+        else:
+            indexed_items.sort(
+                key=lambda entry: (
+                    entry[1].get("_target_order", entry[0]) if has_target_order else 0,
+                    0 if cls._is_power_exercise(entry[2]) else 1,
+                    0 if cls._is_compound_exercise(entry[2]) else 1,
+                    body_part_order[entry[2].body_part_id],
+                    entry[0],
+                )
+            )
         ordered_items = [item for _item_index, item, _exercise in indexed_items]
         for item in ordered_items:
             item.pop("_target_order", None)
+            item.pop("_pair_round", None)
         return ordered_items
+
+    @staticmethod
+    def _agonist_pair_coverage(
+        items: Sequence[dict[str, Any]],
+        pair_groups: Sequence[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        movement_counts = defaultdict(int)
+        for item in items:
+            pair_id = item.get("agonist_pair_id")
+            side = item.get("agonist_pair_side")
+            if pair_id and side:
+                movement_counts[(pair_id, side)] += (
+                    1 + bool(item.get("superset_exercise")) + bool(item.get("third_exercise"))
+                )
+        return [
+            {
+                "id": str(pair.get("id") or ""),
+                "agonist_movements": movement_counts[(str(pair.get("id") or ""), "agonist")],
+                "antagonist_movements": movement_counts[(str(pair.get("id") or ""), "antagonist")],
+                "complete": bool(
+                    movement_counts[(str(pair.get("id") or ""), "agonist")]
+                    and movement_counts[(str(pair.get("id") or ""), "antagonist")]
+                ),
+                "catalog_missing_sides": list(pair.get("catalog_missing_sides", [])),
+            }
+            for pair in pair_groups
+            if isinstance(pair, dict) and pair.get("id")
+        ]
 
     @classmethod
     def _is_power_exercise(cls, exercise: Exercise) -> bool:
@@ -2046,9 +3298,6 @@ class AutomaticProgramService:
         selected_rank = cls._difficulty_rank(selected_level)
         if selected_rank is None:
             return [difficulty_id]
-        if selected_rank == 2:
-            return list(ExerciseDifficultyLevel.objects.values_list("pk", flat=True))
-
         return [
             level.pk
             for level in ExerciseDifficultyLevel.objects.all()
@@ -2058,7 +3307,7 @@ class AutomaticProgramService:
 
     @classmethod
     def _difficulty_rank(cls, difficulty_level: ExerciseDifficultyLevel | None) -> int | None:
-        """Map a catalog difficulty label to the normalized 0-2 difficulty rank."""
+        """Map a catalog difficulty label to its ordered 0-4 rank."""
         if not difficulty_level:
             return None
         text = " ".join(
@@ -2070,25 +3319,58 @@ class AutomaticProgramService:
             if value
         ).casefold()
         text = text.replace("ي", "ی").replace("ى", "ی").replace("ك", "ک")
-        for rank in (2, 1, 0):
+        if 0 <= getattr(difficulty_level, "sort_order", -1) <= 4:
+            return int(difficulty_level.sort_order)
+        for rank in range(4, -1, -1):
             if any(alias.casefold() in text for alias in cls.DIFFICULTY_ALIASES[rank]):
                 return rank
         return None
 
+    @classmethod
+    def _experience_band_for_rank(cls, rank: int | None) -> str | None:
+        """Map each catalog difficulty rank to its matching volume band."""
+        if rank is None:
+            return None
+        return {
+            0: MuscleVolumeLandmark.ExperienceBand.BEGINNER,
+            1: MuscleVolumeLandmark.ExperienceBand.NOVICE,
+            2: MuscleVolumeLandmark.ExperienceBand.INTERMEDIATE,
+            3: MuscleVolumeLandmark.ExperienceBand.EXPERIENCED,
+            4: MuscleVolumeLandmark.ExperienceBand.VERY_ADVANCED,
+        }.get(rank)
+
     @staticmethod
-    def _secondary_movement_types(
+    def _profile_experience_band(profile: AthleteTrainingProfile | None) -> str:
+        """Resolve the athlete's volume band from exact months when available."""
+        months = profile.experience_months if profile else None
+        if months is None and profile and profile.experience_years is not None:
+            months = profile.experience_years * 12
+        if months is None:
+            return MuscleVolumeLandmark.ExperienceBand.UNSPECIFIED
+        if months < 5:
+            return MuscleVolumeLandmark.ExperienceBand.BEGINNER
+        if months < 24:
+            return MuscleVolumeLandmark.ExperienceBand.NOVICE
+        if months < 48:
+            return MuscleVolumeLandmark.ExperienceBand.INTERMEDIATE
+        if months < 72:
+            return MuscleVolumeLandmark.ExperienceBand.EXPERIENCED
+        return MuscleVolumeLandmark.ExperienceBand.VERY_ADVANCED
+
+    @staticmethod
+    def _primary_muscles(
         ids: Sequence[int],
-    ) -> QuerySet[ExerciseSecondaryMovementType]:
-        """Load the selected target sections from the exercise library."""
-        return ExerciseSecondaryMovementType.objects.filter(pk__in=ids)
+    ) -> QuerySet[Muscle]:
+        """Load selected primary muscles that have eligible catalog exercises."""
+        return Muscle.objects.filter(pk__in=ids, primary_exercises__isnull=False)
 
     @classmethod
-    def _selected_movement_type_ids(
+    def _selected_muscle_ids(
         cls,
-        secondary_movement_counts: Mapping[Any, Any] | Sequence[Any] | None,
-        session_movement_targets: Sequence[dict[str, Any]] | None,
+        muscle_counts: Mapping[Any, Any] | Sequence[Any] | None,
+        session_muscle_targets: Sequence[dict[str, Any]] | None,
     ) -> list[int]:
-        """Normalize legacy and row-based target-section inputs to primary keys."""
+        """Normalize row-based muscle targets to primary keys."""
         selected_ids = []
 
         def add(value):
@@ -2099,36 +3381,36 @@ class AutomaticProgramService:
             if parsed > 0 and parsed not in selected_ids:
                 selected_ids.append(parsed)
 
-        if isinstance(secondary_movement_counts, dict):
-            for movement_type_id in secondary_movement_counts:
-                add(movement_type_id)
-        elif isinstance(secondary_movement_counts, (list, tuple)):
-            for movement_type_id in secondary_movement_counts:
-                add(movement_type_id)
+        if isinstance(muscle_counts, dict):
+            for muscle_id in muscle_counts:
+                add(muscle_id)
+        elif isinstance(muscle_counts, (list, tuple)):
+            for muscle_id in muscle_counts:
+                add(muscle_id)
 
-        if isinstance(session_movement_targets, list):
-            for session_target in session_movement_targets:
+        if isinstance(session_muscle_targets, list):
+            for session_target in session_muscle_targets:
                 if not isinstance(session_target, dict):
                     continue
                 target_entries = cls._session_target_entries(session_target)
                 if target_entries is not None:
-                    for movement_type_id, _count in target_entries:
-                        add(movement_type_id)
+                    for muscle_id, _count in target_entries:
+                        add(muscle_id)
                     continue
-                movement_types = session_target.get("movement_types")
-                if movement_types is None:
-                    movement_types = (session_target.get("counts") or {}).keys()
-                for movement_type_id in movement_types or []:
-                    add(movement_type_id)
+                muscles = session_target.get("muscles")
+                if muscles is None:
+                    muscles = (session_target.get("counts") or {}).keys()
+                for muscle_id in muscles or []:
+                    add(muscle_id)
 
         return selected_ids
 
     @staticmethod
     def _selected_pattern_ids(
-        session_movement_targets: Sequence[dict[str, Any]] | None,
+        session_muscle_targets: Sequence[dict[str, Any]] | None,
     ) -> list[int]:
         selected_ids = []
-        for session in session_movement_targets or []:
+        for session in session_muscle_targets or []:
             if not isinstance(session, dict):
                 continue
             for entry in session.get("patterns", []):
@@ -2142,78 +3424,130 @@ class AutomaticProgramService:
                     selected_ids.append(pattern_id)
         return selected_ids
 
+    @staticmethod
+    def _session_body_part_target_entries(
+        session_target: dict[str, Any],
+    ) -> list[tuple[int, int, str]]:
+        entries = session_target.get("body_parts", []) if isinstance(session_target, dict) else []
+        if not isinstance(entries, list):
+            return []
+        normalized = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                body_part_id = int(entry.get("body_part", entry.get("body_part_id", 0)))
+                count = max(0, min(20, int(entry.get("count", entry.get("movement_count", 0)))))
+            except (TypeError, ValueError):
+                continue
+            if body_part_id > 0:
+                mode = "auto" if entry.get("mode") == "auto" else "manual"
+                normalized.append((body_part_id, count, mode))
+        return normalized
+
+    @classmethod
+    def _selected_body_part_ids(
+        cls,
+        session_muscle_targets: Sequence[dict[str, Any]] | None,
+    ) -> list[int]:
+        selected_ids = []
+        for session in session_muscle_targets or []:
+            if not isinstance(session, dict):
+                continue
+            for body_part_id, _count, _mode in cls._session_body_part_target_entries(session):
+                if body_part_id not in selected_ids:
+                    selected_ids.append(body_part_id)
+        return selected_ids
+
     @classmethod
     def _session_plans(
         cls,
         *,
         sessions: int,
         selected_ids: Sequence[int],
-        secondary_movement_counts: Mapping[Any, Any] | Sequence[Any] | None,
-        session_movement_targets: Sequence[dict[str, Any]] | None,
-        movement_type_map: Mapping[int, Any],
+        muscle_counts: Mapping[Any, Any] | Sequence[Any] | None,
+        session_muscle_targets: Sequence[dict[str, Any]] | None,
+        muscle_map: Mapping[int, Any],
         pattern_type_map: Mapping[int, Any],
+        body_part_map: Mapping[int, ExerciseBodyPart],
+        automatic_body_part_counts: Mapping[tuple[int, int], int] | None = None,
     ) -> list[dict[str, Any]]:
         """Build an ordered movement/count plan for each training session."""
         session_count = max(1, int(sessions))
         fallback_counts = (
-            secondary_movement_counts
-            if isinstance(secondary_movement_counts, dict)
+            muscle_counts
+            if isinstance(muscle_counts, dict)
             else {}
         )
+        automatic_body_part_counts = automatic_body_part_counts or {}
         plans = []
         for index in range(session_count):
             target = (
-                session_movement_targets[index]
-                if isinstance(session_movement_targets, list)
-                and index < len(session_movement_targets)
-                and isinstance(session_movement_targets[index], dict)
+                session_muscle_targets[index]
+                if isinstance(session_muscle_targets, list)
+                and index < len(session_muscle_targets)
+                and isinstance(session_muscle_targets[index], dict)
                 else None
             )
             if target is None:
-                movement_types = list(selected_ids)
+                muscles = list(selected_ids)
                 counts = fallback_counts
             else:
                 target_entries = cls._session_target_entries(target)
                 if target_entries is not None:
-                    movement_types = [movement_type_id for movement_type_id, _count in target_entries]
+                    muscles = [muscle_id for muscle_id, _count in target_entries]
                     counts = {
-                        str(movement_type_id): count
-                        for movement_type_id, count in target_entries
+                        str(muscle_id): count
+                        for muscle_id, count in target_entries
                     }
                 else:
-                    movement_types = target.get("movement_types")
+                    muscles = target.get("muscles")
                     counts = target.get("counts") or {}
-                    if movement_types is None:
-                        movement_types = list(counts.keys())
-            section_plan = []
-            for movement_type_id in cls._ordered_movement_type_ids(movement_types, movement_type_map):
+                    if muscles is None:
+                        muscles = list(counts.keys())
+            muscle_plan = []
+            for muscle_id in cls._ordered_muscle_ids(muscles, muscle_map):
                 count = counts.get(
-                    str(movement_type_id),
-                    counts.get(movement_type_id, 1),
+                    str(muscle_id),
+                    counts.get(muscle_id, 1),
                 ) if isinstance(counts, dict) else 1
                 try:
                     count = max(0, min(20, int(count or 0)))
                 except (TypeError, ValueError):
                     count = 1
                 if count:
-                    section_plan.append((movement_type_id, count))
+                    muscle_plan.append((muscle_id, count))
 
             pattern_plan = []
             if isinstance(target, dict):
-                for pattern_id, count in cls._pattern_target_entries(target):
+                for pattern_id, count, mode in cls._pattern_target_entries(target):
                     try:
                         pattern_id = int(pattern_id)
                         count = max(0, min(20, int(count or 0)))
                     except (TypeError, ValueError):
                         continue
                     if pattern_id in pattern_type_map and count:
-                        pattern_plan.append((pattern_id, count))
+                        pattern_plan.append((pattern_id, count, mode))
+
+            body_part_plan = []
+            for body_part_id, count, mode in cls._session_body_part_target_entries(target or {}):
+                if body_part_id not in body_part_map:
+                    continue
+                if mode == "auto":
+                    count = automatic_body_part_counts.get((index, body_part_id), count)
+                if count:
+                    body_part_plan.append((body_part_id, count, mode))
 
             plans.append(
                 {
                     "name": str(target.get("name") or "") if isinstance(target, dict) else "",
-                    "sections": section_plan,
+                    "muscles": muscle_plan,
                     "patterns": pattern_plan,
+                    "body_parts": body_part_plan,
+                    "agonist_pairs": list(target.get("agonist_pairs", [])) if isinstance(target, dict) and isinstance(target.get("agonist_pairs"), list) else [],
+                    "omitted_agonist_pairs": list(target.get("omitted_agonist_pairs", [])) if isinstance(target, dict) and isinstance(target.get("omitted_agonist_pairs"), list) else [],
+                    "agonist_pair_rotation": target.get("agonist_pair_rotation") if isinstance(target, dict) else None,
+                    "agonist_catalog_shortages": list(target.get("agonist_catalog_shortages", [])) if isinstance(target, dict) and isinstance(target.get("agonist_catalog_shortages"), list) else [],
                 }
             )
         return plans
@@ -2222,10 +3556,10 @@ class AutomaticProgramService:
     def _session_target_entries(
         session_target: dict[str, Any],
     ) -> list[tuple[Any, Any]] | None:
-        """Return row-based session targets as ``(movement_type_id, count)`` pairs.
+        """Return row-based session targets as ``(muscle_id, count)`` pairs.
 
         The editor stores each session as separate target rows. The older
-        ``movement_types``/``counts`` shape remains supported for saved payloads
+        ``muscles``/``counts`` shape remains supported for saved payloads
         and callers that use the service directly.
         """
 
@@ -2238,21 +3572,18 @@ class AutomaticProgramService:
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
-            movement_type_id = entry.get(
-                "movement_type",
-                entry.get("movement_type_id", entry.get("target_section")),
-            )
+            muscle_id = entry.get("muscle")
             count = entry.get(
                 "count",
                 entry.get("movement_count", entry.get("movements", 0)),
             )
-            normalized.append((movement_type_id, count))
+            normalized.append((muscle_id, count))
         return normalized
 
     @staticmethod
     def _pattern_target_entries(
         session_target: dict[str, Any],
-    ) -> list[tuple[Any, Any]]:
+    ) -> list[tuple[Any, Any, str]]:
         entries = session_target.get("patterns", [])
         if not isinstance(entries, list):
             return []
@@ -2261,29 +3592,29 @@ class AutomaticProgramService:
             if not isinstance(entry, dict):
                 continue
             pattern_id = entry.get("movement_pattern", entry.get("id"))
-            normalized.append((pattern_id, entry.get("count", 0)))
+            normalized.append((pattern_id, entry.get("count", 0), "auto" if entry.get("mode") == "auto" else "manual"))
         return normalized
 
     @classmethod
-    def _ordered_movement_type_ids(
+    def _ordered_muscle_ids(
         cls,
         ids: Sequence[Any] | None,
-        movement_type_map: Mapping[int, Any],
+        muscle_map: Mapping[int, Any],
     ) -> list[int]:
         """Preserve requested order while placing core and lower-back work last."""
         ordered = []
         for value in ids or []:
             try:
-                movement_type_id = int(value)
+                muscle_id = int(value)
             except (TypeError, ValueError):
                 continue
-            if movement_type_id in movement_type_map and movement_type_id not in ordered:
-                ordered.append(movement_type_id)
+            if muscle_id in muscle_map and muscle_id not in ordered:
+                ordered.append(muscle_id)
         return sorted(
             ordered,
-            key=lambda movement_type_id: (
-                cls._is_core_or_lower_back_movement_type(movement_type_map[movement_type_id]),
-                ordered.index(movement_type_id),
+            key=lambda muscle_id: (
+                cls._is_core_or_lower_back_movement_type(muscle_map[muscle_id]),
+                ordered.index(muscle_id),
             ),
         )
 
@@ -2332,6 +3663,81 @@ class AutomaticProgramService:
                 "erector spinae",
             )
         )
+
+    @staticmethod
+    def _auto_excluded_body_part_ids() -> set[int]:
+        """Body parts never picked automatically (neck stays coach-only)."""
+        return set(
+            ExerciseBodyPart.objects.filter(
+                Q(name__icontains="گردن", parent__name__icontains="پشت")
+                | Q(name_en__icontains="neck", parent__name_en__icontains="upper back")
+            ).values_list("pk", flat=True)
+        )
+
+    @staticmethod
+    def _is_lumbar_body_part(body_part: Any) -> bool:
+        """Return whether a body part is the lumbar (کمر) leaf of the lower back."""
+        name = str(getattr(body_part, "name", "") or "")
+        name_en = str(getattr(body_part, "name_en", "") or "").casefold()
+        parent = getattr(body_part, "parent", None)
+        parent_name = str(getattr(parent, "name", "") or "")
+        parent_name_en = str(getattr(parent, "name_en", "") or "").casefold()
+        return (
+            "کمر" in name or name_en == "lumbar"
+        ) and (
+            "بخش پایینی پشت" in parent_name or parent_name_en == "lower back"
+        )
+
+    @staticmethod
+    def _movement_is_time_based(exercise: Any) -> bool:
+        """Second-based prescriptions for pressure types that include زمان."""
+        return ExercisePressureService.includes_time(exercise)
+
+    @staticmethod
+    def _seconds_repetition_values(catalogs: Mapping[str, Sequence[str]]) -> list[str]:
+        return [
+            value
+            for value in catalogs.get("reps", [])
+            if "ثانیه" in str(value or "")
+        ]
+
+    @classmethod
+    def _annotate_movement_rules(
+        cls,
+        item: dict[str, Any],
+        exercise_by_id: Mapping[int, Exercise],
+    ) -> None:
+        """Append per-side and pause-hold guidance to the movement note."""
+        movements = []
+        for key in ("exercise", "superset_exercise", "third_exercise"):
+            if key == "exercise" and str(item.get("exercise_type") or "strength").strip().lower() == "cardio":
+                continue
+            try:
+                exercise = exercise_by_id.get(int(item.get(key) or 0))
+            except (TypeError, ValueError):
+                exercise = None
+            if exercise is not None:
+                movements.append(exercise)
+        if not movements:
+            return
+        unilateral_text = str(_("تکرار برای هر طرف است."))
+        pause_text = str(_("هشدار: مدت مکث این حرکت را در توضیحات بیان کنید."))
+        note = str(item.get("note") or "")
+        note = note.replace(unilateral_text, "").replace(unilateral_text.rstrip("."), "")
+        note = note.replace(pause_text, "")
+        note = re.sub(r"\s+", " ", note).strip(" —–-")
+        note_parts = [note]
+        if any(
+            ExercisePressureService.is_unilateral_name(f"{movement.name} {movement.name_en}")
+            for movement in movements
+        ):
+            note_parts.append(unilateral_text)
+        if any(
+            ExercisePressureService.is_isometric_name(f"{movement.name} {movement.name_en}")
+            for movement in movements
+        ):
+            note_parts.append(pause_text)
+        item["note"] = " ".join(part for part in note_parts if part).strip()
 
     @classmethod
     def _lookup_values(

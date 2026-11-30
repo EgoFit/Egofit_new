@@ -277,7 +277,7 @@
     }
 }
 
-@media (min-width: 768px) {
+@media (min-width: 760px) {
     .auth-mobile-main {
         padding: 40px 24px;
     }

@@ -97,7 +97,7 @@ class ManagementApiTests(ApiTestCase):
         self.assertTrue(notification.read)
 
     def test_admin_user_filters_split_roles(self):
-        admin = self.create_user("مدیر", "09120000501", is_admin=True)
+        admin = self.create_user("مدیر", "09120000501", is_admin=True, is_superuser=True)
         coach = self.create_user("مربی", "09120000502", is_coach=True)
         headers = self.headers_for(admin)
 
@@ -109,7 +109,7 @@ class ManagementApiTests(ApiTestCase):
         self.assertNotIn(coach.pk, {row["id"] for row in athletes})
 
     def test_admin_can_grant_coach_role_and_assign_coach(self):
-        admin = self.create_user("مدیر دو", "09120000511", is_admin=True)
+        admin = self.create_user("مدیر دو", "09120000511", is_admin=True, is_superuser=True)
         headers = self.headers_for(admin)
         coach = self.create_user("مربی دو", "09120000512")
         athlete = self.create_user("ورزشکار دو", "09120000513")
@@ -136,8 +136,8 @@ class ManagementApiTests(ApiTestCase):
 
     def test_dual_role_account_can_manage_a_roster(self):
         """An administrator may also carry coach access (the owner account does)."""
-        actor = self.create_user("مدیر ارشد", "09120000514", is_admin=True)
-        owner = self.create_user("مالک", "09120000519", is_admin=True)
+        actor = self.create_user("مدیر ارشد", "09120000514", is_admin=True, is_superuser=True)
+        owner = self.create_user("مالک", "09120000519", is_admin=True, is_superuser=True)
         athlete = self.create_user("شاگرد مالک", "09120000515", coach=owner)
 
         grant = self.client.patch(
@@ -218,7 +218,7 @@ class ManagementApiTests(ApiTestCase):
         coach = self.create_user(
             "مربی قالب API", "09120000591", is_coach=True, can_use_automatic_programming=True
         )
-        private_owner = self.create_user("مالک خصوصی", "09120000592", is_admin=True)
+        private_owner = self.create_user("مالک خصوصی", "09120000592", is_admin=True, is_superuser=True)
         shared = ProgramTemplate.objects.create(
             owner=private_owner,
             title="قالب مشترک",
@@ -265,7 +265,7 @@ class ManagementApiTests(ApiTestCase):
 
     @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
     def test_admin_course_lifecycle_matches_admin_content_screen(self):
-        admin = self.create_user("مدیر محتوا", "09120000521", is_admin=True)
+        admin = self.create_user("مدیر محتوا", "09120000521", is_admin=True, is_superuser=True)
         headers = self.headers_for(admin)
 
         created = self.client.post(
@@ -320,7 +320,7 @@ class ManagementApiTests(ApiTestCase):
         self.assertIn(course_id, {row["id"] for row in listing.json()["data"]["items"]})
 
     def test_admin_transactions_return_all_ledgers(self):
-        admin = self.create_user("مدیر مالی", "09120000531", is_admin=True)
+        admin = self.create_user("مدیر مالی", "09120000531", is_admin=True, is_superuser=True)
         headers = self.headers_for(admin)
 
         response = self.client.get(reverse("api:admin_transactions"), **headers)
@@ -365,7 +365,7 @@ class ManagementApiTests(ApiTestCase):
         import jdatetime
 
         coach = self.create_user("مربی بازه", "09120000551", is_coach=True)
-        admin = self.create_user("مدیر بازه", "09120000552", is_admin=True)
+        admin = self.create_user("مدیر بازه", "09120000552", is_admin=True, is_superuser=True)
         athlete = self.create_user("شاگرد بازه", "09120000553", coach=coach)
 
         inside = jdatetime.date(1405, 3, 10).togregorian()
@@ -468,7 +468,7 @@ class ManagementApiTests(ApiTestCase):
     def test_coach_blog_submission_requires_admin_approval(self):
         """A coach drafts a post; it only becomes public after admin approval."""
         coach = self.create_user("مربی وبلاگ", "09120000561", is_coach=True)
-        admin = self.create_user("مدیر وبلاگ", "09120000562", is_admin=True)
+        admin = self.create_user("مدیر وبلاگ", "09120000562", is_admin=True, is_superuser=True)
 
         created = self.client.post(
             reverse("api:coach_articles"),

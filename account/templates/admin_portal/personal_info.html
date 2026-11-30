@@ -69,6 +69,12 @@
             {{ form.coach }}
             {{ form.coach.errors }}
         </div>
+        <div class="field-group admin-form-grid__full">
+            <label for="{{ form.experience_months.id_for_label }}">{{ form.experience_months.label }}</label>
+            {{ form.experience_months }}
+            {% if form.experience_months.help_text %}<small>{{ form.experience_months.help_text }}</small>{% endif %}
+            {{ form.experience_months.errors }}
+        </div>
         <button type="submit" class="admin-primary-btn">{% trans 'ثبت' %}</button>
     </form>
 </section>

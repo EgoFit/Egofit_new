@@ -20,6 +20,7 @@ from account.models import (
     WorkoutSession,
     WorkoutSetResult,
 )
+from account.services.exercise_pressure_service import ExercisePressureService
 from account.services.gym_program_service import GymProgramService
 from account.services.training_periodization_service import TrainingPeriodizationService
 from account.utils import normalize_digits
@@ -91,6 +92,9 @@ class TrainingDataService:
             active_sets = TrainingPeriodizationService.active_sets(program, sets, item=item) if program else str(sets or "")
             sets_min, sets_max = GymProgramService._range_from_text(active_sets)
             reps_min, reps_max = GymProgramService._range_from_text(reps)
+            time_based = exercise is not None and ExercisePressureService.includes_time(exercise)
+            if time_based:
+                reps_min = reps_max = None
             rest_min, rest_max = GymProgramService._range_from_text(rest)
             return {
                 "exercise": exercise,
@@ -100,8 +104,8 @@ class TrainingDataService:
                 "planned_sets": active_sets,
                 "planned_sets_min": sets_min,
                 "planned_sets_max": sets_max,
-                "planned_reps_min": item.reps_min if primary and item.reps_min is not None else reps_min,
-                "planned_reps_max": item.reps_max if primary and item.reps_max is not None else reps_max,
+                "planned_reps_min": None if time_based else (item.reps_min if primary and item.reps_min is not None else reps_min),
+                "planned_reps_max": None if time_based else (item.reps_max if primary and item.reps_max is not None else reps_max),
                 "planned_load_kg": item.target_load_kg if primary else None,
                 "planned_load_percent_1rm": item.target_load_percent_1rm if primary else None,
                 "planned_rpe": item.target_rpe if primary else None,
@@ -156,7 +160,13 @@ class TrainingDataService:
         items = {
             item.pk: item
             for item in WorkoutProgramExercise.objects.filter(day=day).select_related(
-                "exercise", "cardio_exercise", "superset_exercise", "third_exercise"
+                "exercise",
+                "exercise__pressure_type",
+                "cardio_exercise",
+                "superset_exercise",
+                "superset_exercise__pressure_type",
+                "third_exercise",
+                "third_exercise__pressure_type",
             )
         }
         gym_service = GymProgramService()
@@ -187,7 +197,28 @@ class TrainingDataService:
             planned_sets_min, planned_sets_max = GymProgramService._range_from_text(planned_sets)
             actual_reps = cls._integer(row.get("actual_reps"), f"sets.{index}.actual_reps", maximum=1000)
             actual_load = cls._decimal(row.get("actual_load_kg"), f"sets.{index}.actual_load_kg")
-            duration = cls._integer(row.get("duration_seconds"), f"sets.{index}.duration_seconds", maximum=604800)
+            body_weight_kg = None
+            if exercise is not None:
+                pressure_kind = ExercisePressureService.kind(exercise)
+                if ExercisePressureService.uses_body_weight(pressure_kind):
+                    body_weight_kg = user.weight_kg
+                    if body_weight_kg is None or body_weight_kg <= 0:
+                        raise ValidationError({
+                            f"sets.{index}.actual_load_kg": _(
+                                "رکورد حرکت «%(movement)s» به وزن بدن شما وابسته است؛ ابتدا وزن بدن را در پروفایل ثبت کنید."
+                            ) % {"movement": exercise.name},
+                        })
+                actual_load = ExercisePressureService.effective_load(
+                    exercise,
+                    actual_load,
+                    body_weight_kg,
+                )
+            duration = cls._integer(
+                row.get("duration_seconds"),
+                f"sets.{index}.duration_seconds",
+                minimum=1 if exercise is not None and ExercisePressureService.includes_time(exercise) else 0,
+                maximum=604800,
+            )
             distance = cls._decimal(row.get("distance_m"), f"sets.{index}.distance_m", minimum=Decimal("0.01"), maximum=Decimal("1000000"))
             average_heart_rate = cls._integer(row.get("average_heart_rate_bpm"), f"sets.{index}.average_heart_rate_bpm", minimum=30, maximum=240)
             peak_heart_rate = cls._integer(row.get("peak_heart_rate_bpm"), f"sets.{index}.peak_heart_rate_bpm", minimum=30, maximum=240)
@@ -196,6 +227,17 @@ class TrainingDataService:
             completed = row.get("completed", True)
             if not isinstance(completed, bool):
                 raise ValidationError({f"sets.{index}.completed": _("وضعیت انجام باید درست یا نادرست باشد.")})
+            if (
+                completed
+                and exercise is not None
+                and ExercisePressureService.includes_time(exercise)
+                and duration is None
+            ):
+                raise ValidationError({
+                    f"sets.{index}.duration_seconds": _(
+                        "مدت حرکت زمان‌دار را برحسب ثانیه ثبت کنید."
+                    ),
+                })
             is_warmup = row.get("is_warmup", False)
             if not isinstance(is_warmup, bool):
                 raise ValidationError({f"sets.{index}.is_warmup": _("نوع ست باید درست یا نادرست باشد.")})
@@ -246,6 +288,7 @@ class TrainingDataService:
                 "target_heart_rate_max": movement["target_heart_rate_max"],
                 "actual_reps": actual_reps,
                 "actual_load_kg": actual_load,
+                "body_weight_kg": body_weight_kg,
                 "duration_seconds": duration,
                 "distance_m": distance,
                 "average_heart_rate_bpm": average_heart_rate,
@@ -302,41 +345,60 @@ class TrainingDataService:
             set_records.append(result)
         WorkoutSetResult.objects.bulk_create(set_records)
         for result in set_records:
-            if result.exercise_id is None or result.actual_load_kg is None or result.is_warmup:
+            if result.exercise_id is None or result.is_warmup:
                 continue
             repetitions = normalize_digits(result.planned_reps or "").strip()
-            performance, created = WorkoutPerformanceRecord.objects.get_or_create(
-                user=user,
-                exercise_id=result.exercise_id,
-                repetitions=repetitions,
-                mode=WorkoutPerformanceRecord.Mode.WEIGHT,
-                set_number=result.set_number,
-                recorded_on=timezone.localdate(started_at),
-                defaults={
-                    "program": program,
-                    "program_exercise": result.program_exercise,
-                    "value": result.actual_load_kg,
-                },
-            )
-            if not created and result.actual_load_kg > performance.value:
-                performance.value = result.actual_load_kg
-                performance.program = program
-                performance.program_exercise = result.program_exercise
-                performance.save(update_fields=["value", "program", "program_exercise", "updated_at"])
-            best, best_created = WorkoutBestRecord.objects.get_or_create(
-                user=user,
-                exercise_id=result.exercise_id,
-                defaults={
-                    "program": program,
-                    "program_exercise": result.program_exercise,
-                    "value": result.actual_load_kg,
-                },
-            )
-            if not best_created and result.actual_load_kg > best.value:
-                best.value = result.actual_load_kg
-                best.program = program
-                best.program_exercise = result.program_exercise
-                best.save(update_fields=["value", "program", "program_exercise", "recorded_at"])
+            pressure_kind = ExercisePressureService.kind(result.exercise)
+            records_to_save = []
+            if result.actual_load_kg is not None and (
+                result.actual_load_kg > 0
+                or pressure_kind == ExercisePressureService.ASSISTED
+            ):
+                load_mode = (
+                    WorkoutPerformanceRecord.Mode.BODY_WEIGHT
+                    if pressure_kind == ExercisePressureService.BODYWEIGHT
+                    else WorkoutPerformanceRecord.Mode.WEIGHT
+                )
+                records_to_save.append((load_mode, result.actual_load_kg))
+            if result.duration_seconds is not None and ExercisePressureService.includes_time(result.exercise):
+                records_to_save.append((
+                    WorkoutPerformanceRecord.Mode.TIME,
+                    Decimal(result.duration_seconds),
+                ))
+            for mode, value in records_to_save:
+                performance, created = WorkoutPerformanceRecord.objects.get_or_create(
+                    user=user,
+                    exercise_id=result.exercise_id,
+                    repetitions=repetitions,
+                    mode=mode,
+                    set_number=result.set_number,
+                    recorded_on=timezone.localdate(started_at),
+                    defaults={
+                        "program": program,
+                        "program_exercise": result.program_exercise,
+                        "value": value,
+                    },
+                )
+                if not created and value > performance.value:
+                    performance.value = value
+                    performance.program = program
+                    performance.program_exercise = result.program_exercise
+                    performance.save(update_fields=["value", "program", "program_exercise", "updated_at"])
+            if result.actual_load_kg is not None and result.actual_load_kg > 0:
+                best, best_created = WorkoutBestRecord.objects.get_or_create(
+                    user=user,
+                    exercise_id=result.exercise_id,
+                    defaults={
+                        "program": program,
+                        "program_exercise": result.program_exercise,
+                        "value": result.actual_load_kg,
+                    },
+                )
+                if not best_created and result.actual_load_kg > best.value:
+                    best.value = result.actual_load_kg
+                    best.program = program
+                    best.program_exercise = result.program_exercise
+                    best.save(update_fields=["value", "program", "program_exercise", "recorded_at"])
         from account.services.exercise_strength_service import ExerciseStrengthService
         from account.services.progression_recommendation_service import ProgressionRecommendationService
 
@@ -388,6 +450,7 @@ class TrainingDataService:
                     "target_heart_rate_max": result.target_heart_rate_max,
                     "actual_reps": result.actual_reps,
                     "actual_load_kg": str(result.actual_load_kg) if result.actual_load_kg is not None else None,
+                    "body_weight_kg": str(result.body_weight_kg) if result.body_weight_kg is not None else None,
                     "duration_seconds": result.duration_seconds,
                     "distance_m": str(result.distance_m) if result.distance_m is not None else None,
                     "average_heart_rate_bpm": result.average_heart_rate_bpm,

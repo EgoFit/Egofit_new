@@ -18,7 +18,7 @@
     <section class="admin-files-panel">
         <div class="admin-files-panel__header">
             <h2>{% trans 'برنامه‌ها و اسناد' %}</h2>
-            <a href="{% url 'register:admin_upload' target_user.id %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'آپلود فایل جدید' %}</a>
+            {% if can_upload_user_files %}<a href="{% url 'register:admin_upload' target_user.id %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'آپلود فایل جدید' %}</a>{% endif %}
         </div>
         <div class="admin-file-list">
             {% for document in client_documents %}
@@ -29,10 +29,10 @@
                     </div>
                     <div class="admin-result-card__actions">
                         <a href="{{ document.file|public_media_url }}" class="admin-secondary-btn admin-secondary-btn--small" download>{% trans 'دانلود' %}</a>
-                        <form method="post" action="{% url 'register:admin_user_file_delete' target_user.id 'document' document.pk %}" onsubmit="return confirm('{% trans "آیا از حذف این فایل اطمینان دارید؟" %}');">
+                        {% if can_delete_user_files %}<form method="post" action="{% url 'register:admin_user_file_delete' target_user.id 'document' document.pk %}" onsubmit="return confirm('{% trans "آیا از حذف این فایل اطمینان دارید؟" %}');">
                             {% csrf_token %}
                             <button type="submit" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'حذف' %}</button>
-                        </form>
+                        </form>{% endif %}
                     </div>
                 </article>
             {% empty %}
@@ -53,10 +53,10 @@
                     <div class="admin-result-card__actions">
                         {% if media.image %}<a href="{{ media.image|public_media_url }}" class="admin-secondary-btn admin-secondary-btn--small" download>{% trans 'دانلود تصویر' %}</a>{% endif %}
                         {% if media.video %}<a href="{{ media.video|public_media_url }}" class="admin-secondary-btn admin-secondary-btn--small" download>{% trans 'دانلود ویدیو' %}</a>{% endif %}
-                        <form method="post" action="{% url 'register:admin_user_file_delete' target_user.id 'media' media.pk %}" onsubmit="return confirm('{% trans "آیا از حذف این فایل اطمینان دارید؟" %}');">
+                        {% if can_delete_user_files %}<form method="post" action="{% url 'register:admin_user_file_delete' target_user.id 'media' media.pk %}" onsubmit="return confirm('{% trans "آیا از حذف این فایل اطمینان دارید؟" %}');">
                             {% csrf_token %}
                             <button type="submit" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'حذف' %}</button>
-                        </form>
+                        </form>{% endif %}
                     </div>
                 </article>
             {% empty %}

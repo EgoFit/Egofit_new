@@ -6,7 +6,21 @@
 
 .admin-mobile-client-button { display: none; }
 
-@media (max-width: 700px) {
+.admin-exercise-filter-field {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    color: var(--admin-muted, #64748b);
+    font-size: 0.76rem;
+    font-weight: 700;
+}
+
+.admin-exercise-filter-field select {
+    width: 100%;
+    min-width: 0;
+}
+
+@media (max-width: 759.98px) {
     .admin-mobile-client-button { display: inline-flex; }
 }
 
@@ -1147,7 +1161,7 @@
     max-width: none;
 }
 
-@media (min-width: 901px) {
+@media (min-width: 970px) {
     .admin-app__content {
         width: min(1120px, calc(100% - 32px));
     }
@@ -1386,7 +1400,7 @@
     grid-column: 1 / -1;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 759.98px) {
     .admin-training-recommendation__form {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -1666,6 +1680,16 @@
     background: rgba(52, 84, 209, .05);
 }
 
+.admin-training-queue__warning {
+    margin: .6rem 0 0;
+    padding: .75rem;
+    border-inline-start: 3px solid #dc2626;
+    border-radius: .5rem;
+    background: rgba(220, 38, 38, .07);
+    color: #b91c1c;
+    font-weight: 800;
+}
+
 .admin-training-queue__evidence h3,
 .admin-training-queue__audit h3 {
     margin: 0 0 .6rem;
@@ -1739,7 +1763,7 @@
     }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 759.98px) {
     .admin-training-recommendation-summary {
         align-items: flex-start;
         flex-direction: column;
@@ -2550,7 +2574,7 @@
 .dark .admin-dashboard .admin-cardio-targets__table thead th { color: #b6c2d4; background: rgba(15, 23, 42, .68); }
 .dark .admin-dashboard .admin-cardio-targets__method summary { color: #d5deeb; }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
     .admin-cardio-targets { gap: 14px; border-radius: 18px; }
     .admin-cardio-targets__header { align-items: flex-start; flex-direction: row; }
     .admin-cardio-targets__title-wrap { align-items: flex-start; }
@@ -2622,7 +2646,7 @@
     color: #6b7280;
 }
 
-@media (min-width: 901px) {
+@media (min-width: 970px) {
     .admin-app {
         padding: 28px 0 116px;
     }
@@ -2673,6 +2697,11 @@
         grid-template-columns: minmax(0, 1fr) auto;
         align-items: center;
         max-width: 560px;
+    }
+
+    .admin-search-screen .admin-exercise-filter-form {
+        grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+        max-width: none;
     }
 
     .admin-search-screen > .admin-primary-btn {
@@ -2878,7 +2907,7 @@
     font-weight: 700;
 }
 
-@media (min-width: 640px) {
+@media (min-width: 760px) {
     .admin-toast-stack {
         inset-inline: auto;
         left: 50%;
@@ -2898,7 +2927,7 @@
     }
 }
 
-@media (min-width: 640px) and (max-width: 900px) {
+@media (min-width: 760px) and (max-width: 969.98px) {
     .admin-stat-grid {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }
@@ -3547,7 +3576,7 @@
 
 .automatic-session-target__row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(120px, .35fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(150px, .7fr) minmax(88px, .32fr) auto;
     gap: 8px;
     align-items: end;
     padding: 8px;
@@ -3595,7 +3624,7 @@
     text-align: center;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 759.98px) {
     .admin-program-card__head,
     .admin-program-section-head {
         align-items: flex-start;
@@ -3990,7 +4019,7 @@
     background: linear-gradient(115deg, rgba(15, 118, 110, 0.18), #151b29 58%);
 }
 
-@media (max-width: 720px) {
+@media (max-width: 759.98px) {
     .admin-health-alert-push,
     .admin-health-alert-settings {
         align-items: stretch;
@@ -4145,12 +4174,12 @@
     margin: 0;
 }
 
-@media (min-width: 901px) {
+@media (min-width: 970px) {
     .admin-notifications-screen {
         width: min(960px, 100%) !important;
     }
 }
-@media (max-width: 901px) {
+@media (max-width: 969.98px) {
     .admin-result-card__actions {
     display: flex;
     flex-direction: column-reverse;
@@ -4259,7 +4288,7 @@
 .admin-mood-table td { color: #111827; }
 .dark .admin-health-record { background: rgba(15, 23, 42, .68); }
 .dark .admin-health-record h3, .dark .admin-mood-table td { color: #e2e8f0; }
-@media (max-width: 700px) { .admin-health-record { align-items: stretch; flex-direction: column; } .admin-health-record .admin-result-card__actions { justify-content: flex-start; } .admin-health-screen .mood-chart-wrap, .mood-chart-wrap { height: 300px; } }
+@media (max-width: 759.98px) { .admin-health-record { align-items: stretch; flex-direction: column; } .admin-health-record .admin-result-card__actions { justify-content: flex-start; } .admin-health-screen .mood-chart-wrap, .mood-chart-wrap { height: 300px; } }
 
 .admin-library-bulk-delete {
     display: flex;
@@ -4502,7 +4531,7 @@
     color: #f8fafc;
 }
 
-@media (max-width: 700px) {
+@media (max-width: 759.98px) {
     .admin-lookup-result-list {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -4521,7 +4550,7 @@
     }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
     .admin-lookup-bulk-delete {
         grid-template-columns: minmax(0, 1fr);
         justify-items: stretch;
@@ -5014,7 +5043,7 @@
     color: #b91c1c;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
     .admin-library-bulk-delete {
         align-items: stretch;
         flex-direction: column;
@@ -5073,7 +5102,7 @@
     }
 }
 
-/* Muscle-volume library: searchable, one-muscle pages with responsive value cards. */
+/* Body-part volume library: searchable main-category pages with responsive value cards. */
 .muscle-volume-screen {
     display: grid;
     gap: 1rem;
@@ -5187,6 +5216,14 @@
 }
 
 .muscle-volume-table tbody tr:last-child td { border-bottom: 0; }
+.muscle-volume-table__band-heading th {
+    padding-block: .65rem;
+    background: rgba(96, 125, 255, .08);
+    color: var(--admin-ink, #172033);
+    font-size: .82rem;
+    font-weight: 850;
+    text-align: start;
+}
 .muscle-volume-table__empty { color: var(--admin-muted, #64748b); text-align: center; }
 .muscle-volume-table__empty a { margin-inline-start: .3rem; color: #3454d1; font-weight: 850; text-decoration: none; }
 
@@ -5394,12 +5431,14 @@
 .dark .admin-training-queue__sets td,
 .dark .muscle-volume-table th,
 .dark .muscle-volume-table td { border-color: rgba(148, 163, 184, .14); color: #d5deeb; }
+.dark .muscle-volume-table__band-heading th { background: rgba(96, 125, 255, .14); }
 .dark .admin-training-queue__table tbody tr.is-selected { background: rgba(96, 125, 255, .13); }
 .dark .admin-training-queue__tab { color: #b6c2d4; }
 .dark .admin-training-queue__tab.is-active { background: rgba(96, 125, 255, .2); color: #dbeafe; }
 .dark .admin-training-queue__tab strong,
 .dark .admin-training-queue__metrics > span { color: #b6c2d4; }
 .dark .admin-training-queue__rationale { background: rgba(96, 125, 255, .1); color: #cbd5e1; }
+.dark .admin-training-queue__warning { background: rgba(220, 38, 38, .18); color: #fca5a5; }
 .dark .admin-training-queue__status--accepted,
 .dark .admin-training-queue__status--edited { color: #86efac; }
 .dark .admin-training-queue__status--rejected { color: #fca5a5; }
@@ -5427,7 +5466,7 @@
 .dark .muscle-volume-action-btn--delete,
 .dark .program-template-remove-btn { border-color: rgba(248, 113, 113, .24); background: rgba(220, 38, 38, .14); color: #fecaca; }
 
-@media (max-width: 760px) {
+@media (max-width: 759.98px) {
     .muscle-volume-card { padding: .7rem; }
     .muscle-volume-card__header { align-items: flex-start; flex-direction: column; }
     .muscle-volume-table-wrap { overflow: visible; border: 0; }
@@ -5442,6 +5481,13 @@
         border: 1px solid rgba(148, 163, 184, .2);
         border-radius: .9rem;
         background: rgba(148, 163, 184, .035);
+    }
+    .muscle-volume-table__band-heading th {
+        display: block;
+        grid-column: 1 / -1;
+        border: 0;
+        border-radius: .7rem;
+        text-align: right;
     }
     .muscle-volume-table td,
     .muscle-volume-table td:nth-child(3),

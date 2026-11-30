@@ -14,7 +14,7 @@
     var daysInput = document.getElementById("id_days_per_week");
     if (!root || !form || !hiddenPayload || !sessionList || !daysInput) return;
 
-    var movementTypes = readJson("program-template-movement-types", []);
+    var muscles = readJson("program-template-muscles", []);
     var movementPatterns = readJson("program-template-movement-patterns", []);
     var initialPayload = readJson("program-template-initial-payload", {});
     var labels = root.dataset;
@@ -42,18 +42,18 @@
     }
 
     function existingSessions(payload) {
-        var saved = Array.isArray(payload.session_movement_targets) ? payload.session_movement_targets : [];
+        var saved = Array.isArray(payload.session_muscle_targets) ? payload.session_muscle_targets : [];
         if (saved.length) {
             return saved.map(function (session, index) {
                 session = session && typeof session === "object" ? session : {};
                 var counts = session.counts && typeof session.counts === "object" ? session.counts : {};
-                var movementIds = Array.isArray(session.movement_types)
-                    ? session.movement_types
+                var muscleIds = Array.isArray(session.muscles)
+                    ? session.muscles
                     : Object.keys(counts);
                 var targets = Array.isArray(session.targets)
                     ? session.targets
-                    : movementIds.map(function (id) {
-                        return {movement_type: String(id), count: counts[id] ?? counts[Number(id)] ?? 1};
+                    : muscleIds.map(function (id) {
+                        return {muscle: String(id), count: counts[id] ?? counts[Number(id)] ?? 1};
                     });
                 return {
                     name: session.name || (labels.dayPrefix + " " + (index + 1)),
@@ -63,16 +63,16 @@
             });
         }
 
-        var selectedIds = Array.isArray(payload.target_secondary_movement_type_ids)
-            ? payload.target_secondary_movement_type_ids.map(String)
-            : Object.keys(payload.secondary_movement_counts || {});
-        var counts = payload.secondary_movement_counts || {};
+        var selectedIds = Array.isArray(payload.target_muscle_ids)
+            ? payload.target_muscle_ids.map(String)
+            : Object.keys(payload.muscle_counts || {});
+        var counts = payload.muscle_counts || {};
         var days = Math.max(1, Math.min(7, Number(daysInput.value) || 3));
         return Array.from({length: days}, function (_, index) {
             return {
                 name: labels.dayPrefix + " " + (index + 1),
                 targets: selectedIds.map(function (id) {
-                    return {movement_type: String(id), count: boundedNumber(counts[id] ?? counts[Number(id)], 1)};
+                    return {muscle: String(id), count: boundedNumber(counts[id] ?? counts[Number(id)], 1)};
                 }),
                 patterns: [],
             };
@@ -90,9 +90,9 @@
 
     function targetRowMarkup(entry) {
         entry = entry || {};
-        var selected = String(entry.movement_type ?? entry.movement_type_id ?? entry.target_section ?? "");
+        var selected = String(entry.muscle ?? entry.muscle_id ?? "");
         return '<div class="program-template-target-row" data-template-target>' +
-            '<label><span>' + escapeHtml(labels.sectionLabel) + '</span><select class="admin-input" data-template-target-type>' + optionsMarkup(movementTypes, selected, labels.emptySectionLabel) + '</select></label>' +
+            '<label><span>' + escapeHtml(labels.muscleLabel || labels.sectionLabel) + '</span><select class="admin-input" data-template-target-type>' + optionsMarkup(muscles, selected, labels.emptySectionLabel) + '</select></label>' +
             '<label><span>' + escapeHtml(labels.countLabel) + '</span><input class="admin-input" type="number" min="0" max="20" inputmode="numeric" dir="ltr" data-template-target-count value="' + escapeHtml(boundedNumber(entry.count ?? entry.movement_count, 1)) + '"></label>' +
             '<button type="button" class="program-template-remove-btn" data-template-remove aria-label="' + escapeHtml(labels.removeLabel) + '">' + escapeHtml(labels.removeLabel) + '</button>' +
         '</div>';
@@ -133,10 +133,10 @@
         sessions = Array.from(sessionList.querySelectorAll("[data-template-session]")).map(function (card, index) {
             var targets = Array.from(card.querySelectorAll("[data-template-target]")).map(function (row) {
                 return {
-                    movement_type: row.querySelector("[data-template-target-type]").value,
+                    muscle: row.querySelector("[data-template-target-type]").value,
                     count: boundedNumber(row.querySelector("[data-template-target-count]").value, 0),
                 };
-            }).filter(function (entry) { return entry.movement_type; });
+            }).filter(function (entry) { return entry.muscle; });
             var patterns = Array.from(card.querySelectorAll("[data-template-pattern]")).map(function (row) {
                 var select = row.querySelector("[data-template-pattern-type]");
                 return {
@@ -160,14 +160,14 @@
         var counts = {};
         sessionTargets.forEach(function (session) {
             session.targets.forEach(function (entry) {
-                targetIds.add(String(entry.movement_type));
-                counts[entry.movement_type] = Math.max(counts[entry.movement_type] || 0, entry.count);
+                targetIds.add(String(entry.muscle));
+                counts[entry.muscle] = Math.max(counts[entry.muscle] || 0, entry.count);
             });
         });
         var payload = Object.assign({}, readPayload(), {
-            session_movement_targets: sessionTargets,
-            target_secondary_movement_type_ids: Array.from(targetIds),
-            secondary_movement_counts: counts,
+            session_muscle_targets: sessionTargets,
+            target_muscle_ids: Array.from(targetIds),
+            muscle_counts: counts,
         });
         hiddenPayload.value = JSON.stringify(payload);
     }

@@ -9,6 +9,22 @@
                 <span>{% if is_coach_only %}{% trans 'شاگردان من' %}{% else %}{% trans 'جستجو و داشبورد' %}{% endif %}</span>
             </a>
         </li>
+        {% if is_coach_only and request.user.is_admin and perms.account.access_admin_portal %}
+        <li>
+            <a href="{% url 'register:admin_notifications' %}" class="admin-sidebar-nav__item">
+                <span class="admin-sidebar-nav__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8"/><path d="M16 16L20 20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+                <span>{% trans 'ورود به پنل ادمین' %}</span>
+            </a>
+        </li>
+        {% endif %}
+        {% if request.user.is_coach and not is_coach_only %}
+        <li>
+            <a href="{% url 'register:coach_dashboard' %}" class="admin-sidebar-nav__item {% if active_section == 'coach_dashboard' %}is-active{% endif %}">
+                <span class="admin-sidebar-nav__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 12.5L12 5L20 12.5M6.5 11V19H17.5V11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span>{% trans 'ورود به پنل مربی' %}</span>
+            </a>
+        </li>
+        {% endif %}
         {% if is_coach_only %}
         <li>
             <a href="{% url 'register:coach_dashboard' %}" class="admin-sidebar-nav__item {% if active_section == 'coach_dashboard' %}is-active{% endif %}">
@@ -27,7 +43,7 @@
             </a>
         </li>
         <li>
-            {% if request.user.can_use_automatic_programming %}
+            {% if request.user.can_access_automatic_programming %}
             <a href="{% url 'register:admin_automatic_programming' %}" class="admin-sidebar-nav__item {% if active_section == 'automatic' %}is-active{% endif %}">
                 <span class="admin-sidebar-nav__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5L13.7 9.3L19.5 11L13.7 12.7L12 18.5L10.3 12.7L4.5 11L10.3 9.3L12 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
                 <span>{% trans 'برنامه‌ریزی خودکار' %}</span>
@@ -65,6 +81,7 @@
         </li>
         {% endif %}
         {% if not is_coach_only %}
+        {% if perms.account.manage_users %}
         <li>
             <a href="{% url 'register:admin_user_list' %}" class="admin-sidebar-nav__item {% if active_section == 'clients' %}is-active{% endif %}">
                 <span class="admin-sidebar-nav__icon" aria-hidden="true">
@@ -73,6 +90,8 @@
                 <span>{% trans 'لیست کاربران' %}</span>
             </a>
         </li>
+        {% endif %}
+        {% if perms.account.manage_coaches %}
         <li>
             <a href="{% url 'register:admin_coach_management' %}" class="admin-sidebar-nav__item {% if active_section == 'coaches' %}is-active{% endif %}">
                 <span class="admin-sidebar-nav__icon" aria-hidden="true">
@@ -81,6 +100,7 @@
                 <span>{% trans 'مدیریت مربیان' %}</span>
             </a>
         </li>
+        {% endif %}
         {% endif %}
         <li>
             <a href="{% if target_user %}{% url 'register:admin_user_hub' target_user.id %}{% else %}{% url 'register:admin_search' %}{% endif %}" class="admin-sidebar-nav__item {% if active_section == 'records' %}is-active{% endif %}">
@@ -116,6 +136,7 @@
             {% endif %}
         </li>
         {% if not is_coach_only %}
+        {% if perms.account.manage_exercise_library %}
         <li>
             <a href="{% url 'register:admin_gym_library' %}" class="admin-sidebar-nav__item {% if active_section == 'library' %}is-active{% endif %}">
                 <span class="admin-sidebar-nav__icon" aria-hidden="true">
@@ -124,6 +145,8 @@
                 <span>{% trans 'کتابخانه' %}</span>
             </a>
         </li>
+        {% endif %}
+        {% if perms.account.manage_training_programs %}
         <li>
             <a href="{% url 'register:admin_automatic_programming' %}" class="admin-sidebar-nav__item {% if active_section == 'automatic' %}is-active{% endif %}">
                 <span class="admin-sidebar-nav__icon" aria-hidden="true">
@@ -132,6 +155,8 @@
                 <span>{% trans 'برنامه‌ریزی خودکار' %}</span>
             </a>
         </li>
+        {% endif %}
+        {% if perms.account.manage_coaches %}
         <li>
             <a href="{% url 'register:admin_notifications' %}" class="admin-sidebar-nav__item {% if active_section == 'notifications' %}is-active{% endif %}">
                 <span class="admin-sidebar-nav__icon" aria-hidden="true">
@@ -140,6 +165,8 @@
                 <span>{% trans 'اعلانات' %}</span>
             </a>
         </li>
+        {% endif %}
+        {% if perms.account.view_analytics %}
         <li>
             <a href="{% url 'register:admin_analytics' %}" class="admin-sidebar-nav__item {% if active_section == 'analytics' %}is-active{% endif %}">
                 <span class="admin-sidebar-nav__icon" aria-hidden="true">
@@ -148,6 +175,8 @@
                 <span>{% trans 'آنالیز کل سایت' %}</span>
             </a>
         </li>
+        {% endif %}
+        {% if perms.account.manage_coaches %}
         <li>
             <a href="{% url 'register:admin_coach_applications' %}" class="admin-sidebar-nav__item {% if active_section == 'coach_applications' %}is-active{% endif %}">
                 <span class="admin-sidebar-nav__icon" aria-hidden="true">
@@ -164,6 +193,15 @@
                 <span>{% trans 'پیشنهادهای حرکت' %}</span>
             </a>
         </li>
+        {% endif %}
+        {% if request.user.is_superuser %}
+        <li>
+            <a href="{% url 'register:admin_access_groups' %}" class="admin-sidebar-nav__item {% if active_section == 'access' %}is-active{% endif %}">
+                <span class="admin-sidebar-nav__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5L19 6.5V11.5C19 15.5 16.2 18.8 12 20.5C7.8 18.8 5 15.5 5 11.5V6.5L12 3.5Z" stroke="currentColor" stroke-width="1.8"/><path d="M9 12L11 14L15.5 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span>{% trans 'گروه‌های دسترسی' %}</span>
+            </a>
+        </li>
+        {% endif %}
         {% endif %}
     </ul>
 

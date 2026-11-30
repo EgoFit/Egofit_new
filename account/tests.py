@@ -425,7 +425,7 @@ class AccountAccessTests(TestCase):
 
 class AdminPortalTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000001", fullname="admin_user", is_admin=True)
+        self.admin = User.objects.create(phone="09120000001", fullname="admin_user", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
         self.client_user = User.objects.create(phone="09120000002", fullname="client_user")
@@ -707,7 +707,7 @@ class AdminPortalTests(TestCase):
         other_admin = User.objects.create(
             phone="09120000999",
             fullname="other_admin",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
         )
         self.client.force_login(self.admin)
 
@@ -765,10 +765,10 @@ class AdminPortalTests(TestCase):
 
 class AdminUserListViewTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000003", fullname="admin_user2", is_admin=True)
+        self.admin = User.objects.create(phone="09120000003", fullname="admin_user2", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
-        self.coach = User.objects.create(phone="09120000004", fullname="coach_user", is_admin=True)
+        self.coach = User.objects.create(phone="09120000004", fullname="coach_user", is_admin=True, is_superuser=True)
         for i in range(25):
             User.objects.create(phone=f"0912000{1000 + i}", fullname=f"client_{i:02d}", coach=self.coach)
 
@@ -799,7 +799,7 @@ class AdminUserListViewTests(TestCase):
 
 class ExerciseLookupCrudTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000006", fullname="admin_user3", is_admin=True)
+        self.admin = User.objects.create(phone="09120000006", fullname="admin_user3", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
 
@@ -807,7 +807,7 @@ class ExerciseLookupCrudTests(TestCase):
         self.client.force_login(self.admin)
         response = self.client.get(reverse("register:admin_lookup_list", args=["body-part"]))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "بالاتنه")
+        self.assertContains(response, "بخش بالایی پشت")
 
     def test_lookup_list_404_for_unknown_key(self):
         self.client.force_login(self.admin)
@@ -846,7 +846,7 @@ class ExerciseLookupCrudTests(TestCase):
         from account.models import Exercise, ExerciseBodyPart, ExerciseDifficultyLevel, ExerciseEquipmentType, ExerciseJointType, ExerciseMovementType, ExercisePowerType, Muscle
 
         muscle = Muscle.objects.create(name="جلو بازو")
-        body_part = ExerciseBodyPart.objects.get(name="بالاتنه")
+        body_part = ExerciseBodyPart.objects.get(name="بخش میانی سینه")
         exercise = Exercise.objects.create(
             name="جلو بازو هالتر",
             primary_muscle=muscle,
@@ -870,7 +870,7 @@ class ExerciseLookupCrudTests(TestCase):
 
 class AdminUserCreateViewTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000007", fullname="admin_user4", is_admin=True)
+        self.admin = User.objects.create(phone="09120000007", fullname="admin_user4", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
 
@@ -927,7 +927,7 @@ class AdminUserCreateViewTests(TestCase):
 
 class AdminUserDeleteViewTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000008", fullname="admin_user5", is_admin=True)
+        self.admin = User.objects.create(phone="09120000008", fullname="admin_user5", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
 
@@ -951,7 +951,7 @@ class AdminUserDeleteViewTests(TestCase):
 
 class CircumferenceHeightWeightSyncTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000009", fullname="admin_user6", is_admin=True)
+        self.admin = User.objects.create(phone="09120000009", fullname="admin_user6", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
         self.client_user = User.objects.create(phone="09121110004", fullname="sync_client")
@@ -981,7 +981,7 @@ class CircumferenceHeightWeightSyncTests(TestCase):
 
 class MeasurementHistoryEditTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000010", fullname="admin_user7", is_admin=True)
+        self.admin = User.objects.create(phone="09120000010", fullname="admin_user7", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
         self.client_user = User.objects.create(phone="09121110005", fullname="history_client")
@@ -1026,7 +1026,7 @@ class MeasurementHistoryEditTests(TestCase):
 
 class AdminPersonalInfoNameSplitAgeTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000011", fullname="admin_user8", is_admin=True)
+        self.admin = User.objects.create(phone="09120000011", fullname="admin_user8", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
         self.client_user = User.objects.create(phone="09121110010", fullname="old name")
@@ -1064,7 +1064,7 @@ class AdminPersonalInfoNameSplitAgeTests(TestCase):
 
 class CircumferenceSitHeightLegLengthTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000012", fullname="admin_user9", is_admin=True)
+        self.admin = User.objects.create(phone="09120000012", fullname="admin_user9", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
         self.client_user = User.objects.create(phone="09121110011", fullname="leg_client")
@@ -1090,7 +1090,7 @@ class CircumferenceSitHeightLegLengthTests(TestCase):
 
 class LookupAndExerciseNewFieldsTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000013", fullname="admin_user10", is_admin=True)
+        self.admin = User.objects.create(phone="09120000013", fullname="admin_user10", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
 
@@ -1112,13 +1112,13 @@ class LookupAndExerciseNewFieldsTests(TestCase):
             ExerciseAbnormalityType,
             ExerciseExecutionEquipmentType,
             ExerciseGoal,
-            ExerciseSecondaryMovementType,
+            ExerciseMovementType,
         )
 
         self.client.force_login(self.admin)
         cases = [
             ("abnormality-type", "گرد شانه", "Rounded Shoulders", ExerciseAbnormalityType),
-            ("secondary-movement-type", "کششی", "Pull", ExerciseSecondaryMovementType),
+            ("movement-type", "کششی", "Pull", ExerciseMovementType),
             ("execution-equipment-type", "هالتر", "Barbell", ExerciseExecutionEquipmentType),
             ("goal", "هدف سفارشی", "custom-goal", ExerciseGoal),
         ]
@@ -1141,19 +1141,22 @@ class LookupAndExerciseNewFieldsTests(TestCase):
             ExerciseMovementType,
             ExercisePowerType,
             ExercisePressureType,
-            ExerciseSecondaryMovementType,
+            ExerciseSportType,
             Muscle,
         )
 
         muscle, _ = Muscle.objects.get_or_create(name="جلو بازو")
-        body_part, _ = ExerciseBodyPart.objects.get_or_create(name="بازو")
-        movement_type, _ = ExerciseMovementType.objects.get_or_create(name="ترکیبی")
+        arms, _ = ExerciseBodyPart.objects.get_or_create(name="بازو")
+        body_part, _ = ExerciseBodyPart.objects.get_or_create(
+            name="جلو بازو", defaults={"parent": arms}
+        )
         joint_type, _ = ExerciseJointType.objects.get_or_create(name="تک مفصلی")
         power_type, _ = ExercisePowerType.objects.get_or_create(name="کششی")
         difficulty, _ = ExerciseDifficultyLevel.objects.get_or_create(name="متوسط")
+        sport_type, _ = ExerciseSportType.objects.get_or_create(name="بدنسازی")
         equipment, _ = ExerciseEquipmentType.objects.get_or_create(name="دمبل")
         execution_equipment, _ = ExerciseExecutionEquipmentType.objects.get_or_create(name="هالتر")
-        secondary_movement, _ = ExerciseSecondaryMovementType.objects.get_or_create(name="فشاری")
+        movement, _ = ExerciseMovementType.objects.get_or_create(name="فشاری")
         pressure, _ = ExercisePressureType.objects.get_or_create(name="وزنه")
 
         self.client.force_login(self.admin)
@@ -1163,20 +1166,21 @@ class LookupAndExerciseNewFieldsTests(TestCase):
                 "name": "جلو بازو دمبل",
                 "primary_muscle": muscle.pk,
                 "body_part": body_part.pk,
-                "movement_type": movement_type.pk,
                 "joint_type": joint_type.pk,
                 "power_type": power_type.pk,
                 "difficulty_level": difficulty.pk,
+                "sport_type": sport_type.pk,
+                "importance_factor": "3",
                 "equipment_type": equipment.pk,
                 "execution_equipment_type": execution_equipment.pk,
-                "secondary_movement_type": secondary_movement.pk,
+                "movement_type": movement.pk,
                 "pressure_type": pressure.pk,
                 "description": "حرکت پایه برای جلو بازو",
             },
         )
         exercise = Exercise.objects.get(name="جلو بازو دمبل")
         self.assertEqual(exercise.execution_equipment_type_id, execution_equipment.pk)
-        self.assertEqual(exercise.secondary_movement_type_id, secondary_movement.pk)
+        self.assertEqual(exercise.movement_type_id, movement.pk)
         self.assertEqual(exercise.pressure_type_id, pressure.pk)
         self.assertEqual(exercise.description, "حرکت پایه برای جلو بازو")
 
@@ -1208,7 +1212,7 @@ class LookupAndExerciseNewFieldsTests(TestCase):
         self.assertNotContains(response, 'name="sets_count"')
         self.assertNotContains(response, 'name="rest_minutes"')
         self.assertContains(response, 'name="execution_equipment_type"')
-        self.assertContains(response, 'name="secondary_movement_type"')
+        self.assertNotContains(response, 'name="secondary_movement_type"')
         self.assertContains(response, 'name="description"')
 
 
@@ -1216,7 +1220,7 @@ class CorrectiveExerciseCrudTests(TestCase):
     def setUp(self):
         from account.models import ExerciseAbnormalityType, ExerciseEquipmentType
 
-        self.admin = User.objects.create(phone="09120000015", fullname="admin_user12", is_admin=True)
+        self.admin = User.objects.create(phone="09120000015", fullname="admin_user12", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
         self.abnormality, _ = ExerciseAbnormalityType.objects.get_or_create(name="گرد پشتی")
@@ -1268,7 +1272,7 @@ class CorrectiveExerciseCrudTests(TestCase):
 
 class MuscleNameEnAndCaliperRenameTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000016", fullname="admin_user13", is_admin=True)
+        self.admin = User.objects.create(phone="09120000016", fullname="admin_user13", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
         self.client_user = User.objects.create(phone="09121110020", fullname="caliper_client")
@@ -1295,7 +1299,7 @@ class BirthdaySmsTests(TestCase):
     def setUp(self):
         import jdatetime
 
-        self.admin = User.objects.create(phone="09120000014", fullname="admin_user11", is_admin=True)
+        self.admin = User.objects.create(phone="09120000014", fullname="admin_user11", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
         today = jdatetime.date.today()

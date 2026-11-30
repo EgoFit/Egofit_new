@@ -32,7 +32,7 @@
                 </label>
                 <div class="admin-result-card__meta">
                     <div class="admin-lookup-card__identity">
-                        <strong>{{ item.primary }}</strong>
+                        <strong{% if item.is_parent %} class="admin-lookup-card__parent"{% endif %}>{{ item.primary }}</strong>
                         <span class="admin-lookup-card__values">
                             {% if item.secondary %}<span dir="ltr">{{ item.secondary }}</span>{% endif %}
                             {% if item.tertiary %}<span>{{ item.tertiary }}</span>{% endif %}

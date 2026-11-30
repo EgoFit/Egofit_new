@@ -3,9 +3,14 @@
     --primary-dark: #2f4ecc;
     --account-brand: var(--primary);
     --account-brand-dark: var(--primary-dark);
-    --breakpoint-sm: 640px;
-    --breakpoint-md: 900px;
+    /* Primary layout bands: <=439px, 440-759px, 760-969px, >=970px.
+       CSS media queries use these literal values because custom properties
+       are not supported in media conditions. */
+    --breakpoint-xs: 440px;
+    --breakpoint-sm: 760px;
+    --breakpoint-md: 970px;
     --breakpoint-lg: 1180px;
+    --layout-gutter: 24px;
     --space-2: 8px;
     --space-3: 12px;
     --space-4: 16px;

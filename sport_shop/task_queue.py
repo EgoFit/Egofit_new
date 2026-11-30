@@ -71,3 +71,18 @@ def dispatch_task(task: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any
             return task(*args, **kwargs)
         logger.exception("Unable to enqueue background task %s.", getattr(task, "__name__", task))
         raise TaskQueueUnavailable("صف کارهای پس‌زمینه در دسترس نیست.") from exc
+
+
+def dispatch_task_strict(task: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Any:
+    """Queue work that must never fall back to running inside a web request."""
+    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
+        return task(*args, **kwargs)
+
+    delay = getattr(task, "delay", None)
+    if not callable(delay):
+        raise TaskQueueUnavailable(f"Task {task!r} does not expose a queue interface.")
+    try:
+        return delay(*args, **kwargs)
+    except Exception as exc:
+        logger.exception("Unable to enqueue required background task %s.", getattr(task, "__name__", task))
+        raise TaskQueueUnavailable("صف پردازش هوش مصنوعی در دسترس نیست.") from exc

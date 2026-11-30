@@ -10,6 +10,7 @@ EXERCISE_LOOKUP_SELECT_RELATED = (
     "primary_muscle",
     "secondary_muscle",
     "body_part",
+    "body_part__parent",
     "movement_type",
     "joint_type",
     "power_type",

@@ -142,6 +142,10 @@ Common variables used by the project:
 
 The local `.env` file should never be committed.
 
+### Workout insights
+
+The API provides rule-based workout insights at `GET /api/v1/ai/workout-insights/`. The analysis summarizes existing training records and does not change workout programs.
+
 ## Mobile app API connection
 
 The Android app in `MobileApp/` reads the API origin from

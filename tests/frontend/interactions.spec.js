@@ -78,7 +78,7 @@ test.describe("public-site controls", () => {
 
     const call = await page.evaluate(() => window.__swiperCalls.find((item) => item.selector === ".col3-swiper-slider"));
     expect(call.options.navigation).toEqual({ nextEl: ".swiper-button-next", prevEl: ".swiper-button-prev" });
-    expect(call.options.breakpoints[992].slidesPerView).toBe(3);
+    expect(call.options.breakpoints[970].slidesPerView).toBe(3);
   });
 
   test("episode buttons load the first episode and switch the video source", async ({ page }) => {
@@ -308,8 +308,7 @@ test.describe("admin user hub media previews", () => {
     await expect(page.locator("body")).not.toHaveClass(/admin-media-modal-open/);
   });
 
-  test("keeps the workout best-record entry at half its former column width", async ({ page }) => {
-    await page.setViewportSize({ width: 1200, height: 800 });
+  test("keeps the workout performance entry usable from the tablet breakpoint upward", async ({ page }) => {
     await page.setContent(`
       <div class="workout-table-wrap">
         <table class="workout-table">
@@ -325,8 +324,12 @@ test.describe("admin user hub media previews", () => {
       content: fs.readFileSync(path.join(projectRoot, "assets/css/account.css"), "utf8"),
     });
 
-    const bounds = await page.locator(".workout-table td:last-child").boundingBox();
-    expect(bounds.width).toBeLessThanOrEqual(75);
+    for (const width of [760, 1200]) {
+      await page.setViewportSize({ width, height: 800 });
+      const bounds = await page.locator(".workout-table td:last-child").boundingBox();
+      expect(bounds.width).toBeGreaterThanOrEqual(200);
+      expect(bounds.width).toBeLessThanOrEqual(260);
+    }
   });
 });
 

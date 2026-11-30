@@ -81,7 +81,7 @@ class UserSessionAdminActionTests(TestCase):
             fullname="Panel Admin",
             phone="09121110001",
             password="test-pass-123",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
         )
         self.user = User.objects.create_user(
             fullname="Session Owner",

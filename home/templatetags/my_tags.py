@@ -153,3 +153,22 @@ def article_content(value):
 def article_link_url(value):
     value = str(value or "").strip()
     return value if is_safe_article_url(value) else ""
+
+
+@register.filter
+def note_segments(value):
+    """Split a movement note into plain and red-flagged warning segments."""
+    text = str(value or "").strip()
+    if not text:
+        return []
+
+    segments = []
+    for index, part in enumerate(text.split("هشدار:")):
+        part = part.strip()
+        if not part:
+            continue
+        if index == 0:
+            segments.append({"text": part, "warning": False})
+        else:
+            segments.append({"text": "هشدار: " + part, "warning": True})
+    return segments

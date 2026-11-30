@@ -10,7 +10,7 @@ from account.services.admin_portal_service import AdminPortalService
 class CoachRequestDataTests(TestCase):
     def setUp(self):
         self.user = User.objects.create(phone="09124444444", fullname="coach_request_user")
-        self.admin = User.objects.create(phone="09125555555", fullname="coach_request_admin", is_admin=True)
+        self.admin = User.objects.create(phone="09125555555", fullname="coach_request_admin", is_admin=True, is_superuser=True)
 
     def test_workout_types_render_as_touch_friendly_checkboxes(self):
         field = CoachRequestForm().fields["workout_types"]

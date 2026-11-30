@@ -19,9 +19,10 @@ class TrainingRecommendationReviewService:
     )
 
     @staticmethod
-    def visible_queryset(staff_user):
+    def visible_queryset(staff_user, *, coach_scope=None):
         queryset = TrainingAdjustmentRecommendation.objects.all()
-        if is_coach_only(staff_user):
+        coach_scope = is_coach_only(staff_user) if coach_scope is None else coach_scope
+        if coach_scope:
             queryset = queryset.filter(
                 user__coach=staff_user,
                 user__is_active=True,
@@ -31,9 +32,9 @@ class TrainingRecommendationReviewService:
         return queryset
 
     @classmethod
-    def pending_group_queryset(cls, staff_user):
+    def pending_group_queryset(cls, staff_user, *, coach_scope=None):
         """Return one latest pending row for each athlete/exercise/slot group."""
-        pending = cls.visible_queryset(staff_user).filter(
+        pending = cls.visible_queryset(staff_user, coach_scope=coach_scope).filter(
             status=TrainingAdjustmentRecommendation.Status.PENDING
         )
         latest_in_group = pending.filter(
@@ -65,9 +66,9 @@ class TrainingRecommendationReviewService:
         )
 
     @classmethod
-    def pending_group_records(cls, staff_user, recommendation):
+    def pending_group_records(cls, staff_user, recommendation, *, coach_scope=None):
         return (
-            cls.visible_queryset(staff_user)
+            cls.visible_queryset(staff_user, coach_scope=coach_scope)
             .filter(
                 status=TrainingAdjustmentRecommendation.Status.PENDING,
                 user_id=recommendation.user_id,
@@ -89,6 +90,7 @@ class TrainingRecommendationReviewService:
         status,
         reviewed_load,
         coach_note,
+        coach_scope=None,
     ):
         allowed = {
             TrainingAdjustmentRecommendation.Status.ACCEPTED,
@@ -99,7 +101,7 @@ class TrainingRecommendationReviewService:
             raise ValidationError({"status": _("وضعیت بازبینی معتبر نیست.")})
 
         recommendation = (
-            cls.visible_queryset(staff_user)
+            cls.visible_queryset(staff_user, coach_scope=coach_scope)
             .select_for_update()
             .filter(pk=recommendation_id)
             .first()
@@ -110,7 +112,7 @@ class TrainingRecommendationReviewService:
             raise ValidationError({"status": _("این پیشنهاد قبلاً از صف بازبینی خارج شده است.")})
 
         pending_group = list(
-            cls.pending_group_records(staff_user, recommendation)
+            cls.pending_group_records(staff_user, recommendation, coach_scope=coach_scope)
             .select_for_update()
         )
         if not pending_group or pending_group[0].pk != recommendation.pk:
@@ -155,7 +157,7 @@ class TrainingRecommendationReviewService:
 
         older_ids = [item.pk for item in pending_group[1:]]
         if older_ids:
-            cls.visible_queryset(staff_user).filter(pk__in=older_ids).update(
+            cls.visible_queryset(staff_user, coach_scope=coach_scope).filter(pk__in=older_ids).update(
                 status=TrainingAdjustmentRecommendation.Status.SUPERSEDED,
                 superseded_by=recommendation,
                 reviewed_by=staff_user,

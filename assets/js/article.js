@@ -171,13 +171,22 @@
                     ev.preventDefault();
                     h.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
                     if (history.replaceState) history.replaceState(null, "", "#" + h.id);
-                    if (window.innerWidth < 1100) tocBox.open = false;
+                    if (window.innerWidth < 970) tocBox.open = false;
                 });
                 li.appendChild(a);
                 tocList.appendChild(li);
                 links.push(a);
             });
-            if (window.innerWidth < 1100) tocBox.open = false;
+            if (window.innerWidth < 970) tocBox.open = false;
+        }
+
+        if (window.matchMedia) {
+            var tocDesktop = window.matchMedia("(min-width: 970px)");
+            var syncTocToViewport = function (event) {
+                if (!event.matches) tocBox.open = false;
+            };
+            if (tocDesktop.addEventListener) tocDesktop.addEventListener("change", syncTocToViewport);
+            else if (tocDesktop.addListener) tocDesktop.addListener(syncTocToViewport);
         }
     }
 
@@ -207,7 +216,7 @@
                 if (headings[i].getBoundingClientRect().top < 150) active = i; else break;
             }
             links.forEach(function (a, j) { a.classList.toggle("is-active", j === active); });
-            if (active > -1 && window.innerWidth >= 1100) {
+            if (active > -1 && window.innerWidth >= 970) {
                 var al = links[active], list = tocList;
                 if (al.offsetTop < list.scrollTop || al.offsetTop > list.scrollTop + list.clientHeight - 40) {
                     list.scrollTop = al.offsetTop - 60;

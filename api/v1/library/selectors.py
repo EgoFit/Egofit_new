@@ -20,7 +20,6 @@ from account.models import (
     ExercisePressureType,
     ExerciseRepetitionType,
     ExerciseRestType,
-    ExerciseSecondaryMovementType,
     ExerciseSetType,
     ExerciseSportType,
     Muscle,
@@ -36,7 +35,6 @@ LOOKUP_MODELS = OrderedDict(
         ("difficulty-levels", ExerciseDifficultyLevel),
         ("equipment-types", ExerciseEquipmentType),
         ("execution-equipment-types", ExerciseExecutionEquipmentType),
-        ("secondary-movement-types", ExerciseSecondaryMovementType),
         ("abnormality-types", ExerciseAbnormalityType),
         ("pressure-types", ExercisePressureType),
         ("sport-types", ExerciseSportType),
@@ -55,7 +53,6 @@ LOOKUP_LABELS = {
     "difficulty-levels": "سطوح دشواری",
     "equipment-types": "انواع تجهیزات",
     "execution-equipment-types": "انواع تجهیزات اجرایی",
-    "secondary-movement-types": "انواع حرکت دوم",
     "abnormality-types": "انواع ناهنجاری",
     "pressure-types": "انواع فشار",
     "sport-types": "انواع ورزش",
@@ -69,14 +66,15 @@ EXERCISE_RELATIONS = (
     "primary_muscle",
     "secondary_muscle",
     "body_part",
+    "body_part__parent",
     "movement_type",
     "joint_type",
     "power_type",
     "difficulty_level",
     "equipment_type",
     "execution_equipment_type",
-    "secondary_movement_type",
     "pressure_type",
+    "sport_type",
 )
 
 
@@ -89,7 +87,13 @@ def get_lookup_model(lookup: str):
 
 def get_lookup_queryset(lookup: str, query: str = ""):
     model = get_lookup_model(lookup)
-    queryset = model.objects.all().order_by("pk")
+    queryset = model.objects.all()
+    if lookup == "body-parts":
+        queryset = queryset.select_related("parent").order_by("parent__name", "name", "pk")
+    elif lookup == "difficulty-levels":
+        queryset = queryset.order_by("sort_order", "pk")
+    else:
+        queryset = queryset.order_by("pk")
     if query:
         filters = Q()
         if hasattr(model, "name_en"):
@@ -131,7 +135,7 @@ def get_cardio_exercise_queryset(query: str = ""):
 
 def get_exercise_queryset(params):
     queryset = Exercise.objects.select_related(*EXERCISE_RELATIONS).prefetch_related(
-        "required_equipment_types", "excluded_abnormalities"
+        "required_equipment_types", "excluded_abnormalities", "suitable_abnormalities"
     ).order_by("pk")
     query = (params.get("q") or "").strip()
     if query:
@@ -144,7 +148,8 @@ def get_exercise_queryset(params):
             | Q(body_part__name__icontains=query)
             | Q(movement_type__name__icontains=query)
             | Q(equipment_type__name__icontains=query)
-            | Q(secondary_movement_type__name__icontains=query)
+            | Q(sport_type__name__icontains=query)
+            | Q(sport_type__name_en__icontains=query)
         )
 
     relation_filters = {
@@ -157,7 +162,7 @@ def get_exercise_queryset(params):
         "difficulty_level": "difficulty_level_id",
         "equipment_type": "equipment_type_id",
         "execution_equipment_type": "execution_equipment_type_id",
-        "secondary_movement_type": "secondary_movement_type_id",
+        "sport_type": "sport_type_id",
         "pressure_type": "pressure_type_id",
     }
     for parameter, field in relation_filters.items():

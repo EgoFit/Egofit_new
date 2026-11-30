@@ -23,10 +23,10 @@ initSwiper(".col3-swiper-slider", {
     prevEl: ".swiper-button-prev",
   },
   breakpoints: {
-    992: {
+    970: {
       slidesPerView: 3,
     },
-    576: {
+    440: {
       slidesPerView: 2,
     },
     0: {
@@ -42,13 +42,13 @@ initSwiper(".col4-swiper-slider", {
     prevEl: ".swiper-button-prev",
   },
   breakpoints: {
-    992: {
+    970: {
       slidesPerView: 4,
     },
-    768: {
+    760: {
       slidesPerView: 3,
     },
-    480: {
+    440: {
       slidesPerView: 2,
     },
     0: {

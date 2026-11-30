@@ -1,0 +1,80 @@
+/* Shared layout contract for the four supported viewport bands.
+   Feature-specific layouts stay in their page stylesheets. */
+:where(
+    .site-shell,
+    .site-content,
+    .site-content > main,
+    .account-app,
+    .account-app__layout,
+    .account-app__content,
+    .admin-app,
+    .admin-app__layout,
+    .admin-app__content,
+    .admin-screen,
+    .auth-main,
+    .auth-mobile-main,
+    .auth-mobile-frame
+) {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+:where(img, video, canvas, iframe) {
+    max-inline-size: 100%;
+}
+
+:where(input, select, textarea, button) {
+    max-inline-size: 100%;
+}
+
+.public-site .shell-container {
+    inline-size: min(1280px, calc(100% - 2 * var(--layout-gutter)));
+}
+
+:where(.admin-table-wrap, .table-shell, .workout-table-wrap, .mood-history-table-wrap, .analysis-table-card) {
+    max-inline-size: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+}
+
+@media (min-width: 970px) {
+    :root {
+        --layout-gutter: 24px;
+    }
+}
+
+@media (min-width: 760px) and (max-width: 969.98px) {
+    :root {
+        --layout-gutter: 20px;
+    }
+}
+
+@media (min-width: 440px) and (max-width: 759.98px) {
+    :root {
+        --layout-gutter: 16px;
+    }
+}
+
+@media (max-width: 759.98px) {
+    .public-site :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea),
+    .account-app :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea),
+    .admin-app :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea),
+    .auth-main :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea),
+    .auth-mobile-main :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+        font-size: 16px;
+    }
+}
+
+@media (max-width: 439.98px) {
+    :root {
+        --layout-gutter: 12px;
+    }
+}
+
+@media (max-width: 969.98px) {
+    .admin-app__content {
+        inline-size: 100%;
+        max-inline-size: 100%;
+    }
+}

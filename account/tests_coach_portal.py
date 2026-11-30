@@ -20,7 +20,7 @@ class CoachPortalAccessTests(TestCase):
             fullname="Portal Admin",
             phone="09121000001",
             password="test-pass-123",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
         )
         cls.coach = User.objects.create_user(
             fullname="Portal Coach",
@@ -177,7 +177,7 @@ class CoachPortalSelfServiceTests(TestCase):
             fullname="Admin Coach",
             phone="09121110008",
             password="test-pass-123",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
             is_coach=True,
         )
         cls.inactive_coach = User.objects.create_user(
@@ -271,7 +271,7 @@ class CoachPortalSelfServiceTests(TestCase):
         admin = User.objects.create_user(
             fullname="Self Service Admin",
             phone="09121110007",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
         )
         self.client.force_login(admin)
         response = self.client.get(reverse("register:coach_athlete_add"))

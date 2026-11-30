@@ -22,7 +22,7 @@
             </small>
         </div>
         <div class="admin-user-summary__actions">
-            {% if not is_coach_only and target_user.id != request.user.id %}
+            {% if can_manage_access_groups and not is_coach_only and target_user.id != request.user.id %}
                 <form method="post" action="{% url 'register:admin_role_set' target_user.id %}" class="admin-role-form admin-role-form--primary admin-user-summary__role-assignment">
                     {% csrf_token %}
                     <select name="role" class="form-input enterprise-input h-9 !ring-0 !ring-offset-0 bg-secondary border-border focus:border-border rounded-xl text-xs text-foreground px-3" aria-label="{% trans 'نقش کاربر' %}">
@@ -34,7 +34,7 @@
                 </form>
             {% endif %}
             <div class="admin-user-summary__quick-actions">
-                {% if not is_coach_only and target_user.id != request.user.id %}
+                {% if can_manage_access_groups and not is_coach_only and target_user.id != request.user.id %}
                     <form method="post" action="{% url 'register:admin_role_toggle' target_user.id %}" class="admin-role-form admin-role-form--admin-toggle">
                         {% csrf_token %}
                         {% if target_user.is_admin %}
@@ -54,7 +54,7 @@
                         {% endif %}
                     </form>
                 {% endif %}
-                <a href="{% url 'register:admin_user_analysis' target_user.id %}" class="admin-secondary-btn admin-secondary-btn--small admin-user-summary__analysis">{% trans 'آنالیز' %}</a>
+                {% if can_view_health_records %}<a href="{% url 'register:admin_user_analysis' target_user.id %}" class="admin-secondary-btn admin-secondary-btn--small admin-user-summary__analysis">{% trans 'آنالیز' %}</a>{% endif %}
                 {% if not is_coach_only %}
                     <form method="post" action="{% url 'register:admin_user_delete' target_user.id %}" class="admin-user-summary__delete" onsubmit="return confirm('{% trans "آیا از حذف این کاربر اطمینان دارید؟ این عمل غیرقابل بازگشت است." %}');">
                         {% csrf_token %}
@@ -65,16 +65,16 @@
         </div>
     </article>
 
-    <div class="admin-cardio-targets-section__wrapper">
+    {% if can_view_health_records %}<div class="admin-cardio-targets-section__wrapper">
         {% include 'admin_portal/_cardio_training.html' %}
-    </div>
+    </div>{% endif %}
 
     <section class="admin-menu-list">
         <a href="{% url 'register:admin_personal_info' target_user.id %}" class="admin-menu-item">
             <span>{% trans 'ثبت اطلاعات شخصی' %}</span>
             <span aria-hidden="true">‹</span>
         </a>
-        <a href="{% url 'register:admin_health' target_user.id %}" class="admin-menu-item">
+        {% if can_view_health_records %}<a href="{% url 'register:admin_health' target_user.id %}" class="admin-menu-item">
             <span>{% trans 'ثبت آسیب‌ها و جزئیات' %}</span>
             <span aria-hidden="true">‹</span>
         </a>
@@ -86,22 +86,23 @@
             <span>{% trans 'ثبت کالیپر (Caliper)' %}</span>
             <span aria-hidden="true">‹</span>
         </a>
-        <a href="{% url 'register:admin_upload' target_user.id %}" class="admin-menu-item">
+        {% endif %}
+        {% if can_upload_user_files %}<a href="{% url 'register:admin_upload' target_user.id %}" class="admin-menu-item">
             <span>{% trans 'آپلود فایل/برنامه برای کاربر' %}</span>
             <span aria-hidden="true">‹</span>
-        </a>
-        <a href="{% url 'register:admin_user_files' target_user.id %}" class="admin-menu-item">
+        </a>{% endif %}
+        {% if can_view_user_files %}<a href="{% url 'register:admin_user_files' target_user.id %}" class="admin-menu-item">
             <span>{% trans 'فایل‌های کاربر' %}</span>
             <span aria-hidden="true">‹</span>
-        </a>
-        <a href="{% url 'register:admin_program_list' target_user.id %}" class="admin-menu-item">
+        </a>{% endif %}
+        {% if can_manage_programs %}<a href="{% url 'register:admin_program_list' target_user.id %}" class="admin-menu-item">
             <span>{% trans 'برنامه بدنسازی' %}</span>
             <span aria-hidden="true">‹</span>
-        </a>
-        <a href="{% url 'register:admin_measurement_history' target_user.id %}" class="admin-menu-item">
+        </a>{% endif %}
+        {% if can_view_health_records %}<a href="{% url 'register:admin_measurement_history' target_user.id %}" class="admin-menu-item">
             <span>{% trans 'تاریخچه و ویرایش اندازه‌گیری‌ها' %}</span>
             <span aria-hidden="true">‹</span>
-        </a>
+        </a>{% endif %}
     </section>
 
     <section class="admin-workout-records-section">
@@ -154,14 +155,15 @@
     </section>
 
     <section class="admin-data-preview">
-        <article>
+        {% if can_view_health_records %}<article>
             <span>{% trans 'آخرین محیط بدن' %}</span>
             <strong>{% if latest_circumference %}{% trans 'ثبت شده' %}{% else %}{% trans 'ثبت نشده' %}{% endif %}</strong>
         </article>
         <article>
             <span>{% trans 'آخرین کالیپر' %}</span>
             <strong>{% if latest_caliper %}{% trans 'ثبت شده' %}{% else %}{% trans 'ثبت نشده' %}{% endif %}</strong>
-        </article>
+        </article>{% endif %}
+        {% if can_view_user_files %}
         <article>
             <span>{% trans 'فایل‌ها' %}</span>
             <strong>{{ latest_media|length }}</strong>
@@ -170,10 +172,11 @@
             <span>{% trans 'برنامه‌ها' %}</span>
             <strong>{{ latest_documents|length }}</strong>
         </article>
-        <article>
+        {% endif %}
+        {% if can_manage_programs %}<article>
             <span>{% trans 'برنامه بدنسازی' %}</span>
             <strong>{{ latest_workout_programs|length }}</strong>
-        </article>
+        </article>{% endif %}
     </section>
 
     {% if training_recommendation_pending_count or training_recommendation_history_count %}
@@ -193,7 +196,7 @@
         </section>
     {% endif %}
 
-    {% if coach_requests %}
+    {% if coach_requests and can_manage_coach_requests %}
         <section class="admin-coach-requests-section">
             <details class="admin-recent-panel admin-collapsible admin-coach-requests" data-coach-requests-panel data-mark-read-url="{% url 'register:admin_user_coach_requests_read' target_user.id %}">
                 <summary class="admin-collapsible__summary">
@@ -219,15 +222,15 @@
                                     ({{ coach_request.created_at|date:"Y/m/d" }})
                                 </span>
                             </div>
-                            <form method="post" action="{% url 'register:admin_user_coach_request_delete' target_user.id coach_request.pk %}" onsubmit="return confirm('{% trans "آیا از حذف این پیام اطمینان دارید؟ این عمل غیرقابل بازگشت است." %}');">
+                            {% if can_manage_coach_requests %}<form method="post" action="{% url 'register:admin_user_coach_request_delete' target_user.id coach_request.pk %}" onsubmit="return confirm('{% trans "آیا از حذف این پیام اطمینان دارید؟ این عمل غیرقابل بازگشت است." %}');">
                                 {% csrf_token %}
                                 <button type="submit" class="admin-icon-btn admin-icon-btn--danger" aria-label="{% trans 'حذف پیام' %}" title="{% trans 'حذف پیام' %}">
                                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M9 7V4h6v3m-9 0 1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
                                 </button>
-                            </form>
+                            </form>{% endif %}
                         </div>
                         {% include 'admin_portal/_coach_request_detail.html' with coach_request=coach_request enable_media_preview=True %}
-                        <div class="admin-result-card__actions">
+                        {% if can_manage_health_records %}<div class="admin-result-card__actions">
                             {% if not coach_request.pushed_to_measurements or not coach_request.pushed_to_caliper or not coach_request.pushed_health_to_records or not coach_request.pushed_attachments_to_files %}
                                 <form method="post" action="{% url 'register:admin_coach_request_push' coach_request.pk %}">
                                     {% csrf_token %}
@@ -237,8 +240,8 @@
                             {% else %}
                                 <span class="coach-req-pushed">{% trans 'اطلاعات در دیتابیس ذخیره شد' %}</span>
                             {% endif %}
-                        </div>
-                        {% if coach_request.status == "pending" %}
+                        </div>{% endif %}
+                        {% if coach_request.status == "pending" and can_manage_coach_requests %}
                             <div class="admin-result-card__actions">
                                 <form method="post" action="{% url 'register:admin_coach_request_handled' coach_request.pk %}">
                                     {% csrf_token %}

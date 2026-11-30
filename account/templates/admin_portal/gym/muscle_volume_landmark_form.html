@@ -2,24 +2,25 @@
 {% load i18n %}
 {% load static %}
 
-{% block title %}{% trans 'اهداف حجم عضله | ایگوفیت' %}{% endblock %}
+{% block title %}{% trans 'اهداف حجم بخش‌های بدن | ایگوفیت' %}{% endblock %}
 {% block admin_content %}
 <section class="admin-screen admin-library-screen muscle-volume-screen">
     <header class="admin-screen__header">
         <p class="muscle-volume-eyebrow">{% trans 'کتابخانه تجویز خودکار' %}</p>
         <h1 class="admin-screen__title">{% if item %}{% trans 'ویرایش اهداف حجم' %}{% else %}{% trans 'افزودن اهداف حجم' %}{% endif %}</h1>
-        <p>{% trans 'برای ترکیب عضله، هدف و سطح تجربه، تعداد ست‌های هفتگی را مشخص کنید.' %}</p>
+        <p>{% trans 'برای دستهٔ اصلی بدن، هدف و سطح تجربه، حجم هفتگی را مشخص کنید.' %}</p>
+        <small>{% trans 'سطح سابقه از ماه‌های تمرین ثبت‌شده در پروفایل ورزشکار تعیین می‌شود.' %}</small>
     </header>
     <form method="post" class="admin-form-panel admin-form-grid admin-form-grid--cols2 muscle-volume-form" data-muscle-volume-form>
         {% csrf_token %}
         {% if form.non_field_errors %}<div class="admin-form-errors admin-form-grid__full">{{ form.non_field_errors }}</div>{% endif %}
         {% for field in form %}
-            <div class="field-group{% if field.name == 'muscle' %} muscle-volume-form__muscle-field{% endif %}">
+            <div class="field-group{% if field.name == 'body_part' %} muscle-volume-form__muscle-field{% endif %}">
                 <label for="{{ field.id_for_label }}">{{ field.label }}</label>
                 {{ field }}
                 {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
                 {{ field.errors }}
-                {% if field.name == 'muscle' and not item %}<div class="muscle-volume-duplicate-notice" data-muscle-volume-notice role="status" aria-live="polite" hidden></div>{% endif %}
+                {% if field.name == 'body_part' and not item %}<div class="muscle-volume-duplicate-notice" data-muscle-volume-notice role="status" aria-live="polite" hidden></div>{% endif %}
             </div>
         {% endfor %}
         <div class="admin-form-grid__full admin-form-actions">

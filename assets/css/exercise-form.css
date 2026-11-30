@@ -1,12 +1,47 @@
 .exercise-catalog-panel {
     display: grid;
-    gap: 1rem;
+    gap: 0;
     width: 100%;
     min-width: 0;
     padding: 1.25rem;
     border: 1px solid var(--admin-border, rgba(148, 163, 184, .35));
     border-radius: 1rem;
     background: var(--admin-surface-muted, rgba(148, 163, 184, .08));
+}
+.exercise-catalog-panel__summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    cursor: pointer;
+    list-style: none;
+}
+.exercise-catalog-panel__summary::-webkit-details-marker { display: none; }
+.exercise-catalog-panel__summary:focus-visible {
+    border-radius: .6rem;
+    outline: 3px solid var(--admin-primary, #2563eb);
+    outline-offset: 4px;
+}
+.exercise-catalog-panel__chevron {
+    flex: 0 0 auto;
+    font-size: 1.4rem;
+    transition: transform .24s ease;
+}
+.exercise-catalog-panel[open] .exercise-catalog-panel__chevron { transform: rotate(180deg); }
+.exercise-catalog-panel__body {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+    padding-block-start: 1rem;
+    animation: exercise-catalog-open .24s ease both;
+}
+@keyframes exercise-catalog-open {
+    from { opacity: 0; transform: translateY(-.35rem); }
+    to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .exercise-catalog-panel__chevron,
+    .exercise-catalog-panel__body { animation: none; transition: none; }
 }
 .exercise-catalog-panel__header {
     display: flex;
@@ -129,11 +164,21 @@
 .exercise-catalog-card__tag--beginner { color: #15803d; }
 .exercise-catalog-card__tag--intermediate { color: #b45309; }
 .exercise-catalog-card__tag--advanced { color: #b91c1c; }
+.exercise-abnormality-fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: .85rem;
+    border: 1px solid var(--admin-border, rgba(148, 163, 184, .35));
+    border-radius: .75rem;
+}
+.exercise-abnormality-fieldset legend { padding-inline: .35rem; font-weight: 700; }
+.exercise-abnormality-fieldset select { width: 100%; min-height: 8rem; }
+.exercise-abnormality-fieldset .admin-form-help { margin: 0 0 .5rem; }
 .exercise-catalog-empty {
     margin: 0;
     color: var(--admin-muted, #64748b);
 }
-@media (max-width: 720px) {
+@media (max-width: 759.98px) {
     .exercise-catalog-filters { grid-template-columns: 1fr; }
     .exercise-catalog-panel__header { display: grid; }
 }

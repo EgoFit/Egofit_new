@@ -178,7 +178,7 @@
                 bodyParts.forEach(function (bodyPart) {
                     const isSelected = String(bodyPart.id) === String(selected || "") ? " selected" : "";
                     html += '<option value="' + escapeHtml(bodyPart.id) + '"' + isSelected + '>' +
-                        escapeHtml(bodyPart.name) + '</option>';
+                        escapeHtml([bodyPart.parent, bodyPart.name].filter(Boolean).join(' › ')) + '</option>';
                 });
                 return html;
             }
@@ -195,7 +195,7 @@
                 catalog.forEach(function (exercise) {
                     const isSelected = String(exercise.id) === String(selected || "") ? " selected" : "";
                     html += '<option value="' + exercise.id + '"' + isSelected + '>' +
-                        escapeHtml(exercise.name + (exercise.performance_type_label ? " — " + exercise.performance_type_label : (exercise.muscle ? " — " + exercise.muscle : ""))) + '</option>';
+                        escapeHtml(exercise.name + (exercise.performance_type_label ? " — " + exercise.performance_type_label : [exercise.body_part_parent, exercise.body_part, exercise.muscle].filter(Boolean).join(" — "))) + '</option>';
                 });
                 return html;
             }
@@ -217,7 +217,7 @@
                 const label = selectedExercise
                     ? selectedExercise.name + (selectedExercise.performance_type_label
                         ? " — " + selectedExercise.performance_type_label
-                        : (selectedExercise.muscle ? " — " + selectedExercise.muscle : ""))
+                        : [selectedExercise.body_part_parent, selectedExercise.body_part, selectedExercise.muscle].filter(Boolean).join(" — "))
                     : selectedId;
                 return html + '<option value="' + escapeHtml(selectedId) + '" selected>' +
                     escapeHtml(label) + '</option>';

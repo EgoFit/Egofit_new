@@ -1,6 +1,6 @@
 import datetime
 
-from django.contrib.auth.models import AbstractBaseUser, BaseUserManager
+from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -60,6 +60,14 @@ class ExerciseTrainingMethod(models.TextChoices):
     DROP_SET = "drop_set", "Drop Set"
     LOW_TO_HIGH = "low_to_high", "Low To High"
     HIGH_TO_LOW = "high_to_low", "High To Low"
+    TRISET = "triset", "Triset"
+    SUPER_SET = "super_set", "Super-Set"
+    GVT = "gvt", "GVT (German Volume Training)"
+    FST_7 = "fst_7", "FST-7"
+    EXPRESS_CIRCUITS = "express_circuits", "Express Circuits"
+    SUPER_SLOW = "super_slow", "Super Slow Systems"
+    NEGATIVE = "negative", "Negative Training"
+    REST_PAUSE = "rest_pause", "Rest-Pause Technique"
 
 
 class CardioExerciseType(models.TextChoices):
@@ -73,7 +81,7 @@ def _is_video_file_name(name):
 
 
 class UserManager(BaseUserManager):
-    _NON_MODEL_FIELDS = frozenset({"is_staff", "is_superuser"})
+    _NON_MODEL_FIELDS = frozenset({"is_staff"})
 
     def _strip_non_model_fields(self, extra_fields: dict) -> dict:
         return {key: value for key, value in extra_fields.items() if key not in self._NON_MODEL_FIELDS}
@@ -99,7 +107,14 @@ class UserManager(BaseUserManager):
 
     def create_superuser(self, fullname, phone, password=None, **extra_fields):
         extra_fields.setdefault("is_admin", True)
+        extra_fields.setdefault("is_superuser", True)
         extra_fields.setdefault("is_active", True)
+        if extra_fields.get("is_admin") is not True:
+            raise ValueError("Superusers must have is_admin=True")
+        if extra_fields.get("is_superuser") is not True:
+            raise ValueError("Superusers must have is_superuser=True")
+        if extra_fields.get("is_active") is not True:
+            raise ValueError("Superusers must have is_active=True")
         extra_fields = self._strip_non_model_fields(extra_fields)
         if password is None:
             raise ValueError("Superusers must have a password")
@@ -127,7 +142,7 @@ class UserManager(BaseUserManager):
         return self.create_user(fullname=fullname, phone=phone, password=password, **extra_fields)
 
 
-class User(AbstractBaseUser):
+class User(AbstractBaseUser, PermissionsMixin):
     class BloodGroupChoices(models.TextChoices):
         O_POSITIVE = "O+", "O+"
         O_NEGATIVE = "O-", "O-"
@@ -227,15 +242,27 @@ class User(AbstractBaseUser):
             models.Index(fields=["phone"]),
             models.Index(fields=["fullname"]),
         ]
+        permissions = [
+            ("access_admin_portal", "Can access the administrator portal"),
+            ("manage_users", "Can manage users"),
+            ("manage_coaches", "Can manage coaches"),
+            ("manage_health_records", "Can manage health records"),
+            ("manage_training_programs", "Can manage training programs"),
+            ("manage_exercise_library", "Can manage the exercise library"),
+            ("moderate_content", "Can moderate content"),
+            ("view_analytics", "Can view analytics"),
+            ("manage_access_groups", "Can manage portal access groups"),
+            ("coach_view_assigned_athletes", "Coach can view assigned athletes"),
+            ("coach_manage_athletes", "Coach can add assigned athletes"),
+            ("coach_manage_programs", "Coach can manage assigned athlete programs"),
+            ("coach_view_health_records", "Coach can view training-related health records"),
+            ("coach_manage_health_alerts", "Coach can manage assigned athlete health alerts"),
+            ("coach_manage_athlete_requests", "Coach can manage assigned athlete requests"),
+            ("coach_use_automatic_programming", "Coach can use automatic programming"),
+        ]
 
     def __str__(self):
         return self.fullname
-
-    def has_perm(self, perm, obj=None):
-        return bool(self.is_active and self.is_admin)
-
-    def has_module_perms(self, app_label):
-        return bool(self.is_active and self.is_admin)
 
     @property
     def is_staff(self):
@@ -265,6 +292,48 @@ class User(AbstractBaseUser):
             raise ValueError(f"Unknown role: {role!r}")
         self.is_admin = role == self.Role.ADMIN
         self.is_coach = role == self.Role.COACH
+        if role != self.Role.ADMIN:
+            self.is_superuser = False
+
+    def has_coach_capability(self, codename: str) -> bool:
+        """Check a configurable coach permission while honoring the legacy toggle."""
+        if not self.is_active or not self.is_coach:
+            return False
+        if self.is_superuser:
+            return True
+        if codename == "coach_use_automatic_programming" and self.can_use_automatic_programming:
+            return True
+        return self.has_perm(f"account.{codename}")
+
+    @property
+    def can_access_automatic_programming(self) -> bool:
+        return self.has_coach_capability("coach_use_automatic_programming")
+
+
+class PortalPermissionGroup(models.Model):
+    class Kind(models.TextChoices):
+        ADMIN = "admin", _("گروه دسترسی ادمین")
+        COACH = "coach", _("گروه قابلیت مربی")
+
+    group = models.OneToOneField(
+        "auth.Group",
+        on_delete=models.CASCADE,
+        related_name="portal_permission_group",
+    )
+    kind = models.CharField(max_length=12, choices=Kind.choices, db_index=True)
+    title = models.CharField(max_length=100, verbose_name=_("عنوان"))
+    description = models.CharField(max_length=240, blank=True, verbose_name=_("توضیحات"))
+
+    class Meta:
+        ordering = ["kind", "title", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["kind", "title"], name="unique_portal_permission_group_title"),
+        ]
+        verbose_name = _("گروه دسترسی پنل")
+        verbose_name_plural = _("گروه‌های دسترسی پنل")
+
+    def __str__(self):
+        return self.title
 
 
 class UserHealthRecord(models.Model):
@@ -1091,6 +1160,10 @@ class Muscle(models.Model):
 class ExerciseBodyPart(models.Model):
     name = models.CharField(max_length=60, unique=True, verbose_name=_("بخش بدن"))
     name_en = models.CharField(max_length=80, blank=True, verbose_name=_("نام انگلیسی"))
+    parent = models.ForeignKey(
+        "self", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="children", verbose_name=_("دستهٔ اصلی"),
+    )
 
     class Meta:
         ordering = ["name"]
@@ -1098,7 +1171,16 @@ class ExerciseBodyPart(models.Model):
         verbose_name_plural = "بخش‌های بدن"
 
     def __str__(self):
-        return self.name
+        return f"{self.parent.name} › {self.name}" if self.parent_id else self.name
+
+    def clean(self):
+        super().clean()
+        if self.parent_id and self.pk and self.parent_id == self.pk:
+            raise ValidationError({"parent": _("یک بخش بدن نمی‌تواند والد خودش باشد.")})
+        if self.parent_id and self.parent and self.parent.parent_id:
+            raise ValidationError({"parent": _("دسته‌بندی بخش بدن فقط دو سطح دارد.")})
+        if self.parent_id and self.pk and self.children.exists():
+            raise ValidationError({"parent": _("دستهٔ اصلی دارای زیرمجموعه را نمی‌توان به زیرمجموعه تبدیل کرد.")})
 
 
 class ExerciseMovementType(models.Model):
@@ -1143,9 +1225,10 @@ class ExercisePowerType(models.Model):
 class ExerciseDifficultyLevel(models.Model):
     name = models.CharField(max_length=60, unique=True, verbose_name=_("سطح دشواری"))
     name_en = models.CharField(max_length=80, blank=True, verbose_name=_("نام انگلیسی"))
+    sort_order = models.PositiveSmallIntegerField(default=0, verbose_name=_("ترتیب نمایش"))
 
     class Meta:
-        ordering = ["name"]
+        ordering = ["sort_order", "pk"]
         verbose_name = "سطح دشواری"
         verbose_name_plural = "سطوح دشواری"
 
@@ -1183,19 +1266,6 @@ class ExerciseExecutionEquipmentType(models.Model):
         ordering = ["name"]
         verbose_name = "نوع تجهیزات اجرایی"
         verbose_name_plural = "انواع تجهیزات اجرایی"
-
-    def __str__(self):
-        return self.name
-
-
-class ExerciseSecondaryMovementType(models.Model):
-    name = models.CharField(max_length=60, unique=True, verbose_name=_("نوع حرکت دوم"))
-    name_en = models.CharField(max_length=80, blank=True, verbose_name=_("نام انگلیسی"))
-
-    class Meta:
-        ordering = ["name"]
-        verbose_name = "نوع حرکت دوم"
-        verbose_name_plural = "انواع حرکت دوم"
 
     def __str__(self):
         return self.name
@@ -1261,7 +1331,7 @@ class ExerciseSetType(models.Model):
     set_count = models.CharField(max_length=40, verbose_name=_("تعداد ست"))
     goal = models.CharField(max_length=80, blank=True, verbose_name=_("هدف"))
     method = models.CharField(
-        max_length=20,
+        max_length=32,
         choices=ExerciseTrainingMethod.choices,
         default=ExerciseTrainingMethod.NORMAL,
         db_index=True,
@@ -1285,7 +1355,7 @@ class ExerciseRepetitionType(models.Model):
     reps = models.CharField(max_length=40, verbose_name=_("تعداد تکرار"))
     goal = models.CharField(max_length=80, blank=True, verbose_name=_("هدف"))
     method = models.CharField(
-        max_length=20,
+        max_length=32,
         choices=ExerciseTrainingMethod.choices,
         default=ExerciseTrainingMethod.NORMAL,
         db_index=True,
@@ -1309,7 +1379,7 @@ class ExerciseRestType(models.Model):
     rest_time = models.CharField(max_length=40, verbose_name=_("زمان استراحت"))
     goal = models.CharField(max_length=80, blank=True, verbose_name=_("هدف"))
     method = models.CharField(
-        max_length=20,
+        max_length=32,
         choices=ExerciseTrainingMethod.choices,
         default=ExerciseTrainingMethod.NORMAL,
         db_index=True,
@@ -1335,10 +1405,34 @@ class Exercise(models.Model):
     primary_muscle = models.ForeignKey(Muscle, on_delete=models.PROTECT, related_name="primary_exercises", verbose_name=_("عضله اصلی"))
     secondary_muscle = models.ForeignKey(Muscle, on_delete=models.SET_NULL, null=True, blank=True, related_name="secondary_exercises", verbose_name=_("عضله فرعی"))
     body_part = models.ForeignKey(ExerciseBodyPart, on_delete=models.PROTECT, related_name="exercises", verbose_name=_("بخش بدن"))
+    body_part_needs_review = models.BooleanField(
+        default=False, db_index=True, verbose_name=_("نیازمند بازبینی بخش بدن"),
+        help_text=_("برای موارد قدیمی با زیرمجموعهٔ نامشخص فعال می‌شود."),
+    )
     movement_type = models.ForeignKey(ExerciseMovementType, on_delete=models.PROTECT, related_name="exercises", verbose_name=_("نوع حرکت"))
     joint_type = models.ForeignKey(ExerciseJointType, on_delete=models.PROTECT, related_name="exercises", verbose_name=_("نوع مفصل"))
     power_type = models.ForeignKey(ExercisePowerType, on_delete=models.PROTECT, related_name="exercises", verbose_name=_("نوع قدرت"))
-    difficulty_level = models.ForeignKey(ExerciseDifficultyLevel, on_delete=models.PROTECT, related_name="exercises", verbose_name=_("سطح دشواری"))
+    difficulty_level = models.ForeignKey(
+        ExerciseDifficultyLevel,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="exercises",
+        verbose_name=_("سطح دشواری"),
+    )
+    sport_type = models.ForeignKey(
+        ExerciseSportType,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="exercises",
+        verbose_name=_("نوع ورزش"),
+    )
+    importance_factor = models.PositiveSmallIntegerField(
+        default=3,
+        validators=[MinValueValidator(1), MaxValueValidator(5)],
+        verbose_name=_("ضریب اهمیت (۱ تا ۵)"),
+    )
     equipment_type = models.ForeignKey(ExerciseEquipmentType, on_delete=models.PROTECT, related_name="exercises", verbose_name=_("تجهیزات"))
     required_equipment_types = models.ManyToManyField(
         ExerciseEquipmentType,
@@ -1353,8 +1447,20 @@ class Exercise(models.Model):
         related_name="excluded_exercises",
         verbose_name=_("محدودیت‌های نیازمند بررسی برای این حرکت"),
     )
+    discouraged_abnormalities = models.ManyToManyField(
+        ExerciseAbnormalityType,
+        blank=True,
+        related_name="discouraged_exercises",
+        verbose_name=_("نامطلوب برای ناهنجاری‌ها"),
+        help_text=_("حرکت در صورت نبود گزینهٔ بهتر قابل استفاده است؛ ضریب اهمیت آن هنگام تولید کاهش می‌یابد."),
+    )
+    suitable_abnormalities = models.ManyToManyField(
+        ExerciseAbnormalityType,
+        blank=True,
+        related_name="suitable_exercises",
+        verbose_name=_("مناسب برای ناهنجاری‌ها"),
+    )
     execution_equipment_type = models.ForeignKey(ExerciseExecutionEquipmentType, on_delete=models.PROTECT, null=True, blank=True, related_name="exercises", verbose_name=_("نوع تجهیزات اجرایی"))
-    secondary_movement_type = models.ForeignKey(ExerciseSecondaryMovementType, on_delete=models.PROTECT, null=True, blank=True, related_name="exercises", verbose_name=_("نوع حرکت دوم"))
     pressure_type = models.ForeignKey(ExercisePressureType, on_delete=models.PROTECT, null=True, blank=True, related_name="exercises", verbose_name=_("نوع فشار"))
     description = models.TextField(blank=True, verbose_name=_("توضیحات حرکت"))
     media = models.FileField(upload_to="exercises/", null=True, blank=True, verbose_name=_("تصویر یا ویدیو"))
@@ -1368,6 +1474,12 @@ class Exercise(models.Model):
         verbose_name_plural = "کتابخانه حرکات تمرینی"
         indexes = [
             models.Index(fields=["primary_muscle"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                check=models.Q(importance_factor__gte=1, importance_factor__lte=5),
+                name="exercise_importance_factor_1_5",
+            ),
         ]
 
     def __str__(self):
@@ -1474,6 +1586,8 @@ class WorkoutProgram(models.Model):
         PUSH_PULL = "push_pull", "Push/Pull"
         SPLIT = "split", "Split"
         PUSH_PULL_LEGS = "push_pull_legs", "Push/Pull/Leg"
+        PUSH_LEG_PULL_LEG = "push_leg_pull_leg", "Push/Leg/Pull/Leg"
+        AGONIST_ANTAGONIST = "agonist_antagonist", "Agonist/Antagonist"
 
     title = models.CharField(max_length=150, verbose_name=_("عنوان برنامه"))
     program_type = models.CharField(
@@ -1699,6 +1813,12 @@ class AthleteTrainingProfile(models.Model):
         validators=[MaxValueValidator(100)],
         verbose_name=_("سابقه تمرین، سال"),
     )
+    experience_months = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MaxValueValidator(1200)],
+        verbose_name=_("سابقه تمرین، ماه"),
+    )
     session_duration_minutes = models.PositiveSmallIntegerField(
         null=True,
         blank=True,
@@ -1748,7 +1868,7 @@ class WorkoutProgramExercise(models.Model):
     )
     exercise = models.ForeignKey(
         Exercise,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="program_items",
@@ -1756,7 +1876,7 @@ class WorkoutProgramExercise(models.Model):
     )
     cardio_exercise = models.ForeignKey(
         CardioExercise,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="program_items",
@@ -1764,7 +1884,7 @@ class WorkoutProgramExercise(models.Model):
     )
     superset_exercise = models.ForeignKey(
         Exercise,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="superset_program_items",
@@ -1772,13 +1892,19 @@ class WorkoutProgramExercise(models.Model):
     )
     third_exercise = models.ForeignKey(
         Exercise,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         null=True,
         blank=True,
         related_name="third_program_items",
         verbose_name=_("حرکت سوم"),
     )
     goal = models.CharField(max_length=80, blank=True, verbose_name=_("هدف حرکت"))
+    training_method = models.CharField(
+        max_length=32,
+        choices=ExerciseTrainingMethod.choices,
+        default=ExerciseTrainingMethod.NORMAL,
+        verbose_name=_("روش تمرین حرکت"),
+    )
     sets = models.CharField(max_length=40, verbose_name=_("تعداد ست"))
     reps = models.CharField(max_length=60, blank=True, verbose_name=_("تعداد تکرار"))
     rest = models.CharField(max_length=40, blank=True, verbose_name=_("استراحت"))
@@ -2122,6 +2248,13 @@ class WorkoutSetResult(models.Model):
     target_heart_rate_min = models.PositiveSmallIntegerField(null=True, blank=True)
     target_heart_rate_max = models.PositiveSmallIntegerField(null=True, blank=True)
     actual_load_kg = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    body_weight_kg = models.DecimalField(
+        max_digits=6,
+        decimal_places=1,
+        null=True,
+        blank=True,
+        verbose_name=_("وزن بدن هنگام ثبت، کیلوگرم"),
+    )
     duration_seconds = models.PositiveIntegerField(null=True, blank=True, verbose_name=_("مدت، ثانیه"))
     distance_m = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True, verbose_name=_("مسافت، متر"))
     average_heart_rate_bpm = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name=_("میانگین ضربان قلب"))
@@ -2301,29 +2434,37 @@ class ExerciseStrengthEstimate(models.Model):
 
 class MuscleVolumeLandmark(models.Model):
     class ExperienceBand(models.TextChoices):
-        BEGINNER = "beginner", _("مبتدی")
-        INTERMEDIATE = "intermediate", _("متوسط")
-        EXPERIENCED = "experienced", _("باتجربه")
+        BEGINNER = "beginner", _("مبتدی (۰ تا کمتر از ۵ ماه)")
+        NOVICE = "novice", _("مقدماتی (۵ ماه تا کمتر از ۲ سال)")
+        INTERMEDIATE = "intermediate", _("متوسط (۲ تا کمتر از ۴ سال)")
+        EXPERIENCED = "experienced", _("پیشرفته (۴ تا کمتر از ۶ سال)")
+        VERY_ADVANCED = "very_advanced", _("بسیار پیشرفته (۶ سال به بالا)")
         UNSPECIFIED = "unspecified", _("نامشخص")
 
-    muscle = models.ForeignKey(Muscle, on_delete=models.CASCADE, related_name="volume_landmarks")
+    body_part = models.ForeignKey(
+        ExerciseBodyPart,
+        on_delete=models.PROTECT,
+        related_name="volume_landmarks",
+        verbose_name=_("دستهٔ اصلی بدن"),
+    )
     training_goal = models.CharField(max_length=24, choices=TrainingGoal.choices)
     experience_band = models.CharField(max_length=16, choices=ExperienceBand.choices)
     mev = models.PositiveSmallIntegerField(verbose_name=_("حداقل حجم مؤثر، ست در هفته"))
     mav = models.PositiveSmallIntegerField(verbose_name=_("حجم سازگار، ست در هفته"))
     mrv = models.PositiveSmallIntegerField(verbose_name=_("حداکثر حجم بازیافت‌پذیر، ست در هفته"))
+    legacy_sources = models.JSONField(default=list, blank=True, verbose_name=_("منابع دادهٔ تجمیع‌شده"))
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["muscle__name", "training_goal", "experience_band"]
+        ordering = ["body_part__name", "training_goal", "experience_band"]
         constraints = [
-            models.UniqueConstraint(fields=["muscle", "training_goal", "experience_band"], name="unique_muscle_volume_landmark"),
+            models.UniqueConstraint(fields=["body_part", "training_goal", "experience_band"], name="unique_body_part_volume_landmark"),
             models.CheckConstraint(check=models.Q(mev__lte=models.F("mav")), name="muscle_volume_mev_lte_mav"),
             models.CheckConstraint(check=models.Q(mav__lte=models.F("mrv")), name="muscle_volume_mav_lte_mrv"),
         ]
 
     def __str__(self):
-        return f"{self.muscle} · {self.get_training_goal_display()} · {self.get_experience_band_display()}"
+        return f"{self.body_part} · {self.get_training_goal_display()} · {self.get_experience_band_display()}"
 
 
 class AthleteExercisePreference(models.Model):
@@ -2450,7 +2591,7 @@ class WorkoutPerformanceRecord(models.Model):
                 name="unique_workout_performance_record",
             ),
             models.CheckConstraint(
-                check=models.Q(value__gt=0),
+                check=models.Q(value__gte=0),
                 name="workout_performance_value_positive",
             ),
         ]
@@ -2463,8 +2604,8 @@ class WorkoutPerformanceRecord(models.Model):
     def clean(self):
         if self.mode not in self.Mode.values:
             raise ValidationError({"mode": _("نحوه ثبت عملکرد معتبر نیست.")})
-        if self.value is not None and self.value <= 0:
-            raise ValidationError({"value": _("مقدار ثبت‌شده باید بیشتر از صفر باشد.")})
+        if self.value is not None and self.value < 0:
+            raise ValidationError({"value": _("مقدار ثبت‌شده نمی‌تواند منفی باشد.")})
 
     @property
     def unit_label(self):

@@ -30,7 +30,6 @@ from account.models import (
     Exercise,
     ExerciseSuggestion,
     ExerciseBodyPart,
-    ExerciseDifficultyLevel,
     ExerciseEquipmentType,
     ExerciseGoal,
     ExerciseJointType,
@@ -65,7 +64,7 @@ class UserCreationForm(forms.ModelForm):
 
     class Meta:
         model = User
-        fields = ["fullname", "phone", "email", "is_active", "is_admin"]
+        fields = ["fullname", "phone", "email", "is_active", "is_admin", "is_coach", "is_superuser"]
 
     def clean_password2(self):
         password1 = self.cleaned_data.get("password1")
@@ -111,6 +110,8 @@ class UserChangeForm(forms.ModelForm):
             "last_name",
             "is_active",
             "is_admin",
+            "is_coach",
+            "is_superuser",
             "coach",
             "birth_date_jalali",
             "weight_kg",
@@ -142,35 +143,75 @@ def activate_users(modeladmin, request, queryset):
 
 @admin.action(description=_("غیرفعال‌سازی کاربران انتخاب‌شده"))
 def deactivate_users(modeladmin, request, queryset):
+    if queryset.filter(pk=request.user.pk).exists():
+        modeladmin.message_user(request, _("امکان غیرفعال‌کردن حساب خودتان وجود ندارد."), level=messages.ERROR)
+        return
+    selected_ids = queryset.values_list("pk", flat=True)
+    if (
+        queryset.filter(is_admin=True, is_active=True).exists()
+        and not User.objects.filter(is_admin=True, is_superuser=True, is_active=True)
+        .exclude(pk__in=selected_ids)
+        .exists()
+    ):
+        modeladmin.message_user(request, _("حداقل یک ادمین کامل و فعال باید در سیستم باقی بماند."), level=messages.ERROR)
+        return
     updated = queryset.update(is_active=False)
     modeladmin.message_user(request, _("%(count)s کاربر غیرفعال شد.") % {"count": updated})
 
 
 @admin.action(description=_("تبدیل به ادمین"))
 def promote_to_admin(modeladmin, request, queryset):
-    updated = queryset.update(is_admin=True)
+    users = list(queryset.filter(is_admin=False))
+    for user in users:
+        user.is_admin = True
+        user.save(update_fields=["is_admin"])
+    updated = len(users)
     modeladmin.message_user(request, _("%(count)s کاربر به ادمین تبدیل شد.") % {"count": updated})
 
 
 @admin.action(description=_("حذف دسترسی ادمین"))
 def demote_from_admin(modeladmin, request, queryset):
-    if queryset.filter(is_admin=True).count() == User.objects.filter(is_admin=True).count():
+    if queryset.filter(pk=request.user.pk).exists():
+        modeladmin.message_user(request, _("امکان حذف دسترسی ادمین حساب خودتان وجود ندارد."), level=messages.ERROR)
+        return
+    selected_ids = queryset.values_list("pk", flat=True)
+    if not User.objects.filter(is_admin=True).exclude(pk__in=selected_ids).exists():
         modeladmin.message_user(request, _("حداقل یک ادمین باید در سیستم باقی بماند."), level=messages.ERROR)
         return
-    updated = queryset.update(is_admin=False)
+    if (
+        queryset.filter(is_superuser=True, is_active=True).exists()
+        and not User.objects.filter(is_admin=True, is_superuser=True, is_active=True)
+        .exclude(pk__in=selected_ids)
+        .exists()
+    ):
+        modeladmin.message_user(request, _("حداقل یک ادمین کامل و فعال باید در سیستم باقی بماند."), level=messages.ERROR)
+        return
+    users = list(queryset.filter(is_admin=True))
+    for user in users:
+        user.is_admin = False
+        user.is_superuser = False
+        user.save(update_fields=["is_admin", "is_superuser"])
+    updated = len(users)
     modeladmin.message_user(request, _("%(count)s کاربر از حالت ادمین خارج شد.") % {"count": updated})
 
 
 @admin.action(description=_("تبدیل به مربی"))
 def promote_to_coach(modeladmin, request, queryset):
-    updated = queryset.filter(is_admin=False).update(is_coach=True)
+    users = list(queryset.filter(is_coach=False))
+    for user in users:
+        user.is_coach = True
+        user.save(update_fields=["is_coach"])
+    updated = len(users)
     modeladmin.message_user(request, _("%(count)s کاربر به مربی تبدیل شد.") % {"count": updated})
 
 
 @admin.action(description=_("حذف دسترسی مربی"))
 def demote_from_coach(modeladmin, request, queryset):
-    coaches = list(queryset.filter(is_admin=False, is_coach=True))
-    updated = queryset.filter(is_admin=False, is_coach=True).update(is_coach=False)
+    coaches = list(queryset.filter(is_coach=True))
+    for coach in coaches:
+        coach.is_coach = False
+        coach.save(update_fields=["is_coach"])
+    updated = len(coaches)
     for coach in coaches:
         # Free athletes assigned to a coach who no longer has coach access.
         User.objects.filter(coach=coach).update(coach=None)
@@ -197,6 +238,31 @@ class UserAdmin(BaseUserAdmin):
         demote_from_coach,
     ]
     readonly_fields = ["last_login"]
+
+    def save_model(self, request, obj, form, change):
+        if obj.is_superuser and (not obj.is_admin or not obj.is_active):
+            raise ValidationError(_("ادمین کامل باید فعال و دارای نقش ادمین باشد."))
+        if change:
+            previous = User.objects.get(pk=obj.pk)
+            demoting_admin = previous.is_admin and not obj.is_admin
+            disabling_admin = previous.is_admin and previous.is_active and not obj.is_active
+            if demoting_admin and request.user.pk == obj.pk:
+                raise ValidationError(_("امکان حذف دسترسی ادمین حساب خودتان وجود ندارد."))
+            if demoting_admin and not User.objects.filter(is_admin=True).exclude(pk=obj.pk).exists():
+                raise ValidationError(_("حداقل یک ادمین باید در سیستم باقی بماند."))
+            removing_full_access = previous.is_superuser and (not obj.is_superuser or not obj.is_active or not obj.is_admin)
+            if (demoting_admin or disabling_admin or removing_full_access) and request.user.pk == obj.pk:
+                raise ValidationError(_("امکان حذف دسترسی ادمین کامل از حساب خودتان وجود ندارد."))
+            if (
+                previous.is_superuser
+                and previous.is_active
+                and removing_full_access
+                and not User.objects.filter(is_admin=True, is_superuser=True, is_active=True)
+                .exclude(pk=obj.pk)
+                .exists()
+            ):
+                raise ValidationError(_("حداقل یک ادمین کامل و فعال باید در سیستم باقی بماند."))
+        super().save_model(request, obj, form, change)
 
     fieldsets = [
         (
@@ -241,7 +307,7 @@ class UserAdmin(BaseUserAdmin):
             _("شبکه‌های اجتماعی"),
             {"fields": ["biography", "telegram", "github", "linkdin", "web_site"]},
         ),
-        (_("دسترسی‌ها"), {"fields": ["is_active", "is_admin", "is_coach"]}),
+        (_("دسترسی‌ها"), {"fields": ["is_active", "is_admin", "is_coach", "is_superuser"]}),
     ]
     add_fieldsets = [
         (
@@ -257,6 +323,7 @@ class UserAdmin(BaseUserAdmin):
                     "is_active",
                     "is_admin",
                     "is_coach",
+                    "is_superuser",
                 ],
             },
         ),
@@ -905,7 +972,7 @@ class MuscleAdmin(admin.ModelAdmin):
 @admin.register(Exercise)
 class ExerciseAdmin(admin.ModelAdmin):
     list_display = ("name", "primary_muscle", "body_part", "difficulty_level")
-    list_select_related = ("primary_muscle", "secondary_muscle", "body_part", "movement_type", "joint_type", "power_type", "difficulty_level", "equipment_type")
+    list_select_related = ("primary_muscle", "secondary_muscle", "body_part", "body_part__parent", "movement_type", "joint_type", "power_type", "difficulty_level", "equipment_type")
     list_filter = ("body_part", "movement_type", "difficulty_level", "equipment_type")
     search_fields = ("name", "primary_muscle__name")
     ordering = ("name",)
@@ -942,7 +1009,6 @@ admin.site.register(ExerciseBodyPart, _LookupModelAdmin)
 admin.site.register(ExerciseMovementType, _LookupModelAdmin)
 admin.site.register(ExerciseJointType, _LookupModelAdmin)
 admin.site.register(ExercisePowerType, _LookupModelAdmin)
-admin.site.register(ExerciseDifficultyLevel, _LookupModelAdmin)
 admin.site.register(ExerciseEquipmentType, _LookupModelAdmin)
 
 

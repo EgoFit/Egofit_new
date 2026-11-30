@@ -144,7 +144,7 @@ class AdminPortalService:
 
     @transaction.atomic
     def create_coach_athlete(self, *, form, coach: User) -> User:
-        if not coach.is_active or not coach.is_coach or coach.is_admin:
+        if not coach.is_active or not coach.is_coach:
             raise ValueError("Only an active coach can add athletes to their roster.")
         user = form.save(commit=False)
         user.coach = coach
@@ -528,8 +528,20 @@ class AdminPortalService:
             raise ValueError(_("نمی‌توانید نقش خودتان را تغییر دهید."))
         if target.is_admin and not make_admin and User.objects.filter(is_admin=True).count() <= 1:
             raise ValueError(_("حداقل یک ادمین باید در سیستم باقی بماند."))
+        if (
+            target.is_superuser
+            and not make_admin
+            and not User.objects.filter(is_admin=True, is_superuser=True, is_active=True)
+            .exclude(pk=target.pk)
+            .exists()
+        ):
+            raise ValueError(_("حداقل یک ادمین کامل و فعال باید در سیستم باقی بماند."))
         target.is_admin = make_admin
-        target.save(update_fields=["is_admin"])
+        update_fields = ["is_admin"]
+        if not make_admin and target.is_superuser:
+            target.is_superuser = False
+            update_fields.append("is_superuser")
+        target.save(update_fields=update_fields)
 
     def toggle_coach_role(self, *, actor: User, target: User, make_coach: bool) -> None:
         if actor.pk == target.pk:

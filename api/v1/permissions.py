@@ -1,6 +1,7 @@
 from functools import wraps
 
 from api.responses import error
+from account.access_control import has_admin_permission, has_coach_capability
 
 
 def api_admin_required(view):
@@ -8,11 +9,26 @@ def api_admin_required(view):
     @wraps(view)
     def wrapped(request, *args, **kwargs):
         user = getattr(request, "user", None)
-        if not getattr(user, "is_authenticated", False) or not getattr(user, "is_admin", False):
+        if not has_admin_permission(user, "access_admin_portal"):
             return error("permission_denied", "Administrator access is required.", status=403)
         return view(request, *args, **kwargs)
 
     return wrapped
+
+
+def api_admin_permission_required(codename):
+    """Require an administrator role and one domain permission."""
+    def decorator(view):
+        @wraps(view)
+        def wrapped(request, *args, **kwargs):
+            user = getattr(request, "user", None)
+            if not has_admin_permission(user, codename):
+                return error("permission_denied", "Administrator permission is required.", status=403)
+            return view(request, *args, **kwargs)
+
+        return wrapped
+
+    return decorator
 
 
 def api_coach_required(view):
@@ -25,3 +41,18 @@ def api_coach_required(view):
         return view(request, *args, **kwargs)
 
     return wrapped
+
+
+def api_coach_capability_required(codename):
+    """Require a configurable capability on top of the coach role."""
+    def decorator(view):
+        @wraps(view)
+        def wrapped(request, *args, **kwargs):
+            user = getattr(request, "user", None)
+            if not has_coach_capability(user, codename):
+                return error("permission_denied", "Coach capability is required.", status=403)
+            return view(request, *args, **kwargs)
+
+        return wrapped
+
+    return decorator

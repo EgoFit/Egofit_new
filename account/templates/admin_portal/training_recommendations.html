@@ -97,6 +97,9 @@
                     <span>{% trans 'نسخه الگوریتم' %}<strong><code>{{ selected_recommendation.algorithm_version }}</code></strong></span>
                 </div>
                 <p class="admin-training-queue__rationale">{{ selected_recommendation.rationale }}</p>
+                {% if selected_recommendation.evidence.needs_substitution %}
+                    <p class="admin-training-queue__warning">{% trans 'هشدار: این حرکت برای ورزشکار مناسب نیست و باید با حرکت دیگری جایگزین شود.' %}</p>
+                {% endif %}
                 {% if selected_recommendation.evidence.e1rm_estimates %}
                     <p class="admin-training-queue__rationale">{% trans 'برآورد e1RM در سه جلسه، از قدیمی به جدید:' %} {% for estimate in selected_recommendation.evidence.e1rm_estimates %}<strong>{{ estimate }} kg</strong>{% if not forloop.last %} ← {% endif %}{% endfor %}</p>
                 {% endif %}
@@ -109,15 +112,16 @@
                     {% if selected_set_results %}
                         <div class="admin-training-queue__table-wrap">
                             <table class="admin-training-queue__sets">
-                                <thead><tr><th>{% trans 'جلسه' %}</th><th>{% trans 'ست' %}</th><th>{% trans 'بار برنامه/انجام' %}</th><th>{% trans 'تکرار' %}</th><th>RPE / RIR</th></tr></thead>
+                                <thead><tr><th>{% trans 'جلسه' %}</th><th>{% trans 'ست' %}</th><th>{% trans 'بار برنامه/انجام' %}</th><th>{% trans 'وزن بدن زمان ثبت' %}</th><th>{% trans 'تکرار' %}</th><th>RPE / RIR</th></tr></thead>
                                 <tbody>
                                     {% for result in selected_set_results %}
                                         <tr>
                                             <td>{{ result.session.started_at|date:'Y/m/d' }}</td>
                                             <td>{{ result.set_number }}</td>
-                                            <td dir="ltr">{{ result.planned_load_kg|default:'—' }} / {{ result.actual_load_kg|default:'—' }} kg</td>
-                                            <td>{{ result.actual_reps|default:'—' }}{% if result.planned_reps %} / {{ result.planned_reps }}{% endif %}</td>
-                                            <td>{{ result.rpe|default:'—' }} / {{ result.rir|default:'—' }}</td>
+                                            <td dir="ltr">{{ result.planned_load_kg|default_if_none:'—' }} / {{ result.actual_load_kg|default_if_none:'—' }} kg</td>
+                                            <td dir="ltr">{{ result.body_weight_kg|default_if_none:'—' }} kg</td>
+                                            <td>{{ result.actual_reps|default_if_none:'—' }}{% if result.planned_reps %} / {{ result.planned_reps }}{% endif %}</td>
+                                            <td>{{ result.rpe|default_if_none:'—' }} / {{ result.rir|default_if_none:'—' }}</td>
                                         </tr>
                                     {% endfor %}
                                 </tbody>
@@ -132,7 +136,7 @@
                                 <summary>{{ item.created_at|date:'Y/m/d H:i' }} · {{ item.get_status_display }} · {{ item.evidence.exposure_count|default:'—' }} {% trans 'مواجهه' %}</summary>
                                 <ul>
                                     {% for outcome in item.evidence.outcomes %}
-                                        <li>{% trans 'جلسه' %} {{ outcome.session_id }}: {{ outcome.average_reps|default:'—' }} {% trans 'تکرار میانگین' %} · RPE {{ outcome.average_rpe|default:'—' }} · RIR {{ outcome.average_rir|default:'—' }}</li>
+                                        <li>{% trans 'جلسه' %} {{ outcome.session_id }}: {{ outcome.average_reps|default_if_none:'—' }} {% trans 'تکرار میانگین' %} · RPE {{ outcome.average_rpe|default_if_none:'—' }} · RIR {{ outcome.average_rir|default_if_none:'—' }}</li>
                                     {% endfor %}
                                 </ul>
                             </details>

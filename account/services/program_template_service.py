@@ -1,16 +1,18 @@
 from django.db.models import Q
 
+from account.access_control import has_admin_permission, has_coach_capability
 from account.models import ProgramTemplate
-from account.portal_mixins import is_coach_only
 
 
 class ProgramTemplateService:
     @staticmethod
     def accessible_to(user):
         queryset = ProgramTemplate.objects.select_related("difficulty", "owner").prefetch_related("shared_with")
-        if getattr(user, "is_admin", False):
+        if has_admin_permission(user, "manage_training_programs"):
             return queryset
-        if not is_coach_only(user) or not getattr(user, "can_use_automatic_programming", False):
+        if not getattr(user, "is_coach", False) or not has_coach_capability(
+            user, "coach_use_automatic_programming"
+        ):
             return queryset.none()
         return queryset.filter(
             Q(owner=user)
@@ -22,7 +24,7 @@ class ProgramTemplateService:
     def generation_payload(template):
         payload = template.payload if isinstance(template.payload, dict) else {}
         return {
-            "session_movement_targets": payload.get("session_movement_targets") or [],
-            "target_secondary_movement_type_ids": payload.get("target_secondary_movement_type_ids") or [],
-            "secondary_movement_counts": payload.get("secondary_movement_counts") or {},
+            "session_muscle_targets": payload.get("session_muscle_targets") or [],
+            "target_muscle_ids": payload.get("target_muscle_ids") or [],
+            "muscle_counts": payload.get("muscle_counts") or {},
         }

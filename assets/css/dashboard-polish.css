@@ -202,7 +202,7 @@
     -webkit-backdrop-filter: blur(20px) saturate(140%);
 }
 
-@media (min-width: 901px) {
+@media (min-width: 970px) {
     .admin-dashboard .admin-search-screen,
     .admin-dashboard .admin-record-screen,
     .admin-dashboard .admin-screen:not(.admin-screen--modal) {
@@ -215,7 +215,7 @@
     }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 969.98px) {
     .dashboard-glass-header {
         padding: 8px 0;
     }
@@ -266,7 +266,7 @@
     }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 439.98px) {
     .dashboard-glass-header__brand-copy span {
         display: none;
     }
@@ -1407,7 +1407,7 @@ html:not(.dark) .account-dashboard .secondary-action {
 .analysis-nutrition-card--gain { border-top: 3px solid #f59e0b; }
 .analysis-nutrition-card--protein { border-top: 3px solid #0f766e; }
 .analysis-nutrition-note { margin: 0; color: #64748b; font-size: .72rem; line-height: 1.8; }
-@media (max-width: 900px) { .analysis-nutrition-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 969.98px) { .analysis-nutrition-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .analysis-nutrition-panel { padding: 14px; border-radius: 18px; } .analysis-nutrition-panel__intro { gap: 9px; } .analysis-nutrition-panel__icon { flex-basis: 36px; width: 36px; height: 36px; border-radius: 11px; } .analysis-nutrition-grid { grid-template-columns: 1fr 1fr; gap: 8px; } .analysis-nutrition-card { padding: 11px; } .analysis-nutrition-card__label { min-height: 3.8em; font-size: .7rem; } }
 
 /* --- Smart goal planning ------------------------------------------------ */
@@ -1571,7 +1571,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     font-size: .72rem;
     line-height: 1.85;
 }
-@media (max-width: 900px) {
+@media (max-width: 969.98px) {
     .analysis-smart-goal__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
@@ -1900,7 +1900,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     font-weight: 700;
     cursor: pointer;
 }
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
     .coach-workout-types-field > #id_workout_types {
         grid-template-columns: 1fr;
         gap: 10px;
@@ -1916,7 +1916,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     }
 }
 
-@media (min-width: 901px) {
+@media (min-width: 970px) {
     .account-dashboard .account-app__layout--coach {
         grid-template-columns: 240px minmax(0, 1fr);
         gap: 24px;
@@ -1930,7 +1930,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 969.98px) {
     .account-dashboard .account-app__layout--coach {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -2288,7 +2288,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     background: rgba(2, 6, 23, .35);
 }
 
-@media (min-width: 901px) {
+@media (min-width: 970px) {
     .admin-dashboard .admin-screen.admin-training-queue-screen,
     .admin-dashboard .admin-screen.admin-health-screen {
         width: min(1120px, calc(100vw - 300px));
@@ -2298,7 +2298,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 969.98px) {
     .admin-dashboard .admin-screen.admin-training-queue-screen,
     .admin-dashboard .admin-screen.admin-health-screen {
         width: 100%;
@@ -2312,7 +2312,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
     .admin-coach-mood-form__scores,
     .admin-coach-mood-form__heart-rate,
     .admin-coach-mood-panel__charts {
@@ -3436,7 +3436,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     color: #94a3b8;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
     .profile-avatar-field__row {
         flex-direction: column;
         align-items: flex-start;
@@ -3659,7 +3659,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     color: #fca5a5;
 }
 
-@media (min-width: 901px) {
+@media (min-width: 970px) {
     .admin-dashboard .admin-screen.admin-coach-portal-screen,
     .admin-dashboard .admin-screen.admin-user-hub-screen {
         width: min(770px, 100%);
@@ -3683,7 +3683,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     }
 }
 
-@media (min-width: 901px) {
+@media (min-width: 970px) {
     .admin-dashboard .admin-app__content > .admin-screen.admin-main-search-screen,
     .admin-dashboard .admin-app__content > .admin-screen.admin-clients-screen,
     .admin-dashboard .admin-app__content > .admin-screen.admin-coach-management-screen,
@@ -3698,7 +3698,7 @@ html:not(.dark) .account-dashboard .secondary-action {
 }
 
 /* Coach dashboard: roomy, color-coded athlete cards on desktop. */
-@media (min-width: 901px) {
+@media (min-width: 970px) {
     .admin-dashboard .admin-coach-portal__athlete-list {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 16px;
@@ -3815,7 +3815,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     }
 }
 
-@media (min-width: 901px) {
+@media (min-width: 970px) {
 .dark .admin-dashboard .admin-coach-portal__athlete-card {
     border-color: rgba(45, 212, 191, .2);
     background:
@@ -3870,7 +3870,7 @@ html:not(.dark) .account-dashboard .secondary-action {
 }
 
 /* Tablet coach navigation: a smaller centered dock with clear touch targets. */
-@media (min-width: 640px) and (max-width: 900px) {
+@media (min-width: 760px) and (max-width: 969.98px) {
     .admin-dashboard .admin-bottom-nav--coach {
         --bottom-nav-icon-size: 20px;
         --bottom-nav-label-size: .67rem;
@@ -4003,7 +4003,7 @@ html:not(.dark) .account-dashboard .secondary-action {
 }
 
 /* Keep the coach roster cards polished as the dashboard narrows. */
-@media (max-width: 900px) {
+@media (max-width: 969.98px) {
     .admin-dashboard .admin-coach-portal__athlete-list {
         grid-template-columns: minmax(0, 1fr);
         gap: 13px;
@@ -4519,7 +4519,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     color: #b9c8ff;
 }
 
-@media (max-width: 1000px) {
+@media (max-width: 969.98px) {
     .admin-finance-panel__head {
         align-items: stretch;
         flex-direction: column;
@@ -4535,7 +4535,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 759.98px) {
     .admin-dashboard .admin-screen.admin-analytics-screen {
         width: 100%;
         max-width: none;
@@ -4665,13 +4665,13 @@ html:not(.dark) .account-dashboard .secondary-action {
     text-decoration: none;
 }
 
-@media (min-width: 641px) and (max-width: 900px) {
+@media (min-width: 760px) and (max-width: 969.98px) {
     .admin-dashboard .admin-coach-portal-screen .admin-quick-actions {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 }
 
-@media (min-width: 901px) {
+@media (min-width: 970px) {
     .admin-dashboard .admin-screen.admin-coach-portal-screen {
         width: min(1180px, 100%);
         max-width: 1180px;
@@ -4689,7 +4689,7 @@ html:not(.dark) .account-dashboard .secondary-action {
     }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
     .admin-dashboard .admin-coach-portal-screen .admin-quick-actions {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 9px;
@@ -4706,6 +4706,12 @@ html:not(.dark) .account-dashboard .secondary-action {
 
     .admin-dashboard .coach-athlete-create-form__actions {
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 439.98px) {
+    .analysis-nutrition-grid {
         grid-template-columns: minmax(0, 1fr);
     }
 }

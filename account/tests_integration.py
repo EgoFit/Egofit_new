@@ -120,7 +120,7 @@ class FrontendBackendIntegrationTests(TestCase):
             fullname="integration_admin",
             phone="09126666666",
             password="StrongPass123",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
         )
         coach_request = CoachRequest.objects.create(
             user=self.user,

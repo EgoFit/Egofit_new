@@ -9,19 +9,22 @@
         <h1 class="admin-screen__title">{% if is_coach_only %}{% trans 'شاگردان من' %}{% else %}{% trans 'جست و جو کاربر' %}{% endif %}</h1>
     </header>
 
+    {% if is_coach_only or can_manage_users %}
     <p class="admin-screen__lead">{% if is_coach_only %}{% trans 'نام یا شماره همراه شاگرد خود را وارد کنید' %}{% else %}{% trans 'نام یا شماره همراه کاربر را وارد کنید' %}{% endif %}</p>
-
     <form method="get" class="admin-search-form">
         {{ form.query }}
         <button type="submit" class="admin-primary-btn">{% if is_coach_only %}{% trans 'جست‌وجو در شاگردان' %}{% else %}{% trans 'جست و جو' %}{% endif %}</button>
     </form>
+    {% else %}
+    <p class="admin-screen__lead">{% trans 'برای جست‌وجو و مشاهده کاربران به مجوز مدیریت کاربران نیاز دارید.' %}</p>
+    {% endif %}
     {% if is_coach_only %}
         <p class="admin-screen__lead">{% blocktrans with count=roster_count %}تعداد شاگردان شما: {{ count }}{% endblocktrans %}</p>
-    {% else %}
+    {% elif can_manage_users %}
         <a href="{% url 'register:admin_user_list' %}" class="admin-primary-btn admin-mobile-client-button">{% trans 'مشاهده لیست کاربران' %}</a>
     {% endif %}
 
-    {% if not is_coach_only %}
+    {% if can_manage_users %}
     <section class="admin-stat-grid" aria-label="{% trans 'خلاصه مدیریت' %}">
         <article>
             <span>{% trans 'کاربران' %}</span>
@@ -35,12 +38,13 @@
             <span>{% trans 'ادمین‌ها' %}</span>
             <strong>{{ admin_users_count }}</strong>
         </article>
-        <article>
+        {% if can_manage_coaches %}<article>
             <span>{% trans 'درخواست‌های در انتظار' %}</span>
             <strong>{{ pending_coach_requests_count }}</strong>
-        </article>
+        </article>{% endif %}
     </section>
 
+    {% if can_manage_health_records %}
     <section class="admin-panel-card admin-health-alert-push" data-health-alert-push
         data-api-url="{% url 'register:health_alert_push_api' %}"
         data-worker-url="{% url 'register:health_alert_service_worker' %}"
@@ -62,8 +66,9 @@
     </section>
     {% include 'admin_portal/_health_alerts.html' %}
     {% endif %}
+    {% endif %}
 
-    {% if admin_users and not is_coach_only %}
+    {% if admin_users and can_manage_users %}
         <section class="admin-recent-panel">
             <h2>{% blocktrans with count=admin_users_count %}ادمین‌ها و مربیان ({{ count }}){% endblocktrans %}</h2>
             <div class="admin-recent-list">
@@ -77,7 +82,7 @@
         </section>
     {% endif %}
 
-    {% if birthday_users and not is_coach_only %}
+    {% if birthday_users and can_manage_users %}
         <section class="admin-recent-panel">
             <h2>{% trans '🎉 تولد امروز' %}</h2>
             <div class="admin-recent-list">
@@ -91,7 +96,7 @@
         </section>
     {% endif %}
 
-    {% if pending_coach_requests and not is_coach_only %}
+    {% if pending_coach_requests and can_manage_coaches %}
         <section class="admin-recent-panel">
             <h2>{% blocktrans with count=pending_coach_requests_count %}درخواست‌های از مربی ({{ count }}){% endblocktrans %}</h2>
             <div class="admin-result-list">
@@ -108,7 +113,8 @@
                         </div>
                         {% include 'admin_portal/_coach_request_detail.html' with coach_request=coach_request %}
                         <div class="admin-result-card__actions">
-                            <a href="{% url 'register:admin_user_hub' coach_request.user.id %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'مشاهده کاربر' %}</a>
+                            {% if can_manage_users %}<a href="{% url 'register:admin_user_hub' coach_request.user.id %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'مشاهده کاربر' %}</a>{% endif %}
+                            {% if can_manage_health_records %}
                             {% if not coach_request.pushed_to_measurements or not coach_request.pushed_to_caliper or not coach_request.pushed_health_to_records or not coach_request.pushed_attachments_to_files %}
                                 <form method="post" action="{% url 'register:admin_coach_request_push' coach_request.pk %}">
                                     {% csrf_token %}
@@ -117,6 +123,7 @@
                                 </form>
                             {% else %}
                                 <span class="coach-req-pushed">{% trans 'اطلاعات در دیتابیس ذخیره شد' %}</span>
+                            {% endif %}
                             {% endif %}
                             <form method="post" action="{% url 'register:admin_coach_request_handled' coach_request.pk %}">
                                 {% csrf_token %}
@@ -136,6 +143,7 @@
         </article>
     {% endif %}
 
+    {% if is_coach_only or can_manage_users %}
     <section class="admin-result-list">
         {% for user in search_results %}
             <article class="admin-result-card">
@@ -152,8 +160,9 @@
                     </div>
                 </div>
                 <div class="admin-result-card__actions">
-                    <a href="{% url 'register:admin_upload' user.id %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'آپلود فایل' %}</a>
+                    {% if is_coach_only or can_manage_users %}<a href="{% url 'register:admin_upload' user.id %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'آپلود فایل' %}</a>{% endif %}
                     {% if not is_coach_only %}
+                    {% if can_manage_access_groups %}
                     <form method="post" action="{% url 'register:admin_role_set' user.id %}" class="admin-role-form">
                         {% csrf_token %}
                         <select name="role" class="form-input enterprise-input h-9 !ring-0 !ring-offset-0 bg-secondary border-border focus:border-border rounded-xl text-xs text-foreground px-3" aria-label="{% trans 'نقش کاربر' %}">
@@ -164,14 +173,15 @@
                         <button type="submit" class="admin-primary-btn admin-primary-btn--small">{% trans 'ثبت نقش' %}</button>
                     </form>
                     {% endif %}
-                    {% if not user.is_admin and not is_coach_only %}
+                    {% endif %}
+                    {% if not user.is_admin and can_manage_access_groups %}
                     <form method="post" action="{% url 'register:admin_role_toggle' user.id %}" class="admin-role-form">
                         {% csrf_token %}
                         <input type="hidden" name="is_admin" value="on">
                         <button type="submit" class="admin-secondary-btn admin-secondary-btn--small" title="{% trans 'اعطای نقش ادمین' %}">+ {% trans 'ادمین' %}</button>
                     </form>
                     {% endif %}
-                    <a href="{% url 'register:admin_user_hub' user.id %}" class="admin-primary-btn admin-primary-btn--small">{% trans 'مشاهده اطلاعات' %}</a>
+                    {% if is_coach_only or can_manage_users %}<a href="{% url 'register:admin_user_hub' user.id %}" class="admin-primary-btn admin-primary-btn--small">{% trans 'مشاهده اطلاعات' %}</a>{% endif %}
                 </div>
             </article>
         {% empty %}
@@ -192,5 +202,6 @@
             {% endif %}
         {% endfor %}
     </section>
+    {% endif %}
 </section>
 {% endblock %}

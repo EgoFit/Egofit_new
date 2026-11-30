@@ -39,7 +39,7 @@
                         syncBodyScroll(this.offcanvasOpen);
                         this.$watch('offcanvasOpen', syncBodyScroll);
                         window.addEventListener('resize', () => {
-                            if (window.innerWidth >= 992) {
+                            if (window.innerWidth >= 970) {
                                 this.offcanvasOpen = false;
                             }
                         });
@@ -69,6 +69,7 @@
     {% endblock %}
     <link rel="stylesheet" href="{% static 'css/cards.css' %}" />
     {% block extra_css %}{% endblock %}
+    <link rel="stylesheet" href="{% static 'css/responsive.css' %}" />
     {% trans 'ایگوفیت' as default_meta_title %}
     <title>{% block title %}{{ site_settings.default_meta_title|default_cms:default_meta_title }}{% endblock %}</title>
 </head>

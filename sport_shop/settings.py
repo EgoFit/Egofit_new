@@ -208,7 +208,9 @@ if env_bool("DJANGO_USE_SQLITE", default=False):
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": BASE_DIR / "db.sqlite3",
+            # A separate path lets local browser and integration checks use an
+            # isolated database without touching the configured MySQL database.
+            "NAME": env_path("DJANGO_SQLITE_PATH", str(BASE_DIR / "db.sqlite3")),
         }
     }
 else:
@@ -258,7 +260,7 @@ elif "mysql" in DATABASES["default"]["ENGINE"]:
     # account.services.access_payment_service.AccessPaymentService instead.
     SILENCED_SYSTEM_CHECKS = ["models.W036"]
 
-REDIS_URL = os.getenv("REDIS_URL", "").strip()
+REDIS_URL = os.getenv("REDIS_URL", "").strip() or os.getenv("CELERY_BROKER_URL", "").strip()
 if REDIS_URL:
     CACHES = {
         "default": {
@@ -332,8 +334,6 @@ STATICFILES_DIRS = [
 
 STATIC_ROOT = env_path("DJANGO_STATIC_ROOT", str(BASE_DIR / "staticfiles"))
 MEDIA_ROOT = env_path("DJANGO_MEDIA_ROOT", str(BASE_DIR / "media"))
-
-
 LIARA_PUBLIC_BASE_URL = os.getenv("LIARA_PUBLIC_BASE_URL", "").rstrip("/")
 MEDIA_CACHE_MAX_AGE = int(os.getenv("MEDIA_CACHE_MAX_AGE", "86400"))
 WHITENOISE_USE_FINDERS = DEBUG
@@ -446,11 +446,16 @@ LOGGING = {
 
 DJANGO_AUTO_MIGRATE_ON_STARTUP = env_bool("DJANGO_AUTO_MIGRATE_ON_STARTUP", default=False)
 
-CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", REDIS_URL or "redis://127.0.0.1:6379/0")
-CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
+CELERY_BROKER_URL = (
+    os.getenv("CELERY_BROKER_URL", "").strip()
+    or REDIS_URL
+    or "redis://127.0.0.1:6379/0"
+)
+CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "").strip() or CELERY_BROKER_URL
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_ALWAYS_EAGER = env_bool("DJANGO_TASKS_RUN_INLINE", default=False)
 CELERY_TASK_EAGER_PROPAGATES = True
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_TIME_LIMIT = int(os.getenv("CELERY_TASK_TIME_LIMIT", "300"))
 CELERY_TASK_SOFT_TIME_LIMIT = int(os.getenv("CELERY_TASK_SOFT_TIME_LIMIT", "270"))

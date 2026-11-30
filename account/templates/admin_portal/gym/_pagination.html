@@ -3,14 +3,18 @@
 {% if page_obj %}
     <nav class="admin-pagination" aria-label="{% trans 'صفحه‌بندی' %}">
         {% if is_paginated and page_obj.has_previous %}
-            <a href="?{% if search_query %}query={{ search_query|urlencode }}&{% endif %}page_size={{ page_size }}&page={{ page_obj.previous_page_number }}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'قبلی' %}</a>
+            <a href="?{% if search_query %}query={{ search_query|urlencode }}&{% endif %}{% if body_part_filter_id %}body_part={{ body_part_filter_id }}&{% endif %}{% if equipment_filter_id %}equipment={{ equipment_filter_id }}&{% endif %}{% if sport_type_filter_id %}sport_type={{ sport_type_filter_id }}&{% endif %}{% if needs_review %}needs_review=1&{% endif %}page_size={{ page_size }}&page={{ page_obj.previous_page_number }}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'قبلی' %}</a>
         {% endif %}
         {% if is_paginated %}<span class="admin-pagination__status">{% blocktrans with current=page_obj.number total=paginator.num_pages %}صفحه {{ current }} از {{ total }}{% endblocktrans %}</span>{% endif %}
         {% if is_paginated and page_obj.has_next %}
-            <a href="?{% if search_query %}query={{ search_query|urlencode }}&{% endif %}page_size={{ page_size }}&page={{ page_obj.next_page_number }}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'بعدی' %}</a>
+            <a href="?{% if search_query %}query={{ search_query|urlencode }}&{% endif %}{% if body_part_filter_id %}body_part={{ body_part_filter_id }}&{% endif %}{% if equipment_filter_id %}equipment={{ equipment_filter_id }}&{% endif %}{% if sport_type_filter_id %}sport_type={{ sport_type_filter_id }}&{% endif %}{% if needs_review %}needs_review=1&{% endif %}page_size={{ page_size }}&page={{ page_obj.next_page_number }}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'بعدی' %}</a>
         {% endif %}
         <form method="get" class="admin-pagination__size-form">
             {% if search_query %}<input type="hidden" name="query" value="{{ search_query }}">{% endif %}
+            {% if body_part_filter_id %}<input type="hidden" name="body_part" value="{{ body_part_filter_id }}">{% endif %}
+            {% if equipment_filter_id %}<input type="hidden" name="equipment" value="{{ equipment_filter_id }}">{% endif %}
+            {% if sport_type_filter_id %}<input type="hidden" name="sport_type" value="{{ sport_type_filter_id }}">{% endif %}
+            {% if needs_review %}<input type="hidden" name="needs_review" value="1">{% endif %}
             <label>
                 <span>{% trans 'تعداد در صفحه' %}</span>
                 <select name="page_size" onchange="this.form.submit()">

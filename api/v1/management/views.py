@@ -46,6 +46,7 @@ from account.models import (
     WorkoutProgramPayment,
     TrainingAdjustmentRecommendation,
 )
+from account.access_control import has_admin_permission, has_coach_capability
 from account.services.admin_portal_service import AdminPortalService
 from account.services.admin_financial_analytics_service import AdminFinancialAnalyticsService
 from account.services.coach_application_service import CoachApplicationService
@@ -61,7 +62,11 @@ from api.decorators import api_auth_required, api_endpoint, api_methods
 from api.limits import rate_limit
 from api.responses import error, ok
 from api.utils import absolute_file_url, json_value, parse_int, request_data
-from api.v1.permissions import api_admin_required, api_coach_required
+from api.v1.permissions import (
+    api_admin_permission_required,
+    api_coach_capability_required,
+    api_coach_required,
+)
 from cart.models import Order
 from home.models import ArticleBlogModel, Category, Episode, Season, SeriesModel
 from home.services.content_service import invalidate_blog_caches
@@ -420,17 +425,22 @@ def admin_automatic_program(request):
     from account.services.exercise_goal_service import ExerciseGoalService
 
     actor = request.user
-    coach_mode = bool(getattr(actor, "is_coach", False) and not getattr(actor, "is_admin", False))
-    if not getattr(actor, "is_admin", False) and not (
-        coach_mode and getattr(actor, "can_use_automatic_programming", False)
-    ):
+    admin_mode = has_admin_permission(actor, "manage_training_programs")
+    coach_mode = bool(
+        not admin_mode
+        and getattr(actor, "is_coach", False)
+        and has_coach_capability(actor, "coach_use_automatic_programming")
+    )
+    allowed = admin_mode or coach_mode
+    if not allowed:
         return error("permission_denied", "Administrator or enabled coach access is required.", status=403)
     raw = request_data(request)
     allowed = {
         "action", "user", "program_type", "training_methods", "difficulty", "gender", "abnormalities",
-        "sessions_per_week", "movements_per_session", "goal", "target_secondary_movement_types",
-        "secondary_movement_counts_json", "session_movement_targets_json", "seed", "is_published", "requires_payment", "price",
+        "sessions_per_week", "movements_per_session", "goal", "target_muscles",
+        "muscle_counts_json", "session_muscle_targets_json", "seed", "is_published", "requires_payment", "price",
         "athlete_goal", "template",
+        "priority_enabled", "priority_body_part", "priority_sessions", "priority_movements",
     }
     unknown = set(raw) - allowed
     if unknown:
@@ -439,8 +449,8 @@ def admin_automatic_program(request):
     if action not in {"preview", "save"}:
         raise ValidationError({"action": "action must be preview or save."})
     form_data = QueryDict("", mutable=True)
-    multivalue_fields = {"training_methods", "abnormalities", "target_secondary_movement_types"}
-    json_fields = {"secondary_movement_counts_json", "session_movement_targets_json"}
+    multivalue_fields = {"training_methods", "abnormalities", "target_muscles"}
+    json_fields = {"muscle_counts_json", "session_muscle_targets_json"}
     for key, value in raw.items():
         if key == "action":
             continue
@@ -473,24 +483,24 @@ def admin_automatic_program(request):
         template_values = ProgramTemplateService.generation_payload(template)
         form_data["sessions_per_week"] = str(template.days_per_week)
         form_data["difficulty"] = str(template.difficulty_id)
-        if not form_data.get("session_movement_targets_json") and template_values["session_movement_targets"]:
-            form_data["session_movement_targets_json"] = json.dumps(
-                template_values["session_movement_targets"], ensure_ascii=False
+        if not form_data.get("session_muscle_targets_json") and template_values["session_muscle_targets"]:
+            form_data["session_muscle_targets_json"] = json.dumps(
+                template_values["session_muscle_targets"], ensure_ascii=False
             )
-        if not form_data.get("secondary_movement_counts_json") and template_values["secondary_movement_counts"]:
-            form_data["secondary_movement_counts_json"] = json.dumps(
-                template_values["secondary_movement_counts"], ensure_ascii=False
+        if not form_data.get("muscle_counts_json") and template_values["muscle_counts"]:
+            form_data["muscle_counts_json"] = json.dumps(
+                template_values["muscle_counts"], ensure_ascii=False
             )
-        template_target_ids = template_values["target_secondary_movement_type_ids"] or [
-            entry.get("movement_type")
-            for target in template_values["session_movement_targets"]
+        template_target_ids = template_values["target_muscle_ids"] or [
+            entry.get("muscle")
+            for target in template_values["session_muscle_targets"]
             if isinstance(target, dict)
             for entry in target.get("targets", [])
-            if isinstance(entry, dict) and entry.get("movement_type")
+            if isinstance(entry, dict) and entry.get("muscle")
         ]
-        if not form_data.getlist("target_secondary_movement_types"):
+        if not form_data.getlist("target_muscles"):
             form_data.setlist(
-                "target_secondary_movement_types",
+                "target_muscles",
                 [str(value) for value in template_target_ids],
             )
         form_data["athlete_goal"] = ExerciseGoalService.canonical_key(
@@ -516,9 +526,13 @@ def admin_automatic_program(request):
         goal=values["goal"],
         training_goal=training_goal,
         training_goal_source=goal_source,
-        training_methods=values.get("training_methods"),
-        secondary_movement_counts=values.get("secondary_movement_counts_json"),
-        session_movement_targets=values.get("session_movement_targets_json"),
+        training_methods=form_data.getlist("training_methods"),
+        muscle_counts=values.get("muscle_counts_json"),
+        session_muscle_targets=values.get("session_muscle_targets_json"),
+        priority_body_part=values.get("priority_body_part") if values.get("priority_enabled") else None,
+        priority_sessions=values.get("priority_sessions") if values.get("priority_enabled") else None,
+        priority_movements=values.get("priority_movements") if values.get("priority_enabled") else None,
+        program_type=values.get("program_type") or WorkoutProgram.ProgramType.NORMAL,
         athlete=values["user"],
         seed=values.get("seed"),
         template=template,
@@ -581,10 +595,14 @@ def admin_automatic_program(request):
 @rate_limit(name="program-templates", limit=60, window=3600)
 def admin_program_templates(request):
     actor = request.user
-    coach_mode = bool(getattr(actor, "is_coach", False) and not getattr(actor, "is_admin", False))
-    if not getattr(actor, "is_admin", False) and not (
-        coach_mode and getattr(actor, "can_use_automatic_programming", False)
-    ):
+    admin_mode = has_admin_permission(actor, "manage_training_programs")
+    coach_mode = bool(
+        not admin_mode
+        and getattr(actor, "is_coach", False)
+        and has_coach_capability(actor, "coach_use_automatic_programming")
+    )
+    allowed = admin_mode or coach_mode
+    if not allowed:
         return error("permission_denied", "Administrator or enabled coach access is required.", status=403)
     templates = ProgramTemplateService.accessible_to(actor)
     query = (request.GET.get("q") or "").strip()
@@ -640,9 +658,13 @@ def _serve_document(request, document, *, may_manage=False):
 @api_auth_required
 def client_media_download(request, media_id, kind):
     media = get_object_or_404(ClientMedia, pk=media_id)
-    allowed = media.user_id == request.user.pk or request.user.is_admin or (
-        request.user.is_coach and media.user.coach_id == request.user.pk
+    is_owner = media.user_id == request.user.pk
+    is_admin_manager = has_admin_permission(request.user, "manage_users")
+    is_assigned_coach = (
+        media.user.coach_id == request.user.pk
+        and has_coach_capability(request.user, "coach_view_health_records")
     )
+    allowed = is_owner or is_admin_manager or is_assigned_coach
     if not allowed:
         return error("not_found", "The requested resource was not found.", status=404)
     field = media.image if kind == "image" else media.video if kind == "video" else None
@@ -669,6 +691,7 @@ def client_document_download(request, document_id):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
+@api_coach_capability_required("coach_view_health_records")
 @api_coach_required
 def coach_document_download(request, athlete_id, document_id):
     athlete = _coach_athlete(request, athlete_id)
@@ -679,7 +702,7 @@ def coach_document_download(request, athlete_id, document_id):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_users")
 def admin_document_download(request, user_id, document_id):
     user = get_object_or_404(User, pk=user_id, is_admin=False)
     document = get_object_or_404(ClientDocument, pk=document_id, user=user)
@@ -696,7 +719,7 @@ def analysis_me(request):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_users")
 def admin_users(request):
     queryset = User.objects.select_related("coach").order_by("fullname", "id")
     query = (request.GET.get("q") or "").strip()[:80]
@@ -715,7 +738,7 @@ def admin_users(request):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_health_records")
 def admin_user_analysis(request, user_id):
     user = get_object_or_404(User, pk=user_id)
     _audit(request.user, "user.analysis.read", object_type="user", object_id=user.pk)
@@ -728,7 +751,7 @@ def admin_user_analysis(request, user_id):
 @api_endpoint
 @api_methods("PATCH")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_access_groups")
 def admin_coach_role(request, user_id):
     data = request_data(request)
     if set(data) != {"is_coach"} or not isinstance(data.get("is_coach"), bool):
@@ -752,7 +775,7 @@ def admin_coach_role(request, user_id):
 @api_endpoint
 @api_methods("PATCH")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_coaches")
 def admin_assign_coach(request, user_id):
     data = request_data(request)
     if set(data) != {"coach_id"}:
@@ -776,7 +799,7 @@ def admin_assign_coach(request, user_id):
 @api_endpoint
 @api_methods("POST")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_users")
 @rate_limit(name="admin-password-reset", limit=10, window=3600)
 def admin_reset_password(request, user_id):
     data = request_data(request)
@@ -795,6 +818,7 @@ def admin_reset_password(request, user_id):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
+@api_coach_capability_required("coach_view_assigned_athletes")
 @api_coach_required
 def coach_athletes(request):
     queryset = User.objects.filter(coach=request.user, is_active=True, is_admin=False, is_coach=False).select_related("coach").order_by("fullname")
@@ -813,6 +837,7 @@ def _coach_athlete(request, athlete_id):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
+@api_coach_capability_required("coach_view_health_records")
 @api_coach_required
 def coach_athlete_analysis(request, athlete_id):
     athlete = _coach_athlete(request, athlete_id)
@@ -826,9 +851,12 @@ def coach_athlete_analysis(request, athlete_id):
 @api_endpoint
 @api_methods("GET", "POST")
 @api_auth_required
+@api_coach_capability_required("coach_view_health_records")
 @api_coach_required
 @rate_limit(name="coach-client-upload", limit=20, window=3600)
 def coach_athlete_documents(request, athlete_id):
+    if request.method == "POST" and not has_coach_capability(request.user, "coach_manage_programs"):
+        return error("permission_denied", "Coach program management is required to upload files.", status=403)
     athlete = _coach_athlete(request, athlete_id)
     return _document_collection(request, athlete, allow_post=True, management_path=f"/api/v1/coach/athletes/{athlete.pk}/documents")
 
@@ -836,6 +864,7 @@ def coach_athlete_documents(request, athlete_id):
 @api_endpoint
 @api_methods("GET", "POST")
 @api_auth_required
+@api_coach_capability_required("coach_manage_programs")
 @api_coach_required
 @rate_limit(name="coach-program-create", limit=30, window=3600)
 def coach_athlete_programs(request, athlete_id):
@@ -851,6 +880,7 @@ def coach_athlete_programs(request, athlete_id):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
+@api_coach_capability_required("coach_manage_programs")
 @api_coach_required
 def coach_athlete_training_recommendations(request, athlete_id):
     from account.services.progression_recommendation_service import ProgressionRecommendationService
@@ -866,6 +896,7 @@ def coach_athlete_training_recommendations(request, athlete_id):
 @api_endpoint
 @api_methods("PATCH")
 @api_auth_required
+@api_coach_capability_required("coach_manage_programs")
 @api_coach_required
 def coach_review_training_recommendation(request, athlete_id, recommendation_id):
     from account.services.progression_recommendation_service import ProgressionRecommendationService
@@ -938,6 +969,7 @@ def _backdate_record(record, gregorian_date):
 @api_endpoint
 @api_methods("POST")
 @api_auth_required
+@api_coach_capability_required("coach_view_health_records")
 @api_coach_required
 @rate_limit(name="coach-analysis-write", limit=60, window=3600)
 def coach_athlete_measurements(request, athlete_id, kind):
@@ -1022,7 +1054,7 @@ def coach_athlete_measurements(request, athlete_id, kind):
 @api_endpoint
 @api_methods("GET", "POST")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_users")
 @rate_limit(name="admin-client-upload", limit=50, window=3600)
 def admin_user_documents(request, user_id):
     user = get_object_or_404(User, pk=user_id, is_admin=False)
@@ -1032,7 +1064,7 @@ def admin_user_documents(request, user_id):
 @api_endpoint
 @api_methods("GET", "POST")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_training_programs")
 @rate_limit(name="admin-program-create", limit=100, window=3600)
 def admin_user_programs(request, user_id):
     user = get_object_or_404(User, pk=user_id, is_admin=False)
@@ -1047,7 +1079,7 @@ def admin_user_programs(request, user_id):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("view_analytics")
 def admin_transactions(request):
     _audit(request.user, "transactions.list.read", object_type="transaction_list")
     queryset = Order.objects.select_related("user").prefetch_related("items__product").order_by("-created_at")
@@ -1108,7 +1140,7 @@ def admin_transactions(request):
 @api_endpoint
 @api_methods("GET", "POST")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("moderate_content")
 def admin_courses(request):
     if request.method == "GET":
         from api.v1.common import _serialize_series
@@ -1153,7 +1185,7 @@ def admin_courses(request):
 @api_endpoint
 @api_methods("GET", "PATCH")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("moderate_content")
 def admin_course_detail(request, course_id):
     if request.method == "GET":
         from api.v1.common import _serialize_series
@@ -1197,7 +1229,7 @@ def admin_course_detail(request, course_id):
 @api_endpoint
 @api_methods("POST")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("moderate_content")
 def admin_course_seasons(request, course_id):
     data = request_data(request)
     if set(data) - {"number", "title"} or not str(data.get("title") or "").strip():
@@ -1214,7 +1246,7 @@ def admin_course_seasons(request, course_id):
 @api_endpoint
 @api_methods("POST")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("moderate_content")
 @rate_limit(name="admin-course-video-upload", limit=20, window=3600)
 def admin_season_episodes(request, season_id):
     season = get_object_or_404(Season.objects.select_related("series"), pk=season_id)
@@ -1340,6 +1372,7 @@ def _serialize_coach_request(item):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
+@api_coach_capability_required("coach_view_assigned_athletes")
 @api_coach_required
 def coach_athlete_requests(request):
     """Program requests from the coach's own athletes only."""
@@ -1357,6 +1390,7 @@ def coach_athlete_requests(request):
 @api_endpoint
 @api_methods("PATCH")
 @api_auth_required
+@api_coach_capability_required("coach_manage_athlete_requests")
 @api_coach_required
 def coach_athlete_request_handled(request, request_id):
     data = request_data(request)
@@ -1384,7 +1418,7 @@ def coach_athlete_request_handled(request, request_id):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("moderate_content")
 def admin_articles(request):
     """Moderation queue of all articles, filterable by publication status."""
     queryset = ArticleBlogModel.objects.select_related("author").order_by("-id")
@@ -1397,7 +1431,7 @@ def admin_articles(request):
 @api_endpoint
 @api_methods("PATCH")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("moderate_content")
 def admin_article_moderate(request, article_id):
     """Approve or reject a coach-authored post so it can appear on the site."""
     data = request_data(request)
@@ -1480,7 +1514,7 @@ def me_coach_application(request):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_coaches")
 def admin_coach_applications(request):
     queryset = coach_application_service.get_all_queryset()
     status = (request.GET.get("status") or "").strip()
@@ -1492,7 +1526,7 @@ def admin_coach_applications(request):
 @api_endpoint
 @api_methods("PATCH")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_coaches")
 def admin_coach_application_review(request, application_id):
     data = request_data(request)
     if set(data) - {"action", "reason"}:
@@ -1529,7 +1563,7 @@ def admin_coach_application_review(request, application_id):
 @api_endpoint
 @api_methods("PATCH")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_access_groups")
 def admin_user_role(request, user_id):
     """Set admin / coach / athlete for a user in one audited call."""
     data = request_data(request)
@@ -1543,9 +1577,23 @@ def admin_user_role(request, user_id):
         target = get_object_or_404(User.objects.select_for_update(), pk=user_id)
         if target.pk == request.user.pk and role != User.Role.ADMIN:
             return error("self_role_change_denied", "You cannot remove your own admin role.", status=409)
+        if (
+            target.is_admin
+            and role != User.Role.ADMIN
+            and not User.objects.filter(is_admin=True).exclude(pk=target.pk).exists()
+        ):
+            return error("last_admin_required", "At least one administrator must remain.", status=409)
+        if (
+            target.is_superuser
+            and role != User.Role.ADMIN
+            and not User.objects.filter(is_admin=True, is_superuser=True, is_active=True)
+            .exclude(pk=target.pk)
+            .exists()
+        ):
+            return error("last_full_admin_required", "At least one active full administrator must remain.", status=409)
         previous_role = target.role
         target.set_role(role)
-        target.save(update_fields=["is_admin", "is_coach"])
+        target.save(update_fields=["is_admin", "is_coach", "is_superuser"])
         if role == User.Role.ATHLETE:
             User.objects.filter(coach=target).update(coach=None)
         if previous_role != role:
@@ -1586,7 +1634,7 @@ def coach_exercise_suggestions(request):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_exercise_library")
 def admin_exercise_suggestions(request):
     queryset = exercise_suggestion_service.get_all_queryset()
     status = (request.GET.get("status") or "").strip()
@@ -1598,7 +1646,7 @@ def admin_exercise_suggestions(request):
 @api_endpoint
 @api_methods("PATCH")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("manage_exercise_library")
 def admin_exercise_suggestion_review(request, suggestion_id):
     data = request_data(request)
     if set(data) - {"action", "reason"}:
@@ -1649,7 +1697,7 @@ def coach_profile(request):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
-@api_admin_required
+@api_admin_permission_required("view_analytics")
 def admin_analytics_overview(request):
     athletes = User.objects.filter(is_admin=False, is_coach=False, is_active=True)
     coaches = User.objects.filter(is_coach=True, is_active=True)

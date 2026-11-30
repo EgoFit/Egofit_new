@@ -5,7 +5,7 @@
  * by those shells and keeps all child templates usable at 360 x 760.
  */
 
-@media (max-width: 420px) {
+@media (max-width: 439.98px) {
     html,
     body {
         max-width: 100%;
@@ -938,7 +938,7 @@
         width: 100%;
     }
 }
-@media (max-width: 700px) {
+@media (max-width: 759.98px) {
   .training-preferences-form__grid { grid-template-columns: minmax(0, 1fr); }
   .training-preferences-form__wide { grid-column: auto; }
   .training-preferences-screen .profile-screen__header { align-items: flex-start; flex-direction: column; }
@@ -946,7 +946,7 @@
   .workout-session-meta { grid-template-columns: minmax(0, 1fr); }
 }
 
-@media (max-width: 700px) {
+@media (max-width: 1023.98px) {
   .workout-table-wrap {
     overflow: visible;
     border: 0;

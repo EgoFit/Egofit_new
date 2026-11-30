@@ -10,6 +10,12 @@ def _lookup_reference(value):
     payload = {"id": value.pk, "name": getattr(value, "name", str(value))}
     if hasattr(value, "name_en"):
         payload["name_en"] = value.name_en
+    if hasattr(value, "parent_id"):
+        payload["parent_id"] = value.parent_id
+        payload["parent"] = (
+            {"id": value.parent_id, "name": value.parent.name, "name_en": value.parent.name_en}
+            if value.parent_id else None
+        )
     return payload
 
 
@@ -19,8 +25,16 @@ def serialize_lookup(value):
         payload["name"] = value.name
     if hasattr(value, "name_en"):
         payload["name_en"] = value.name_en
-        if value.__class__.__name__ == "ExerciseGoal":
-            payload["key"] = canonical_goal_key(value.name_en)
+    if hasattr(value, "parent_id"):
+        payload["parent_id"] = value.parent_id
+        payload["parent"] = (
+            {"id": value.parent_id, "name": value.parent.name, "name_en": value.parent.name_en}
+            if value.parent_id else None
+        )
+    if value.__class__.__name__ == "ExerciseGoal":
+        payload["key"] = canonical_goal_key(value.name_en)
+    if value.__class__.__name__ == "ExerciseDifficultyLevel":
+        payload["sort_order"] = value.sort_order
     if hasattr(value, "set_count"):
         goal_key = canonical_goal_key(value.goal)
         payload.update({"set_count": value.set_count, "goal": goal_key, "goal_key": goal_key})
@@ -62,10 +76,13 @@ def serialize_exercise(request, exercise, *, detail=False):
         "primary_muscle": _lookup_reference(exercise.primary_muscle),
         "secondary_muscle": _lookup_reference(exercise.secondary_muscle),
         "body_part": _lookup_reference(exercise.body_part),
+        "body_part_needs_review": exercise.body_part_needs_review,
         "movement_type": _lookup_reference(exercise.movement_type),
         "joint_type": _lookup_reference(exercise.joint_type),
         "power_type": _lookup_reference(exercise.power_type),
         "difficulty_level": _lookup_reference(exercise.difficulty_level),
+        "sport_type": _lookup_reference(exercise.sport_type),
+        "importance_factor": exercise.importance_factor,
         "equipment_type": _lookup_reference(exercise.equipment_type),
         "required_equipment": [
             _lookup_reference(item)
@@ -75,8 +92,11 @@ def serialize_exercise(request, exercise, *, detail=False):
             _lookup_reference(item)
             for item in exercise.excluded_abnormalities.all()
         ],
+        "suitable_abnormalities": [
+            _lookup_reference(item)
+            for item in exercise.suitable_abnormalities.all()
+        ],
         "execution_equipment_type": _lookup_reference(exercise.execution_equipment_type),
-        "secondary_movement_type": _lookup_reference(exercise.secondary_movement_type),
         "pressure_type": _lookup_reference(exercise.pressure_type),
     }
     if detail:

@@ -13,7 +13,7 @@ class RepetitionLookupHelpTests(TestCase):
         cls.admin = User.objects.create_user(
             fullname="Lookup Admin",
             phone="09120001001",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
         )
 
     def test_method_help_examples_match_repetition_validation(self):

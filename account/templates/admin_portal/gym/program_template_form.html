@@ -20,21 +20,21 @@
             {% if field.name == 'payload' %}
                 <div class="field-group admin-form-grid__full program-template-payload-field">
                     <div class="program-template-payload-field__heading">
-                        <h2>{% trans 'تقسیم هدف حرکت در جلسه‌ها' %}</h2>
-                        <p>{% trans 'برای هر روز، بخش‌های هدف و تعداد حرکت موردنظر را انتخاب کنید. می‌توانید الگوی حرکتی مثل فشار یا کشش را هم به عنوان راهنمای تکمیلی اضافه کنید.' %}</p>
+                        <h2>{% trans 'تقسیم عضلات هدف در جلسه‌ها' %}</h2>
+                        <p>{% trans 'برای هر روز، عضلات هدف و تعداد حرکت موردنظر را انتخاب کنید. می‌توانید الگوی حرکتی مثل فشار یا کشش را هم به عنوان راهنمای تکمیلی اضافه کنید.' %}</p>
                     </div>
                     {{ field.as_hidden }}
                     {{ field.errors }}
                     <div id="program-template-payload-editor" class="program-template-payload-editor"
                          data-day-prefix="{% trans 'روز' %}"
                          data-session-name-label="{% trans 'نام جلسه' %}"
-                         data-section-label="{% trans 'بخش هدف' %}"
+                         data-section-label="{% trans 'عضله هدف' %}"
                          data-count-label="{% trans 'تعداد حرکت' %}"
                          data-pattern-label="{% trans 'الگوی حرکتی' %}"
-                         data-add-section-label="{% trans 'افزودن بخش' %}"
+                         data-add-section-label="{% trans 'افزودن عضله' %}"
                          data-add-pattern-label="{% trans 'افزودن الگو' %}"
                          data-remove-label="{% trans 'حذف' %}"
-                         data-empty-section-label="{% trans 'انتخاب بخش هدف' %}"
+                         data-empty-section-label="{% trans 'انتخاب عضله هدف' %}"
                          data-empty-pattern-label="{% trans 'انتخاب الگو' %}"
                          data-empty-note="{% trans 'تعداد حرکت را صفر بگذارید تا آن بخش در این جلسه استفاده نشود.' %}">
                         <div class="program-template-session-list" data-template-session-list></div>
@@ -58,7 +58,7 @@
         </div>
     </form>
     {{ payload_initial|json_script:'program-template-initial-payload' }}
-    {{ movement_type_catalog|json_script:'program-template-movement-types' }}
+    {{ muscle_catalog|json_script:'program-template-muscles' }}
     {{ movement_pattern_catalog|json_script:'program-template-movement-patterns' }}
 </section>
 {% endblock %}

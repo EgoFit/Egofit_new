@@ -24,7 +24,7 @@ class HealthAlertServiceTests(TestCase):
     today = date(2026, 11, 12)
 
     def setUp(self):
-        self.admin = self.make_user("Health Alert Admin", "09120011001", is_admin=True)
+        self.admin = self.make_user("Health Alert Admin", "09120011001", is_admin=True, is_superuser=True)
         self.coach = self.make_user("Health Alert Coach", "09120011002", is_coach=True)
         self.athlete = self.make_user("Health Alert Athlete", "09120011003", coach=self.coach)
         self.other_coach = self.make_user("Other Alert Coach", "09120011004", is_coach=True)

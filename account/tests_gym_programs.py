@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.urls import reverse
 from django.utils import timezone
 
+from account.domain.automatic_program_rules import MAX_MOVEMENTS_PER_SESSION, MIN_MOVEMENTS_PER_SESSION
 from account.admin_forms import AutomaticProgrammingForm
 from account.services.automatic_program_service import AutomaticProgramService
 from account.services.profile_service import ProfileService
@@ -23,11 +24,12 @@ from account.models import (
     ExerciseGoal,
     ExerciseJointType,
     ExerciseMovementType,
+    ExercisePressureType,
     ExercisePowerType,
     ExerciseRepetitionType,
     ExerciseRestType,
-    ExerciseSecondaryMovementType,
     ExerciseSetType,
+    ExerciseTrainingMethod,
     ExerciseStrengthEstimate,
     Muscle,
     User,
@@ -39,6 +41,7 @@ from account.models import (
     WorkoutProgramExercise,
     WorkoutPerformanceRecord,
     WorkoutProgramFeedback,
+    WorkoutSetResult,
     Notification,
     TrainingAdjustmentRecommendation,
     WorkoutSession,
@@ -49,19 +52,27 @@ from account.services.training_periodization_service import TrainingPeriodizatio
 from account.services.training_recommendation_review_service import TrainingRecommendationReviewService
 
 
+def _pattern_sessions(counts, sessions=1):
+    patterns = [
+        {"movement_pattern": int(pattern_id), "count": int(count)}
+        for pattern_id, count in counts.items()
+    ]
+    return [{"patterns": [dict(pattern) for pattern in patterns]} for _ in range(sessions)]
+
+
 class GymProgramPortalTests(TestCase):
     def setUp(self):
         self.admin = User.objects.create(
             phone="09129990001",
             fullname="gym_admin",
-            is_admin=True,
+            is_admin=True, is_superuser=True,
         )
         self.client_user = User.objects.create(
             phone="09129990002",
             fullname="gym_client",
         )
         muscle, _ = Muscle.objects.get_or_create(name="سینه")
-        body_part, _ = ExerciseBodyPart.objects.get_or_create(name="بالاتنه")
+        body_part = ExerciseBodyPart.objects.get(name="بخش میانی سینه")
         movement_type, _ = ExerciseMovementType.objects.get_or_create(name="پوش")
         joint_type, _ = ExerciseJointType.objects.get_or_create(name="چند مفصلی")
         power_type, _ = ExercisePowerType.objects.get_or_create(name="قدرتی")
@@ -106,6 +117,11 @@ class GymProgramPortalTests(TestCase):
             equipment=equipment,
             abnormality_type=abnormality,
         )
+
+    def generate_program(self, **kwargs):
+        """Keep legacy generator fixtures explicit about their available gear."""
+        kwargs.setdefault("equipment_ids", {self.exercise_one.equipment_type_id})
+        return AutomaticProgramService().generate(**kwargs)
 
     def _make_training_recommendation(self, *, user=None, exercise=None, evidence=None, suggested_load="45"):
         user = user or self.client_user
@@ -230,9 +246,9 @@ class GymProgramPortalTests(TestCase):
         )
 
     def test_approved_progression_is_linked_to_one_generated_program_only(self):
-        section = ExerciseSecondaryMovementType.objects.create(name="هدف مصرف یک‌بارهٔ پیشنهاد")
-        self.exercise_one.secondary_movement_type = section
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        section = ExerciseMovementType.objects.create(name="هدف مصرف یک‌بارهٔ پیشنهاد")
+        self.exercise_one.movement_type = section
+        self.exercise_one.save(update_fields=["movement_type"])
         program = WorkoutProgram.objects.create(
             user=self.client_user,
             prescribed_by=self.admin,
@@ -260,13 +276,13 @@ class GymProgramPortalTests(TestCase):
             "gender": None,
             "abnormalities": [],
             "sessions": 1,
-            "movements": 1,
+            "movements": 5,
             "goal": "general",
-            "secondary_movement_counts": {str(section.pk): 1},
+            "session_muscle_targets": _pattern_sessions({section.pk: 1}),
             "athlete": self.client_user,
         }
 
-        first_preview = service.generate(**args)
+        first_preview = self.generate_program(**args)
         self.assertEqual(first_preview["metadata"]["progression_recommendation_ids"], [recommendation.pk])
         program_day = WorkoutProgramDay.objects.create(program=program, name="روز مصرف پیشنهاد")
         WorkoutProgramExercise.objects.create(
@@ -286,7 +302,7 @@ class GymProgramPortalTests(TestCase):
         self.assertIsNotNone(recommendation.applied_at)
         self.assertEqual(recommendation.applied_program_revision, program.revision)
 
-        next_preview = service.generate(**args)
+        next_preview = self.generate_program(**args)
         self.assertEqual(next_preview["metadata"]["progression_recommendations_applied"], 0)
         self.assertEqual(next_preview["metadata"]["progression_recommendation_ids"], [])
 
@@ -475,17 +491,17 @@ class GymProgramPortalTests(TestCase):
         mocked_send.assert_not_called()
 
     def test_automatic_program_is_published_to_user_with_default_start_date(self):
-        secondary_type = ExerciseSecondaryMovementType.objects.create(name="سینه خودکار")
-        self.exercise_one.secondary_movement_type = secondary_type
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
-        preview = AutomaticProgramService().generate(
+        secondary_type = ExerciseMovementType.objects.create(name="سینه خودکار")
+        self.exercise_one.movement_type = secondary_type
+        self.exercise_one.save(update_fields=["movement_type"])
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender="",
             abnormalities=[],
             sessions=1,
-            movements=1,
+            movements=5,
             goal="general",
-            secondary_movement_counts={str(secondary_type.pk): 1},
+            session_muscle_targets=_pattern_sessions({secondary_type.pk: 1}),
         )
 
         self.client.force_login(self.admin)
@@ -493,13 +509,15 @@ class GymProgramPortalTests(TestCase):
             reverse("register:admin_automatic_programming"),
             {
                 "user": self.client_user.pk,
+                "equipment_selection_present": "1",
+                "equipment_selection": [self.exercise_one.equipment_type_id],
                 "difficulty": self.exercise_one.difficulty_level.pk,
                 "gender": "",
                 "sessions_per_week": "1",
-                "movements_per_session": "1",
+                "movements_per_session": "8",
                 "goal": "general",
-                "target_secondary_movement_types": [secondary_type.pk],
-                "secondary_movement_counts_json": json.dumps({str(secondary_type.pk): 1}),
+                "target_muscles": [self.exercise_one.primary_muscle_id],
+                "muscle_counts_json": json.dumps({str(self.exercise_one.primary_muscle_id): 1}),
                 "title": "برنامه خودکار منتشرشده",
                 "is_published": "on",
                 "start_date": "",
@@ -529,17 +547,17 @@ class GymProgramPortalTests(TestCase):
         self.assertContains(user_response, program.title)
 
     def test_automatic_program_can_be_saved_as_paid_with_price(self):
-        secondary_type = ExerciseSecondaryMovementType.objects.create(name="برنامه پولی خودکار")
-        self.exercise_one.secondary_movement_type = secondary_type
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
-        preview = AutomaticProgramService().generate(
+        secondary_type = ExerciseMovementType.objects.create(name="برنامه پولی خودکار")
+        self.exercise_one.movement_type = secondary_type
+        self.exercise_one.save(update_fields=["movement_type"])
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender="",
             abnormalities=[],
             sessions=1,
-            movements=1,
+            movements=5,
             goal="general",
-            secondary_movement_counts={str(secondary_type.pk): 1},
+            session_muscle_targets=_pattern_sessions({secondary_type.pk: 1}),
         )
 
         self.client.force_login(self.admin)
@@ -547,14 +565,16 @@ class GymProgramPortalTests(TestCase):
             reverse("register:admin_automatic_programming"),
             {
                 "user": self.client_user.pk,
+                "equipment_selection_present": "1",
+                "equipment_selection": [self.exercise_one.equipment_type_id],
                 "difficulty": self.exercise_one.difficulty_level.pk,
                 "gender": "",
                 "sessions_per_week": "1",
-                "movements_per_session": "1",
+                "movements_per_session": "8",
                 "goal": "general",
-                "target_secondary_movement_types": [secondary_type.pk],
-                "secondary_movement_counts_json": json.dumps({str(secondary_type.pk): 1}),
-                "session_movement_targets_json": "[]",
+                "target_muscles": [self.exercise_one.primary_muscle_id],
+                "muscle_counts_json": json.dumps({str(self.exercise_one.primary_muscle_id): 1}),
+                "session_muscle_targets_json": "[]",
                 "title": "برنامه خودکار پولی",
                 "is_published": "on",
                 "requires_payment": "on",
@@ -585,23 +605,25 @@ class GymProgramPortalTests(TestCase):
         self.assertContains(user_response, "180000")
 
     def test_automatic_send_publishes_program_when_checkbox_is_not_submitted(self):
-        secondary_type = ExerciseSecondaryMovementType.objects.create(name="ارسال خودکار")
-        self.exercise_one.secondary_movement_type = secondary_type
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        secondary_type = ExerciseMovementType.objects.create(name="ارسال خودکار")
+        self.exercise_one.movement_type = secondary_type
+        self.exercise_one.save(update_fields=["movement_type"])
 
         self.client.force_login(self.admin)
         response = self.client.post(
             reverse("register:admin_automatic_programming"),
             {
                 "user": self.client_user.pk,
+                "equipment_selection_present": "1",
+                "equipment_selection": [self.exercise_one.equipment_type_id],
                 "difficulty": self.exercise_one.difficulty_level.pk,
                 "gender": "",
                 "sessions_per_week": "1",
-                "movements_per_session": "1",
+                "movements_per_session": "8",
                 "goal": "general",
-                "target_secondary_movement_types": [secondary_type.pk],
-                "secondary_movement_counts_json": json.dumps({str(secondary_type.pk): 1}),
-                "session_movement_targets_json": "[]",
+                "target_muscles": [self.exercise_one.primary_muscle_id],
+                "muscle_counts_json": json.dumps({str(self.exercise_one.primary_muscle_id): 1}),
+                "session_muscle_targets_json": "[]",
                 "title": "برنامه ارسال خودکار",
                 "start_date": "2026-09-03",
                 "end_date": "",
@@ -644,65 +666,56 @@ class GymProgramPortalTests(TestCase):
         self.assertContains(plans_response, program.title)
 
     def test_automatic_program_uses_session_targets_difficulty_and_abdomen_order(self):
-        chest_type = ExerciseSecondaryMovementType.objects.create(name="سینه جلسه‌ای")
-        abdomen_type = ExerciseSecondaryMovementType.objects.create(name="شکم جلسه‌ای")
+        chest_type = ExerciseMovementType.objects.create(name="سینه جلسه‌ای")
+        abdomen_type = ExerciseMovementType.objects.create(name="شکم جلسه‌ای")
         advanced, _ = ExerciseDifficultyLevel.objects.get_or_create(name="پیشرفته")
         advanced_chest = Exercise.objects.create(
             name="پرس سینه سطح انتخابی",
             primary_muscle=self.exercise_one.primary_muscle,
             body_part=self.exercise_one.body_part,
-            movement_type=self.exercise_one.movement_type,
             joint_type=self.exercise_one.joint_type,
             power_type=self.exercise_one.power_type,
             difficulty_level=advanced,
             equipment_type=self.exercise_one.equipment_type,
-            secondary_movement_type=chest_type,
+            movement_type=chest_type,
         )
         easier_chest = Exercise.objects.create(
             name="پرس سینه سطح دیگر",
             primary_muscle=self.exercise_one.primary_muscle,
             body_part=self.exercise_one.body_part,
-            movement_type=self.exercise_one.movement_type,
             joint_type=self.exercise_one.joint_type,
             power_type=self.exercise_one.power_type,
             difficulty_level=self.exercise_one.difficulty_level,
             equipment_type=self.exercise_one.equipment_type,
-            secondary_movement_type=chest_type,
+            movement_type=chest_type,
         )
         abdomen = Exercise.objects.create(
             name="کرانچ سطح انتخابی",
             primary_muscle=self.exercise_one.primary_muscle,
             body_part=self.exercise_one.body_part,
-            movement_type=self.exercise_one.movement_type,
             joint_type=self.exercise_one.joint_type,
             power_type=self.exercise_one.power_type,
             difficulty_level=advanced,
             equipment_type=self.exercise_one.equipment_type,
-            secondary_movement_type=abdomen_type,
+            movement_type=abdomen_type,
         )
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=advanced,
             gender="",
             abnormalities=[],
             sessions=2,
-            movements=1,
+            movements=5,
             goal="general",
-            secondary_movement_counts={
-                str(chest_type.pk): 1,
-                str(abdomen_type.pk): 1,
-            },
-            session_movement_targets=[
+            session_muscle_targets=[
                 {
-                    "movement_types": [abdomen_type.pk, chest_type.pk],
-                    "counts": {
-                        str(abdomen_type.pk): 1,
-                        str(chest_type.pk): 1,
-                    },
+                    "patterns": [
+                        {"movement_pattern": abdomen_type.pk, "count": 1},
+                        {"movement_pattern": chest_type.pk, "count": 1},
+                    ],
                 },
                 {
-                    "movement_types": [chest_type.pk],
-                    "counts": {str(chest_type.pk): 2},
+                    "patterns": [{"movement_pattern": chest_type.pk, "count": 2}],
                 },
             ],
         )
@@ -717,8 +730,8 @@ class GymProgramPortalTests(TestCase):
             {advanced_chest.pk, easier_chest.pk},
         )
 
-    def test_automatic_program_puts_power_first_and_compound_before_isolation(self):
-        movement_type = ExerciseSecondaryMovementType.objects.create(name="ترتیب حرکات")
+    def test_normal_program_preserves_manual_order_while_split_sort_prefers_power_and_compound(self):
+        movement_type = ExerciseMovementType.objects.create(name="ترتیب حرکات")
         power_type, _ = ExercisePowerType.objects.get_or_create(name="توانی")
         single_joint, _ = ExerciseJointType.objects.get_or_create(name="تک مفصلی")
 
@@ -726,68 +739,79 @@ class GymProgramPortalTests(TestCase):
             name="حرکت توان انفجاری",
             primary_muscle=self.exercise_one.primary_muscle,
             body_part=self.exercise_one.body_part,
-            movement_type=self.exercise_one.movement_type,
             joint_type=single_joint,
             power_type=power_type,
             difficulty_level=self.exercise_one.difficulty_level,
             equipment_type=self.exercise_one.equipment_type,
-            secondary_movement_type=movement_type,
+            movement_type=movement_type,
         )
         compound = Exercise.objects.create(
             name="حرکت چندمفصلی",
             primary_muscle=self.exercise_one.primary_muscle,
             body_part=self.exercise_one.body_part,
-            movement_type=self.exercise_one.movement_type,
             joint_type=self.exercise_one.joint_type,
             power_type=self.exercise_one.power_type,
             difficulty_level=self.exercise_one.difficulty_level,
             equipment_type=self.exercise_one.equipment_type,
-            secondary_movement_type=movement_type,
+            movement_type=movement_type,
         )
         isolation = Exercise.objects.create(
             name="حرکت تک‌مفصلی",
             primary_muscle=self.exercise_one.primary_muscle,
             body_part=self.exercise_one.body_part,
-            movement_type=self.exercise_one.movement_type,
             joint_type=single_joint,
             power_type=self.exercise_one.power_type,
             difficulty_level=self.exercise_one.difficulty_level,
             equipment_type=self.exercise_one.equipment_type,
-            secondary_movement_type=movement_type,
+            movement_type=movement_type,
+        )
+        self.assertTrue(AutomaticProgramService._is_compound_exercise(compound))
+        self.assertFalse(AutomaticProgramService._is_compound_exercise(isolation))
+        self.assertEqual(
+            [item["exercise"] for item in AutomaticProgramService._order_session_items(
+                [
+                    {"exercise": power_isolation.pk, "_target_order": 0},
+                    {"exercise": isolation.pk, "_target_order": 0},
+                    {"exercise": compound.pk, "_target_order": 0},
+                ],
+                {item.pk: item for item in (power_isolation, compound, isolation)},
+            )],
+            [power_isolation.pk, compound.pk, isolation.pk],
         )
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender="",
             abnormalities=[],
             sessions=1,
-            movements=3,
+            movements=5,
             goal="general",
-            secondary_movement_counts={str(movement_type.pk): 3},
+            session_muscle_targets=_pattern_sessions({movement_type.pk: 3}),
         )
 
         selected_ids = [item["exercise"] for item in preview["days"][0]["items"]]
-        self.assertEqual(selected_ids, [power_isolation.pk, compound.pk, isolation.pk])
+        self.assertEqual(len(selected_ids), 3)
+        self.assertEqual(set(selected_ids), {power_isolation.pk, compound.pk, isolation.pk})
 
     def test_automatic_program_varies_goal_prescriptions_from_database(self):
-        movement_type = ExerciseSecondaryMovementType.objects.create(name="تنوع نسخه")
+        movement_type = ExerciseMovementType.objects.create(name="تنوع نسخه")
         for exercise in (self.exercise_one, self.exercise_two, self.exercise_three):
-            exercise.secondary_movement_type = movement_type
-            exercise.save(update_fields=["secondary_movement_type"])
+            exercise.movement_type = movement_type
+            exercise.save(update_fields=["movement_type"])
 
         ExerciseSetType.objects.create(set_count="SET-A", goal="hypertrophy")
         ExerciseSetType.objects.create(set_count="SET-B", goal="hypertrophy")
         ExerciseRepetitionType.objects.create(reps="REP-A", goal="hypertrophy")
         ExerciseRepetitionType.objects.create(reps="REP-B", goal="hypertrophy")
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender="",
             abnormalities=[],
             sessions=1,
-            movements=3,
+            movements=5,
             goal="hypertrophy",
-            secondary_movement_counts={str(movement_type.pk): 3},
+            session_muscle_targets=_pattern_sessions({movement_type.pk: 3}),
         )
         items = preview["days"][0]["items"]
         database_sets = set(
@@ -803,24 +827,23 @@ class GymProgramPortalTests(TestCase):
         self.assertTrue({item["reps"] for item in items}.issubset(database_reps))
 
     def test_automatic_program_varies_repeated_body_part_sessions_before_repeating(self):
-        chest_type = ExerciseSecondaryMovementType.objects.create(name="سینه تنوع هفتگی")
+        chest_type = ExerciseMovementType.objects.create(name="سینه تنوع هفتگی")
         exercises = [self.exercise_one, self.exercise_two, self.exercise_three]
         for exercise in exercises:
-            exercise.secondary_movement_type = chest_type
-            exercise.save(update_fields=["secondary_movement_type"])
+            exercise.movement_type = chest_type
+            exercise.save(update_fields=["movement_type"])
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender="",
             abnormalities=[],
             sessions=3,
-            movements=1,
+            movements=5,
             goal="volume",
-            secondary_movement_counts={str(chest_type.pk): 1},
-            session_movement_targets=[
-                {"movement_types": [chest_type.pk], "counts": {str(chest_type.pk): 1}},
-                {"movement_types": [chest_type.pk], "counts": {str(chest_type.pk): 1}},
-                {"movement_types": [chest_type.pk], "counts": {str(chest_type.pk): 1}},
+            session_muscle_targets=[
+                {"patterns": [{"movement_pattern": chest_type.pk, "count": 1}]},
+                {"patterns": [{"movement_pattern": chest_type.pk, "count": 1}]},
+                {"patterns": [{"movement_pattern": chest_type.pk, "count": 1}]},
             ],
         )
 
@@ -829,21 +852,20 @@ class GymProgramPortalTests(TestCase):
         self.assertEqual(len(set(selected_ids)), 3)
 
     def test_automatic_program_reuses_a_movement_across_sessions_when_pool_is_small(self):
-        chest_type = ExerciseSecondaryMovementType.objects.create(name="سینه ظرفیت محدود")
-        self.exercise_one.secondary_movement_type = chest_type
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        chest_type = ExerciseMovementType.objects.create(name="سینه ظرفیت محدود")
+        self.exercise_one.movement_type = chest_type
+        self.exercise_one.save(update_fields=["movement_type"])
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender="",
             abnormalities=[],
             sessions=2,
-            movements=1,
+            movements=5,
             goal="general",
-            secondary_movement_counts={str(chest_type.pk): 1},
-            session_movement_targets=[
-                {"movement_types": [chest_type.pk], "counts": {str(chest_type.pk): 1}},
-                {"movement_types": [chest_type.pk], "counts": {str(chest_type.pk): 1}},
+            session_muscle_targets=[
+                {"patterns": [{"movement_pattern": chest_type.pk, "count": 1}]},
+                {"patterns": [{"movement_pattern": chest_type.pk, "count": 1}]},
             ],
         )
 
@@ -852,28 +874,483 @@ class GymProgramPortalTests(TestCase):
         self.assertEqual(preview["days"][1]["items"][0]["exercise"], self.exercise_one.pk)
 
     def test_automatic_program_does_not_repeat_a_movement_inside_one_session(self):
-        chest_type = ExerciseSecondaryMovementType.objects.create(name="سینه بدون تکرار جلسه")
-        self.exercise_one.secondary_movement_type = chest_type
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        chest_type = ExerciseMovementType.objects.create(name="سینه بدون تکرار جلسه")
+        self.exercise_one.movement_type = chest_type
+        self.exercise_one.save(update_fields=["movement_type"])
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender="",
             abnormalities=[],
             sessions=1,
-            movements=2,
+            movements=5,
             goal="general",
-            secondary_movement_counts={str(chest_type.pk): 2},
-            session_movement_targets=[
-                {"movement_types": [chest_type.pk], "counts": {str(chest_type.pk): 2}},
+            session_muscle_targets=[
+                {"patterns": [{"movement_pattern": chest_type.pk, "count": 2}]},
             ],
         )
 
         item_ids = [item["exercise"] for item in preview["days"][0]["items"]]
         self.assertEqual(item_ids, [self.exercise_one.pk])
 
+    def test_body_part_auto_count_uses_weekly_volume_and_distributes_across_exposures(self):
+        from account.models import MuscleVolumeLandmark, TrainingGoal
+
+        root = self.exercise_one.body_part.parent
+        MuscleVolumeLandmark.objects.create(
+            body_part=root,
+            training_goal=TrainingGoal.GENERAL_FITNESS,
+            experience_band=MuscleVolumeLandmark.ExperienceBand.BEGINNER,
+            mev=8,
+            mav=12,
+            mrv=16,
+        )
+        targets = [
+            {"body_parts": [{"body_part": str(root.pk), "count": 1, "mode": "auto"}]},
+            {"body_parts": [{"body_part": str(root.pk), "count": 1, "mode": "auto"}]},
+        ]
+        with patch.object(
+            AutomaticProgramService,
+            "_prescription_catalogs",
+            return_value={"sets": ["3"], "reps": ["8-12"], "rest": ["60"]},
+        ):
+            preview = self.generate_program(
+                difficulty=self.exercise_one.difficulty_level,
+                gender="",
+                abnormalities=[],
+                sessions=2,
+                movements=5,
+                goal="general",
+                training_goal=TrainingGoal.GENERAL_FITNESS,
+                training_goal_source="admin",
+                session_muscle_targets=targets,
+                seed="auto-volume-2x-week",
+            )
+
+        generated_per_day = [len(day["items"]) for day in preview["days"]]
+        self.assertEqual(generated_per_day, [2, 2])
+        self.assertEqual(sum(generated_per_day), 4)
+        self.assertEqual(
+            preview["metadata"]["weekly_volume_targets"][root.name]["source"],
+            "library",
+        )
+        self.assertEqual(
+            [entry["generated"] for entry in preview["metadata"]["movement_allocation"]],
+            [2, 2],
+        )
+
+    def test_difficulty_level_drives_weekly_volume_band(self):
+        from account.models import MuscleVolumeLandmark, TrainingGoal
+
+        root = self.exercise_one.body_part.parent
+        AthleteTrainingProfile.objects.create(
+            user=self.client_user,
+            primary_goal=TrainingGoal.HYPERTROPHY,
+            experience_years=5,
+        )
+        MuscleVolumeLandmark.objects.create(
+            body_part=root,
+            training_goal=TrainingGoal.HYPERTROPHY,
+            experience_band=MuscleVolumeLandmark.ExperienceBand.BEGINNER,
+            mev=6,
+            mav=14,
+            mrv=18,
+        )
+        targets = [
+            {"body_parts": [{"body_part": str(root.pk), "count": 1, "mode": "auto"}]},
+        ]
+        with patch.object(
+            AutomaticProgramService,
+            "_prescription_catalogs",
+            return_value={"sets": ["3"], "reps": ["8-12"], "rest": ["60"]},
+        ):
+            preview = self.generate_program(
+                difficulty=self.exercise_one.difficulty_level,
+                gender="",
+                abnormalities=[],
+                sessions=1,
+                movements=5,
+                goal="volume",
+                athlete=self.client_user,
+                training_goal=TrainingGoal.HYPERTROPHY,
+                training_goal_source="admin",
+                session_muscle_targets=targets,
+                seed="difficulty-band-volume",
+            )
+
+        metadata = preview["metadata"]
+        self.assertEqual(metadata["weekly_volume_targets"][root.name]["experience_band"], "beginner")
+        self.assertEqual(metadata["weekly_volume_targets"][root.name]["source"], "library")
+        self.assertEqual(metadata["experience_band"], "beginner")
+        self.assertEqual(metadata["experience_band_source"], "difficulty")
+        self.assertEqual(metadata["difficulty_rank"], 0)
+        self.assertEqual(metadata["profile_experience_band"], "experienced")
+        self.assertTrue(any(
+            "حجم هفتگی بر اساس سطح دشواری محاسبه شد" in warning
+            for warning in preview["warnings"]
+        ))
+
+    def test_unresolvable_difficulty_falls_back_to_profile_band(self):
+        from account.models import MuscleVolumeLandmark, TrainingGoal
+
+        root = self.exercise_one.body_part.parent
+        custom_level = ExerciseDifficultyLevel.objects.create(name="سطح دلخواه", sort_order=9)
+        self.exercise_one.difficulty_level = custom_level
+        self.exercise_one.save(update_fields=["difficulty_level"])
+        AthleteTrainingProfile.objects.create(
+            user=self.client_user,
+            primary_goal=TrainingGoal.HYPERTROPHY,
+            experience_years=2,
+        )
+        MuscleVolumeLandmark.objects.create(
+            body_part=root,
+            training_goal=TrainingGoal.HYPERTROPHY,
+            experience_band=MuscleVolumeLandmark.ExperienceBand.INTERMEDIATE,
+            mev=8,
+            mav=12,
+            mrv=16,
+        )
+        targets = [
+            {"body_parts": [{"body_part": str(root.pk), "count": 1, "mode": "auto"}]},
+        ]
+        with patch.object(
+            AutomaticProgramService,
+            "_prescription_catalogs",
+            return_value={"sets": ["3"], "reps": ["8-12"], "rest": ["60"]},
+        ):
+            preview = self.generate_program(
+                difficulty=custom_level,
+                gender="",
+                abnormalities=[],
+                sessions=1,
+                movements=5,
+                goal="volume",
+                athlete=self.client_user,
+                training_goal=TrainingGoal.HYPERTROPHY,
+                training_goal_source="admin",
+                session_muscle_targets=targets,
+                seed="profile-band-volume",
+            )
+
+        metadata = preview["metadata"]
+        self.assertEqual(metadata["experience_band"], "intermediate")
+        self.assertEqual(metadata["experience_band_source"], "athlete_profile")
+        self.assertEqual(metadata["weekly_volume_targets"][root.name]["experience_band"], "intermediate")
+        self.assertEqual(metadata["weekly_volume_targets"][root.name]["source"], "library")
+        self.assertFalse(any(
+            "حجم هفتگی بر اساس سطح دشواری محاسبه شد" in warning
+            for warning in preview["warnings"]
+        ))
+
+    def test_matching_difficulty_band_suppresses_mismatch_warning(self):
+        intermediate, _ = ExerciseDifficultyLevel.objects.get_or_create(
+            name="متوسط", defaults={"sort_order": 2}
+        )
+        if intermediate.sort_order != 2:
+            intermediate.sort_order = 2
+            intermediate.save(update_fields=["sort_order"])
+        AthleteTrainingProfile.objects.create(user=self.client_user, experience_years=2)
+        root = self.exercise_one.body_part.parent
+        targets = [
+            {"body_parts": [{"body_part": str(root.pk), "count": 1, "mode": "auto"}]},
+        ]
+        with patch.object(
+            AutomaticProgramService,
+            "_prescription_catalogs",
+            return_value={"sets": ["3"], "reps": ["8-12"], "rest": ["60"]},
+        ):
+            preview = self.generate_program(
+                difficulty=intermediate,
+                gender="",
+                abnormalities=[],
+                sessions=1,
+                movements=5,
+                goal="volume",
+                athlete=self.client_user,
+                session_muscle_targets=targets,
+                seed="matching-band-volume",
+            )
+
+        metadata = preview["metadata"]
+        self.assertEqual(metadata["experience_band"], "intermediate")
+        self.assertEqual(metadata["experience_band_source"], "difficulty")
+        self.assertEqual(metadata["profile_experience_band"], "intermediate")
+        self.assertFalse(any(
+            "حجم هفتگی بر اساس سطح دشواری محاسبه شد" in warning
+            for warning in preview["warnings"]
+        ))
+
+    def test_full_body_preset_fits_default_movement_cap_and_schedules_every_day(self):
+        from account.models import TrainingGoal
+
+        with patch.object(
+            AutomaticProgramService,
+            "_prescription_catalogs",
+            return_value={"sets": ["3"], "reps": ["8-12"], "rest": ["60"]},
+        ):
+            preview = self.generate_program(
+                difficulty=self.exercise_one.difficulty_level,
+                gender="",
+                abnormalities=[],
+                sessions=3,
+                movements=8,
+                goal="volume",
+                program_type="full_body",
+                training_goal=TrainingGoal.HYPERTROPHY,
+                training_goal_source="admin",
+                seed="full-body-default-cap",
+            )
+            bumped = self.generate_program(
+                difficulty=self.exercise_one.difficulty_level,
+                gender="",
+                abnormalities=[],
+                sessions=3,
+                movements=7,
+                goal="volume",
+                program_type="full_body",
+                training_goal=TrainingGoal.HYPERTROPHY,
+                training_goal_source="admin",
+                seed="full-body-default-cap",
+            )
+
+        # Every preset session is scheduled and no leaf-day is starved: the
+        # lats/lower-back rows share a weekly volume root, so one movement per
+        # day covers that root while the other leaf row stays empty.
+        for payload in (preview, bumped):
+            self.assertEqual(len(payload["days"]), 3)
+            allocation = payload["metadata"]["movement_allocation"]
+            self.assertEqual(len(allocation), 3)
+            for entry in allocation:
+                self.assertGreaterEqual(entry["requested"], 7)
+                self.assertTrue(entry["automatic_body_parts"])
+        self.assertTrue(any(
+            "تعداد خودکار حرکت‌های روز" in warning and "کاهش یافت تا سقف" in warning
+            for warning in bumped["warnings"]
+        ))
+
+    def _full_body_preview(self, *, sessions):
+        from account.models import MuscleVolumeLandmark, TrainingGoal
+
+        root = self.exercise_one.body_part.parent
+        MuscleVolumeLandmark.objects.create(
+            body_part=root,
+            training_goal=TrainingGoal.HYPERTROPHY,
+            experience_band=MuscleVolumeLandmark.ExperienceBand.BEGINNER,
+            mev=6,
+            mav=12,
+            mrv=18,
+        )
+        with patch.object(
+            AutomaticProgramService,
+            "_prescription_catalogs",
+            return_value={"sets": ["5", "4", "3"], "reps": ["8-12"], "rest": ["60"]},
+        ):
+            return self.generate_program(
+                difficulty=self.exercise_one.difficulty_level,
+                gender="",
+                abnormalities=[],
+                sessions=sessions,
+                movements=8,
+                goal="volume",
+                program_type="full_body",
+                training_goal=TrainingGoal.HYPERTROPHY,
+                training_goal_source="admin",
+                seed=f"full-body-{sessions}-capped-sets",
+            )
+
+    def test_seven_session_full_body_schedules_every_session_with_capped_sets(self):
+        preview = self._full_body_preview(sessions=7)
+        metadata = preview["metadata"]
+        root = self.exercise_one.body_part.parent
+
+        self.assertEqual(len(preview["days"]), 7)
+        allocation = metadata["movement_allocation"]
+        self.assertEqual(len(allocation), 7)
+        for entry in allocation:
+            self.assertTrue(entry["automatic_body_parts"])
+        # A body trained on all seven sessions needs ~2 sets per movement to
+        # stay inside MRV, so the per-movement set size is capped accordingly.
+        self.assertEqual(metadata["weekly_set_caps"][root.name], 2)
+        chest_items = [
+            item
+            for day in preview["days"]
+            for item in day["items"]
+            if item["exercise"] in {self.exercise_one.pk, self.exercise_two.pk, self.exercise_three.pk}
+        ]
+        # The cap sits below the smallest catalog value; the smallest catalog
+        # value is used instead of inventing a prescription.
+        self.assertTrue(chest_items)
+        self.assertEqual({item["sets"] for item in chest_items}, {"3"})
+        self.assertTrue(any(
+            "سقف ست هر حرکتشان" in warning for warning in preview["warnings"]
+        ))
+
+    def test_six_session_full_body_caps_sets_within_weekly_ceiling(self):
+        preview = self._full_body_preview(sessions=6)
+        metadata = preview["metadata"]
+        root = self.exercise_one.body_part.parent
+
+        self.assertEqual(len(preview["days"]), 6)
+        for entry in metadata["movement_allocation"]:
+            self.assertTrue(entry["automatic_body_parts"])
+        self.assertEqual(metadata["weekly_set_caps"][root.name], 3)
+        chest_items = [
+            item
+            for day in preview["days"]
+            for item in day["items"]
+            if item["exercise"] in {self.exercise_one.pk, self.exercise_two.pk, self.exercise_three.pk}
+        ]
+        self.assertTrue(chest_items)
+        self.assertEqual({item["sets"] for item in chest_items}, {"3"})
+
+    def test_automatic_programming_page_exposes_difficulty_catalog_and_hint(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("register:admin_automatic_programming"))
+        self.assertEqual(response.status_code, 200)
+        catalog = response.context["difficulty_catalog"]
+        self.assertTrue(catalog)
+        ranks = {item["name"]: item["rank"] for item in catalog}
+        self.assertEqual(ranks.get("مبتدی"), 0)
+        self.assertEqual(ranks.get("مقدماتی"), 1)
+        self.assertEqual(ranks.get("متوسط"), 2)
+        self.assertEqual(ranks.get("پیشرفته"), 3)
+        self.assertContains(response, "data-difficulty-experience-hint")
+        self.assertContains(response, "data-difficulty-experience-warning")
+        self.assertContains(response, "automatic-difficulty-levels")
+
+    def test_muscle_volume_landmark_experienced_band_label(self):
+        from account.models import MuscleVolumeLandmark, TrainingGoal
+
+        labels = dict(MuscleVolumeLandmark.ExperienceBand.choices)
+        self.assertEqual(labels["experienced"], "پیشرفته (۴ تا کمتر از ۶ سال)")
+        root = self.exercise_one.body_part.parent
+        landmark = MuscleVolumeLandmark.objects.create(
+            body_part=root,
+            training_goal=TrainingGoal.HYPERTROPHY,
+            experience_band=MuscleVolumeLandmark.ExperienceBand.EXPERIENCED,
+            mev=10,
+            mav=20,
+            mrv=24,
+        )
+        self.assertEqual(landmark.get_experience_band_display(), "پیشرفته (۴ تا کمتر از ۶ سال)")
+        self.client.force_login(self.admin)
+        response = self.client.get(
+            reverse("register:admin_muscle_volume_landmarks"), {"q": root.name}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "پیشرفته")
+        self.assertNotContains(response, "باتجربه")
+
+    def test_automatic_program_form_rejects_manual_body_part_count_over_session_cap(self):
+        body_part = self.exercise_one.body_part.parent
+        goal_choice = next(iter(dict(AutomaticProgrammingForm().fields["goal"].choices)))
+        form = AutomaticProgrammingForm(
+            data={
+                "user": self.client_user.pk,
+                "difficulty": self.exercise_one.difficulty_level_id,
+                "sessions_per_week": "1",
+                "movements_per_session": "8",
+                "goal": goal_choice,
+                "title": "برنامهٔ آزمایشی",
+                "session_muscle_targets_json": json.dumps(
+                    [
+                        {
+                            "body_parts": [
+                            {"body_part": body_part.pk, "count": 9, "mode": "manual"}
+                            ]
+                        }
+                    ]
+                ),
+            }
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("session_muscle_targets_json", form.errors)
+
+    def test_automatic_program_form_limits_session_movement_target_to_eight_through_twelve(self):
+        field = AutomaticProgrammingForm().fields["movements_per_session"]
+
+        self.assertEqual(field.min_value, MIN_MOVEMENTS_PER_SESSION)
+        self.assertEqual(field.max_value, MAX_MOVEMENTS_PER_SESSION)
+        for value in (MIN_MOVEMENTS_PER_SESSION, MAX_MOVEMENTS_PER_SESSION):
+            with self.subTest(value=value):
+                self.assertEqual(field.clean(str(value)), value)
+        for value in (MIN_MOVEMENTS_PER_SESSION - 1, MAX_MOVEMENTS_PER_SESSION + 1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    field.clean(str(value))
+
+    def test_priority_movements_are_a_subset_of_the_body_part_and_session_budgets(self):
+        root = self.exercise_one.body_part.parent
+        preview = self.generate_program(
+            difficulty=self.exercise_one.difficulty_level,
+            gender="",
+            abnormalities=[],
+            sessions=1,
+            movements=5,
+            goal="general",
+            priority_body_part=root,
+            priority_sessions=1,
+            priority_movements=1,
+            session_muscle_targets=[
+                {"body_parts": [{"body_part": str(root.pk), "count": 2, "mode": "manual"}]}
+            ],
+            seed="priority-budget",
+        )
+
+        exercise_ids = [item["exercise"] for item in preview["days"][0]["items"]]
+        self.assertEqual(len(exercise_ids), 2)
+        self.assertEqual(len(set(exercise_ids)), 2)
+        self.assertLessEqual(preview["metadata"]["movement_allocation"][0]["generated"], 2)
+
+    def test_superset_companions_share_the_movement_budget_and_rotate_between_sessions(self):
+        movement_type = ExerciseMovementType.objects.create(name="سوپرست چرخشی")
+        exercises = [self.exercise_one, self.exercise_two, self.exercise_three]
+        for exercise in exercises:
+            exercise.movement_type = movement_type
+            exercise.save(update_fields=["movement_type"])
+        fourth = Exercise.objects.create(
+            name="حرکت چهارم برای سوپرست",
+            primary_muscle=self.exercise_one.primary_muscle,
+            body_part=self.exercise_one.body_part,
+            joint_type=self.exercise_one.joint_type,
+            power_type=self.exercise_one.power_type,
+            difficulty_level=self.exercise_one.difficulty_level,
+            equipment_type=self.exercise_one.equipment_type,
+            movement_type=movement_type,
+        )
+
+        preview = self.generate_program(
+            difficulty=self.exercise_one.difficulty_level,
+            gender="",
+            abnormalities=[],
+            sessions=2,
+            movements=5,
+            goal="general",
+            training_methods=[ExerciseTrainingMethod.SUPER_SET],
+            session_muscle_targets=[
+                {"patterns": [{"movement_pattern": movement_type.pk, "count": 1}]},
+                {"patterns": [{"movement_pattern": movement_type.pk, "count": 1}]},
+            ],
+            seed="superset-rotation",
+        )
+
+        selected_ids = [
+            exercise_id
+            for day in preview["days"]
+            for item in day["items"]
+            for exercise_id in (item["exercise"], item.get("superset_exercise"))
+            if exercise_id
+        ]
+        self.assertEqual(len(selected_ids), 4)
+        self.assertEqual(len(set(selected_ids)), 4)
+        self.assertEqual(
+            [entry["generated"] for entry in preview["metadata"]["movement_allocation"]],
+            [2, 2],
+        )
+
     def test_automatic_program_allows_only_selected_or_easier_difficulty_levels(self):
-        movement_type = ExerciseSecondaryMovementType.objects.create(name="سطح‌بندی جلسه‌ای")
+        movement_type = ExerciseMovementType.objects.create(name="سطح‌بندی جلسه‌ای")
         intermediate, _ = ExerciseDifficultyLevel.objects.get_or_create(name="متوسط")
         advanced, _ = ExerciseDifficultyLevel.objects.get_or_create(name="پیشرفته")
 
@@ -881,35 +1358,33 @@ class GymProgramPortalTests(TestCase):
             name="حرکت متوسط",
             primary_muscle=self.exercise_one.primary_muscle,
             body_part=self.exercise_one.body_part,
-            movement_type=self.exercise_one.movement_type,
             joint_type=self.exercise_one.joint_type,
             power_type=self.exercise_one.power_type,
             difficulty_level=intermediate,
             equipment_type=self.exercise_one.equipment_type,
-            secondary_movement_type=movement_type,
+            movement_type=movement_type,
         )
         beginner_exercise = Exercise.objects.create(
             name="حرکت مبتدی",
             primary_muscle=self.exercise_one.primary_muscle,
             body_part=self.exercise_one.body_part,
-            movement_type=self.exercise_one.movement_type,
             joint_type=self.exercise_one.joint_type,
             power_type=self.exercise_one.power_type,
             difficulty_level=self.exercise_one.difficulty_level,
             equipment_type=self.exercise_one.equipment_type,
-            secondary_movement_type=movement_type,
+            movement_type=movement_type,
         )
         service = AutomaticProgramService()
         base_kwargs = {
             "gender": "",
             "abnormalities": [],
             "sessions": 1,
-            "movements": 3,
+            "movements": 5,
             "goal": "general",
-            "secondary_movement_counts": {str(movement_type.pk): 3},
+            "session_muscle_targets": _pattern_sessions({movement_type.pk: 3}),
         }
 
-        advanced_preview = service.generate(difficulty=advanced, **base_kwargs)
+        advanced_preview = self.generate_program(difficulty=advanced, **base_kwargs)
         advanced_exercise_ids = [
             item["exercise"] for item in advanced_preview["days"][0]["items"]
         ]
@@ -926,25 +1401,24 @@ class GymProgramPortalTests(TestCase):
             name="حرکت پیشرفته",
             primary_muscle=self.exercise_one.primary_muscle,
             body_part=self.exercise_one.body_part,
-            movement_type=self.exercise_one.movement_type,
             joint_type=self.exercise_one.joint_type,
             power_type=self.exercise_one.power_type,
             difficulty_level=advanced,
             equipment_type=self.exercise_one.equipment_type,
-            secondary_movement_type=movement_type,
+            movement_type=movement_type,
         )
         self.assertNotIn(
             advanced_exercise.pk,
             [
                 item["exercise"]
-                for item in service.generate(
+                for item in self.generate_program(
                     difficulty=intermediate,
                     **base_kwargs,
                 )["days"][0]["items"]
             ],
         )
 
-        beginner_preview = service.generate(
+        beginner_preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             **base_kwargs,
         )
@@ -956,21 +1430,21 @@ class GymProgramPortalTests(TestCase):
         )
 
     def test_automatic_program_uses_database_goal_aliases(self):
-        secondary_type = ExerciseSecondaryMovementType.objects.create(name="هدف حجم")
-        self.exercise_one.secondary_movement_type = secondary_type
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        secondary_type = ExerciseMovementType.objects.create(name="هدف حجم")
+        self.exercise_one.movement_type = secondary_type
+        self.exercise_one.save(update_fields=["movement_type"])
         ExerciseSetType.objects.create(set_count="DB-SET", goal="hypertrophy")
         ExerciseRepetitionType.objects.create(reps="DB-REPS", goal="hypertrophy")
         ExerciseRestType.objects.create(rest_time="DB-REST", goal="hypertrophy")
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender="",
             abnormalities=[],
             sessions=1,
-            movements=1,
+            movements=5,
             goal="volume",
-            secondary_movement_counts={str(secondary_type.pk): 1},
+            session_muscle_targets=_pattern_sessions({secondary_type.pk: 1}),
         )
 
         item = preview["days"][0]["items"][0]
@@ -979,21 +1453,21 @@ class GymProgramPortalTests(TestCase):
         self.assertEqual(item["rest"], "DB-REST")
 
     def test_automatic_program_uses_selected_athlete_goal_for_prescription(self):
-        secondary_type = ExerciseSecondaryMovementType.objects.create(name="هدف قدرت منتخب")
-        self.exercise_one.secondary_movement_type = secondary_type
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        secondary_type = ExerciseMovementType.objects.create(name="هدف قدرت منتخب")
+        self.exercise_one.movement_type = secondary_type
+        self.exercise_one.save(update_fields=["movement_type"])
         ExerciseSetType.objects.create(set_count="۵ ست قدرت", goal="strength")
         ExerciseRepetitionType.objects.create(reps="۳ تا ۵ قدرت", goal="strength")
         ExerciseRestType.objects.create(rest_time="۱۸۰ ثانیه قدرت", goal="strength")
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender=None,
             abnormalities=[],
             sessions=1,
-            movements=1,
+            movements=5,
             goal="volume",
-            secondary_movement_counts={str(secondary_type.pk): 1},
+            session_muscle_targets=_pattern_sessions({secondary_type.pk: 1}),
             athlete=self.client_user,
             training_goal="strength",
             training_goal_source="admin",
@@ -1008,9 +1482,9 @@ class GymProgramPortalTests(TestCase):
         self.assertEqual(preview["metadata"]["weekly_volume_target"]["goal_band"], "strength_power")
 
     def test_automatic_view_uses_profile_goal_when_admin_override_is_blank(self):
-        secondary_type = ExerciseSecondaryMovementType.objects.create(name="هدف پروفایل حجم")
-        self.exercise_one.secondary_movement_type = secondary_type
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        secondary_type = ExerciseMovementType.objects.create(name="هدف پروفایل حجم")
+        self.exercise_one.movement_type = secondary_type
+        self.exercise_one.save(update_fields=["movement_type"])
         AthleteTrainingProfile.objects.create(
             user=self.client_user,
             primary_goal="hypertrophy",
@@ -1025,14 +1499,16 @@ class GymProgramPortalTests(TestCase):
             reverse("register:admin_automatic_programming"),
             {
                 "user": self.client_user.pk,
+                "equipment_selection_present": "1",
+                "equipment_selection": [self.exercise_one.equipment_type_id],
                 "athlete_goal": "",
                 "difficulty": self.exercise_one.difficulty_level.pk,
                 "sessions_per_week": "1",
-                "movements_per_session": "1",
+                "movements_per_session": "8",
                 "goal": "general",
-                "target_secondary_movement_types": [secondary_type.pk],
-                "secondary_movement_counts_json": json.dumps({str(secondary_type.pk): 1}),
-                "session_movement_targets_json": "[]",
+                "target_muscles": [self.exercise_one.primary_muscle_id],
+                "muscle_counts_json": json.dumps({str(self.exercise_one.primary_muscle_id): 1}),
+                "session_muscle_targets_json": "[]",
                 "title": "برنامه با هدف پروفایل",
                 "action": "generate",
             },
@@ -1060,9 +1536,9 @@ class GymProgramPortalTests(TestCase):
         self.assertNotIn("gender", AutomaticProgrammingForm().fields)
 
     def test_automatic_view_accepts_per_session_targets_and_searches_athletes(self):
-        secondary_type = ExerciseSecondaryMovementType.objects.create(name="هدف جلسه")
-        self.exercise_one.secondary_movement_type = secondary_type
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        secondary_type = ExerciseMovementType.objects.create(name="هدف جلسه")
+        self.exercise_one.movement_type = secondary_type
+        self.exercise_one.save(update_fields=["movement_type"])
         self.client_user.first_name = "علی"
         self.client_user.last_name = "ورزشکار"
         self.client_user.save(update_fields=["first_name", "last_name"])
@@ -1072,22 +1548,22 @@ class GymProgramPortalTests(TestCase):
             reverse("register:admin_automatic_programming"),
             {
                 "user": self.client_user.pk,
+                "equipment_selection_present": "1",
+                "equipment_selection": [self.exercise_one.equipment_type_id],
                 "difficulty": self.exercise_one.difficulty_level.pk,
                 "gender": "",
                 "sessions_per_week": "2",
-                "movements_per_session": "1",
+                "movements_per_session": "8",
                 "goal": "general",
-                "target_secondary_movement_types": [secondary_type.pk],
-                "secondary_movement_counts_json": json.dumps({str(secondary_type.pk): 1}),
-                "session_movement_targets_json": json.dumps(
+                "target_muscles": [self.exercise_one.primary_muscle_id],
+                "muscle_counts_json": json.dumps({str(self.exercise_one.primary_muscle_id): 1}),
+                "session_muscle_targets_json": json.dumps(
                     [
                         {
-                            "movement_types": [str(secondary_type.pk)],
-                            "counts": {str(secondary_type.pk): 1},
+                            "patterns": [{"movement_pattern": str(secondary_type.pk), "count": 1}],
                         },
                         {
-                            "movement_types": [str(secondary_type.pk)],
-                            "counts": {str(secondary_type.pk): 1},
+                            "patterns": [{"movement_pattern": str(secondary_type.pk), "count": 1}],
                         },
                     ]
                 ),
@@ -1106,7 +1582,7 @@ class GymProgramPortalTests(TestCase):
         )
         self.assertContains(response, "automatic-athlete-search")
         self.assertContains(response, self.client_user.phone)
-        self.assertContains(response, "id_session_movement_targets_json")
+        self.assertContains(response, "id_session_muscle_targets_json")
         self.assertContains(response, "علی ورزشکار")
 
     def test_admin_program_editor_reads_movements_from_database(self):
@@ -1774,6 +2250,132 @@ class GymProgramPortalTests(TestCase):
         )
         self.assertContains(response, "نتیجه واقعی هر ست")
 
+    def test_web_session_records_pressure_aware_results_and_shows_coach_history(self):
+        self.client_user.weight_kg = Decimal("70")
+        self.client_user.save(update_fields=["weight_kg"])
+        program = WorkoutProgram.objects.create(
+            user=self.client_user,
+            prescribed_by=self.admin,
+            title="ثبت فشارهای مختلف",
+            is_published=True,
+        )
+        day = WorkoutProgramDay.objects.create(program=program, name="روز آزمون", order=1)
+        pressure_items = {}
+        for key, movement_name, pressure_name in (
+            ("bodyweight", "شنا با وزن بدن", "وزن بدن"),
+            ("bodyweight_time", "پل باسن زمان‌دار", "وزن بدن/زمان"),
+            ("combined", "بارفیکس وزنه‌دار", "وزنه/وزن بدن/زمان"),
+            ("assisted", "بارفیکس کمکی", "وزنه کمکی"),
+            ("time", "وال‌سیت", "زمان"),
+        ):
+            pressure, _ = ExercisePressureType.objects.get_or_create(name=pressure_name)
+            exercise = Exercise.objects.create(
+                name=movement_name,
+                primary_muscle=self.exercise_one.primary_muscle,
+                body_part=self.exercise_one.body_part,
+                movement_type=self.exercise_one.movement_type,
+                joint_type=self.exercise_one.joint_type,
+                power_type=self.exercise_one.power_type,
+                difficulty_level=self.exercise_one.difficulty_level,
+                equipment_type=self.exercise_one.equipment_type,
+                pressure_type=pressure,
+            )
+            item = WorkoutProgramExercise.objects.create(
+                day=day,
+                exercise=exercise,
+                sets="1",
+                reps="8-10",
+            )
+            pressure_items[key] = (exercise, item)
+
+        self.client.force_login(self.client_user)
+        post_data = {"day_id": str(day.pk)}
+        set_values = {
+            "bodyweight": {"actual_reps": "8", "actual_load_kg": "70", "rpe": "0", "rir": "0"},
+            "bodyweight_time": {"actual_reps": "8", "actual_load_kg": "70", "duration_seconds": "30"},
+            "combined": {"actual_reps": "8", "actual_load_kg": "15", "duration_seconds": "35"},
+            "assisted": {"actual_reps": "8", "actual_load_kg": "80"},
+            "time": {"duration_seconds": "45"},
+        }
+        for key, (_exercise, item) in pressure_items.items():
+            prefix = f"session_{item.pk}_main_1"
+            post_data[f"{prefix}_attempted"] = "1"
+            post_data[f"{prefix}_completed"] = "1"
+            for field, value in set_values[key].items():
+                post_data[f"{prefix}_{field}"] = value
+
+        response = self.client.post(
+            reverse("register:profile_workout_program_performance", args=[program.pk]),
+            post_data,
+        )
+        self.assertRedirects(response, reverse("register:profile_workout_programs"))
+        session = WorkoutSession.objects.get(user=self.client_user, program=program, program_day=day)
+        results = {
+            result.exercise_id: result
+            for result in WorkoutSetResult.objects.filter(session=session)
+        }
+        bodyweight, _ = pressure_items["bodyweight"]
+        bodyweight_time, _ = pressure_items["bodyweight_time"]
+        combined, _ = pressure_items["combined"]
+        assisted, _ = pressure_items["assisted"]
+        timed, _ = pressure_items["time"]
+        self.assertEqual(results[bodyweight.pk].actual_load_kg, 70)
+        self.assertEqual(results[bodyweight.pk].body_weight_kg, 70)
+        self.assertEqual((results[bodyweight.pk].rpe, results[bodyweight.pk].rir), (0, 0))
+        self.assertEqual(results[bodyweight_time.pk].duration_seconds, 30)
+        self.assertEqual(results[combined.pk].actual_load_kg, 85)
+        self.assertEqual(results[combined.pk].duration_seconds, 35)
+        self.assertEqual(results[assisted.pk].actual_load_kg, 0)
+        self.assertEqual(results[timed.pk].duration_seconds, 45)
+
+        assisted_recommendation = TrainingAdjustmentRecommendation.objects.get(
+            source_session=session,
+            exercise=assisted,
+        )
+        self.client.force_login(self.admin)
+        queue_response = self.client.get(
+            reverse("register:admin_training_recommendations"),
+            {"selected": assisted_recommendation.pk},
+        )
+        self.assertEqual(queue_response.status_code, 200)
+        self.assertContains(queue_response, "این حرکت برای ورزشکار مناسب نیست")
+
+        bodyweight_recommendation = TrainingAdjustmentRecommendation.objects.get(
+            source_session=session,
+            exercise=bodyweight,
+        )
+        zero_queue = self.client.get(
+            reverse("register:admin_training_recommendations"),
+            {"selected": bodyweight_recommendation.pk},
+        )
+        self.assertContains(zero_queue, "0 / 0")
+
+        combined_recommendation = TrainingAdjustmentRecommendation.objects.get(
+            source_session=session,
+            exercise=combined,
+        )
+        combined_recommendation.status = TrainingAdjustmentRecommendation.Status.ACCEPTED
+        combined_recommendation.reviewed_load_kg = Decimal("95")
+        combined_recommendation.reviewed_by = self.admin
+        combined_recommendation.reviewed_at = timezone.now()
+        combined_recommendation.save(
+            update_fields=["status", "reviewed_load_kg", "reviewed_by", "reviewed_at"]
+        )
+        self.client.force_login(self.client_user)
+        athlete_response = self.client.get(reverse("register:profile_workout_programs"))
+        rendered_program = next(
+            item for item in athlete_response.context["programs"] if item.pk == program.pk
+        )
+        record_row = next(
+            row for row in rendered_program.days.all()[0].workout_rows
+            if row["exercise"].pk == combined.pk
+        )
+        self.assertEqual(record_row["coach_record"], Decimal("95"))
+        self.assertEqual(record_row["last_record"], Decimal("85"))
+        self.assertEqual(record_row["record_default"], Decimal("25"))
+        self.assertContains(athlete_response, "پیشنهاد تأییدشدهٔ مربی")
+        self.assertContains(athlete_response, 'value="25.00"')
+
     def test_best_record_and_weekly_completion_are_saved_per_user_and_per_day(self):
         program = WorkoutProgram.objects.create(
             user=self.client_user,
@@ -1895,12 +2497,12 @@ class GymProgramPortalTests(TestCase):
         self.assertNotContains(admin_page, "98.75")
 
     def test_automatic_program_uses_recent_recovery_and_session_preferences(self):
-        section = ExerciseSecondaryMovementType.objects.create(name="هدف تطبیقی سینه")
+        section = ExerciseMovementType.objects.create(name="هدف تطبیقی سینه")
         ExerciseSetType.objects.create(set_count="4", goal="adaptive-test")
         ExerciseRepetitionType.objects.create(reps="10", goal="adaptive-test")
         ExerciseRestType.objects.create(rest_time="60 ثانیه", goal="adaptive-test")
-        self.exercise_one.secondary_movement_type = section
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        self.exercise_one.movement_type = section
+        self.exercise_one.save(update_fields=["movement_type"])
         profile = AthleteTrainingProfile.objects.create(
             user=self.client_user,
             experience_years=0,
@@ -1922,15 +2524,17 @@ class GymProgramPortalTests(TestCase):
                 muscle_soreness_score=9,
             )
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender=None,
             abnormalities=[],
             sessions=1,
-            movements=1,
+            movements=5,
             goal="adaptive-test",
-            secondary_movement_counts={str(section.pk): 1},
+            session_muscle_targets=_pattern_sessions({section.pk: 1}),
             athlete=self.client_user,
+            training_goal="adaptive-test",
+            training_goal_source="admin",
         )
 
         item = preview["days"][0]["items"][0]
@@ -1946,9 +2550,9 @@ class GymProgramPortalTests(TestCase):
         self.assertIn("سینه", preview["metadata"]["weekly_muscle_volume"])
 
     def test_automatic_program_uses_only_coach_approved_progression_load(self):
-        section = ExerciseSecondaryMovementType.objects.create(name="هدف پیشرفت سینه")
-        self.exercise_one.secondary_movement_type = section
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        section = ExerciseMovementType.objects.create(name="هدف پیشرفت سینه")
+        self.exercise_one.movement_type = section
+        self.exercise_one.save(update_fields=["movement_type"])
         program = WorkoutProgram.objects.create(
             user=self.client_user,
             prescribed_by=self.admin,
@@ -1987,14 +2591,14 @@ class GymProgramPortalTests(TestCase):
             reviewed_at=timezone.now(),
         )
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender=None,
             abnormalities=[],
             sessions=1,
-            movements=1,
+            movements=5,
             goal="general",
-            secondary_movement_counts={str(section.pk): 1},
+            session_muscle_targets=_pattern_sessions({section.pk: 1}),
             athlete=self.client_user,
         )
 
@@ -2120,11 +2724,11 @@ class GymProgramPortalTests(TestCase):
     def test_large_equipment_increment_uses_reviewed_reps_first_step(self):
         from account.services.progression_recommendation_service import ProgressionRecommendationService
 
-        section = ExerciseSecondaryMovementType.objects.create(name="تکرار پیش از بار")
-        self.exercise_one.secondary_movement_type = section
+        section = ExerciseMovementType.objects.create(name="تکرار پیش از بار")
+        self.exercise_one.movement_type = section
         self.exercise_one.equipment_type.load_increment_kg = Decimal("5")
         self.exercise_one.equipment_type.save(update_fields=["load_increment_kg"])
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        self.exercise_one.save(update_fields=["movement_type"])
         program = WorkoutProgram.objects.create(
             user=self.client_user, prescribed_by=self.admin, title="بار بزرگ", is_published=False
         )
@@ -2151,14 +2755,14 @@ class GymProgramPortalTests(TestCase):
             reviewed_load=None,
             coach_note="",
         )
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender=None,
             abnormalities=[],
             sessions=1,
-            movements=1,
+            movements=5,
             goal="general",
-            secondary_movement_counts={str(section.pk): 1},
+            session_muscle_targets=_pattern_sessions({section.pk: 1}),
             athlete=self.client_user,
         )
         prescribed_item = preview["days"][0]["items"][0]
@@ -2168,7 +2772,7 @@ class GymProgramPortalTests(TestCase):
         self.assertIn("بار فعلی را حفظ کنید", prescribed_item["note"])
         self.assertIn(recommendation.pk, preview["metadata"]["progression_recommendation_ids"])
 
-    def test_per_muscle_landmarks_periodize_volume_and_preferences_rank_exercises(self):
+    def test_body_part_landmarks_periodize_volume_and_preferences_rank_exercises(self):
         from account.models import AthleteExercisePreference, MuscleVolumeLandmark, TrainingGoal
 
         from account.services.automatic_program_service import AutomaticProgramService
@@ -2179,14 +2783,15 @@ class GymProgramPortalTests(TestCase):
             primary_goal=TrainingGoal.HYPERTROPHY,
             experience_years=2,
         )
+        body_part = self.exercise_one.body_part.parent
         MuscleVolumeLandmark.objects.update_or_create(
-            muscle=self.exercise_one.primary_muscle,
+            body_part=body_part,
             training_goal=TrainingGoal.HYPERTROPHY,
             experience_band=MuscleVolumeLandmark.ExperienceBand.INTERMEDIATE,
             defaults={"mev": 8, "mav": 12, "mrv": 16},
         )
         target = AutomaticProgramService._weekly_volume_target(
-            "volume", profile, muscle=self.exercise_one.primary_muscle, training_goal=TrainingGoal.HYPERTROPHY
+            "volume", profile, body_part=body_part, training_goal=TrainingGoal.HYPERTROPHY
         )
         self.assertEqual((target["minimum"], target["optimum"], target["maximum"], target["source"]), (8, 12, 16, "library"))
 
@@ -2235,9 +2840,9 @@ class GymProgramPortalTests(TestCase):
         from account.services.program_template_service import ProgramTemplateService
         from account.services.training_adherence_service import TrainingAdherenceService
 
-        section = ExerciseSecondaryMovementType.objects.create(name="قالب قابل اجرا")
-        self.exercise_one.secondary_movement_type = section
-        self.exercise_one.save(update_fields=["secondary_movement_type"])
+        section = ExerciseMovementType.objects.create(name="قالب قابل اجرا")
+        self.exercise_one.movement_type = section
+        self.exercise_one.save(update_fields=["movement_type"])
         active = WorkoutProgram.objects.create(
             user=self.client_user,
             prescribed_by=self.admin,
@@ -2252,14 +2857,14 @@ class GymProgramPortalTests(TestCase):
         self.assertTrue(adherence["low"])
         self.assertEqual(TrainingAdherenceService.effective_sessions(3, adherence), 1)
 
-        preview = AutomaticProgramService().generate(
+        preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender=None,
             abnormalities=[],
             sessions=3,
-            movements=1,
+            movements=5,
             goal="general",
-            secondary_movement_counts={str(section.pk): 1},
+            session_muscle_targets=_pattern_sessions({section.pk: 1}, sessions=3),
             athlete=self.client_user,
         )
         self.assertEqual(len(preview["days"]), 1)
@@ -2280,14 +2885,14 @@ class GymProgramPortalTests(TestCase):
         )
         self.assertTrue(ProgramTemplateService.accessible_to(coach).filter(pk=template.pk).exists())
         self.assertFalse(ProgramTemplateService.accessible_to(self.client_user).filter(pk=template.pk).exists())
-        template_preview = AutomaticProgramService().generate(
+        template_preview = self.generate_program(
             difficulty=self.exercise_one.difficulty_level,
             gender=None,
             abnormalities=[],
             sessions=1,
-            movements=1,
+            movements=5,
             goal="general",
-            secondary_movement_counts={str(section.pk): 1},
+            session_muscle_targets=_pattern_sessions({section.pk: 1}),
             athlete=self.client_user,
             template=template,
         )

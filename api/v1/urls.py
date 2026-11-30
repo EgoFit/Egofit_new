@@ -6,8 +6,10 @@ from api.v1.content import views as content_views
 from api.v1.profile import views as profile_views
 from api.v1.library import urls as library_urls
 from api.v1.management import views as management_views
+from api.v1.ai import urls as ai_urls
 
 urlpatterns = [
+    path("", include(ai_urls)),
     path("library/", include(library_urls)),
     path("health/", auth_views.health, name="health"),
     path("auth/register/", auth_views.register, name="register"),
@@ -19,6 +21,7 @@ urlpatterns = [
     path("auth/refresh/", auth_views.refresh, name="refresh"),
     path("auth/logout/", auth_views.logout, name="logout"),
     path("me/", profile_views.me, name="me"),
+    path("me/capabilities/", profile_views.capabilities, name="capabilities"),
     path("me/password/change/", profile_views.password_change, name="password_change"),
     path("me/phone/request/", profile_views.phone_change_request, name="phone_change_request"),
     path("me/phone/confirm/", profile_views.phone_change_confirm, name="phone_change_confirm"),

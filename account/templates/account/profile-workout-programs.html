@@ -35,6 +35,7 @@
                         <span><strong>{% trans 'شروع' %}</strong>{{ program.start_date|to_jalali }}</span>
                         {% if program.end_date %}<span><strong>{% trans 'پایان' %}</strong>{{ program.end_date|to_jalali }}</span>{% endif %}
                         <span><strong>{% trans 'مربی' %}</strong>{% if program.prescribed_by %}{{ program.prescribed_by.display_name|default:program.prescribed_by.fullname }}{% else %}{% trans 'نامشخص' %}{% endif %}</span>
+                        {% if program.generation_seed %}<span><strong>{% trans 'بذر تولید' %}</strong><code dir="ltr">{{ program.generation_seed }}</code></span>{% endif %}
                     </span>
                     <span class="workout-program-list-item__status"><span aria-hidden="true"></span>{% if program.can_access %}{% trans 'آماده ثبت رکورد' %}{% else %}{% trans 'نیازمند پرداخت' %}{% endif %}</span>
                 </span>
@@ -78,6 +79,7 @@
                         {% trans 'شروع' %}: {{ program.start_date|to_jalali }}
                         {% if program.end_date %} — {% trans 'پایان' %}: {{ program.end_date|to_jalali }}{% endif %}
                     </p>
+                    {% if program.generation_seed %}<small class="workout-program-card__seed">{% trans 'بذر تولید' %}: <code dir="ltr">{{ program.generation_seed }}</code></small>{% endif %}
                 </div>
                 <a
                     href="{% url 'register:profile_workout_program_pdf' program.pk %}"
@@ -179,7 +181,13 @@
                                             <td role="cell" data-label="{% trans 'ست' %}">{{ row.sets }}</td>
                                             <td role="cell" data-label="{% trans 'تکرار' %}">{{ row.reps }}</td>
                                             <td role="cell" data-label="{% trans 'استراحت' %}">{{ row.rest|default:"—" }}</td>
-                                            <td role="cell" data-label="{% trans 'نکته' %}" class="workout-table__note">{{ row.item.note|default:"—" }}</td>
+                                            <td role="cell" data-label="{% trans 'نکته' %}" class="workout-table__note">
+                                                {% with note_segments=row.item.note|note_segments %}
+                                                    {% if note_segments %}
+                                                        {% for segment in note_segments %}<span{% if segment.warning %} class="workout-note-warning"{% endif %}>{{ segment.text }}</span>{% if not forloop.last %} {% endif %}{% endfor %}
+                                                    {% else %}—{% endif %}
+                                                {% endwith %}
+                                            </td>
                                             <td role="cell" data-label="{% trans 'نتیجه واقعی هر ست' %}" class="workout-table__performance">
                                                 <details class="workout-row-entry">
                                                     <summary class="workout-row-entry__summary">
@@ -190,6 +198,15 @@
                                                         <span class="workout-row-entry__chevron" aria-hidden="true">⌄</span>
                                                     </summary>
                                                     <div class="workout-row-entry__content">
+                                                        {% if row.coach_record != None or row.last_record != None or row.last_duration != None or row.record_hint %}
+                                                            <p class="workout-record-history">
+                                                                {% if row.coach_record != None %}{% trans 'پیشنهاد تأییدشدهٔ مربی' %}: <strong>{{ row.coach_record }} {% trans 'کیلوگرم' %}</strong>{% endif %}
+                                                                {% if row.coach_record != None and row.last_record != None %} · {% endif %}
+                                                                {% if row.last_record != None %}{% trans 'آخرین بار مؤثر شما' %}: <strong>{{ row.last_record }} {% trans 'کیلوگرم' %}</strong>{% if row.last_record_at %} <small>({{ row.last_record_at|to_jalali }})</small>{% endif %}{% endif %}
+                                                                {% if row.last_duration != None %} · {% trans 'آخرین زمان' %}: <strong>{{ row.last_duration }} {% trans 'ثانیه' %}</strong>{% endif %}
+                                                                {% if row.record_hint %} · {{ row.record_hint }}{% endif %}
+                                                            </p>
+                                                        {% endif %}
                                                         <div class="workout-set-results" role="group" aria-label="{% trans 'ثبت نتیجه ست‌ها برای' %} {{ row.exercise.name }}">
                                                             {% for set_number in row.set_numbers %}
                                                                 {% with set_number_text=set_number|stringformat:'s' %}
@@ -204,7 +221,15 @@
                                                                         <label><span>{% trans 'بیشینه ضربان قلب' %}</span><input type="number" name="{{ prefix }}_peak_heart_rate_bpm" min="30" max="240" inputmode="numeric"></label>
                                                                     {% else %}
                                                                         <label><span>{% trans 'تکرار واقعی' %}</span><input type="number" name="{{ prefix }}_actual_reps" min="0" max="1000" inputmode="numeric"></label>
-                                                                        <label><span>{% trans 'وزنه (کیلوگرم)' %}</span><input type="number" name="{{ prefix }}_actual_load_kg" min="0" max="999999.99" step="0.01" inputmode="decimal" value="{{ row.default_load_kg|default_if_none:'' }}"></label>
+                                                                        {% if row.has_body_weight and not row.has_external_load %}
+                                                                            <label><span>{{ row.record_label }}</span><input type="number" name="{{ prefix }}_actual_load_kg" min="0" max="999999.99" step="0.1" inputmode="decimal" value="{{ row.record_default|default_if_none:'' }}" readonly></label>
+                                                                        {% endif %}
+                                                                        {% if row.has_external_load %}
+                                                                            <label><span>{{ row.record_label }}</span><input type="number" name="{{ prefix }}_actual_load_kg" min="0" max="999999.99" step="0.01" inputmode="decimal" value="{{ row.record_default|default_if_none:'' }}"></label>
+                                                                        {% endif %}
+                                                                        {% if row.uses_seconds %}
+                                                                            <label><span>{% trans 'مدت (ثانیه)' %}</span><input type="number" name="{{ prefix }}_duration_seconds" min="1" max="604800" inputmode="numeric" value="{{ row.duration_default|default_if_none:'' }}"></label>
+                                                                        {% endif %}
                                                                         <label><span>{% trans 'تکرار ذخیره (RIR)' %}</span><input type="number" name="{{ prefix }}_rir" min="0" max="10" inputmode="numeric"></label>
                                                                     {% endif %}
                                                                     <label><span>{% trans 'شدت ادراک‌شده (RPE)' %}</span><input type="number" name="{{ prefix }}_rpe" min="0" max="10" inputmode="numeric"></label>

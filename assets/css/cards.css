@@ -403,7 +403,7 @@ a.ef-chip:hover {
 }
 
 /* ---- small screens -------------------------------------------------------- */
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
     .ef-card {
         --ef-pad: 1rem;
         --ef-radius: 1.2rem;
@@ -439,7 +439,7 @@ a.ef-chip:hover {
 /* Filter sidebars marked "hidden md:flex" must stay hidden on phones (the
    off-canvas "Filters" drawer is used there); .filter-panel{display:flex} in
    home-refactor.css used to override Tailwind's .hidden. */
-@media (max-width: 767.98px) {
+@media (max-width: 759.98px) {
     .filter-panel.hidden {
         display: none;
     }

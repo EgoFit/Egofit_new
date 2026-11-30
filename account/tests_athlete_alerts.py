@@ -99,7 +99,7 @@ class WhatsAppServiceTests(TestCase):
 class AthleteNewsNotificationTests(TestCase):
     def setUp(self):
         self.athlete = User.objects.create(phone="09121112233", fullname="athlete_news")
-        self.admin = User.objects.create(phone="09121112234", fullname="coach_news", is_admin=True)
+        self.admin = User.objects.create(phone="09121112234", fullname="coach_news", is_admin=True, is_superuser=True)
 
     def test_program_notification_is_created_and_whatsapp_is_attempted(self):
         program = WorkoutProgram.objects.create(
@@ -156,7 +156,7 @@ class AthleteNewsNotificationTests(TestCase):
 
 class AthleteNewsPortalHookTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000051", fullname="alert_admin", is_admin=True)
+        self.admin = User.objects.create(phone="09120000051", fullname="alert_admin", is_admin=True, is_superuser=True)
         self.admin.set_password("StrongPass123")
         self.admin.save()
         self.athlete = User.objects.create(phone="09120000052", fullname="alert_athlete")

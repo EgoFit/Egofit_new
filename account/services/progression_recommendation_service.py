@@ -13,6 +13,7 @@ from account.models import (
     WorkoutSession,
     WorkoutSetResult,
 )
+from account.services.exercise_pressure_service import ExercisePressureService
 
 
 class ProgressionRecommendationService:
@@ -27,7 +28,7 @@ class ProgressionRecommendationService:
     def create_for_session(cls, session: WorkoutSession):
         current_results = list(
             session.sets.filter(exercise__isnull=False, is_warmup=False)
-            .select_related("exercise", "program_exercise")
+            .select_related("exercise", "exercise__pressure_type", "program_exercise")
             .order_by("slot", "exercise_id", "set_number")
         )
         current_groups = OrderedDict()
@@ -85,6 +86,17 @@ class ProgressionRecommendationService:
                 rationale = str(_("گام بعدی وزنه نسبت به بار فعلی بیش از ۵٪ است؛ پیش از افزایش وزنه، تکرارها یک واحد بالا بروند و سپس مربی دوباره بررسی کند."))
             else:
                 evidence["progression_strategy"] = "increase_load" if decision == TrainingAdjustmentRecommendation.RecommendationType.INCREASE_LOAD else "hold_or_review"
+            if ExercisePressureService.kind(representative.exercise) == ExercisePressureService.ASSISTED:
+                # Assisted movements must be reviewed for replacement even
+                # when their effective load is still above zero.
+                decision = TrainingAdjustmentRecommendation.RecommendationType.REVIEW
+                confidence = TrainingAdjustmentRecommendation.Confidence.MEDIUM
+                suggested_load = None
+                rationale = str(_(
+                    "این حرکت با وزنهٔ کمکی اجرا می‌شود؛ حرکت مناسب ورزشکار نیست و باید با حرکت جایگزین عوض شود."
+                ))
+                evidence["progression_strategy"] = "hold_or_review"
+                evidence["needs_substitution"] = True
             recommendation, _created = TrainingAdjustmentRecommendation.objects.get_or_create(
                 source_session=session,
                 exercise=representative.exercise,

@@ -16,6 +16,7 @@ from account.models import (
     ExerciseEquipmentType,
     ExerciseJointType,
     ExerciseMovementType,
+    ExercisePressureType,
     ExercisePowerType,
     Muscle,
     WorkoutBestRecord,
@@ -74,6 +75,28 @@ class MeasurementAndTrainingApiTests(ApiTestCase):
         from account.models import User
 
         return User.objects.create_user(fullname=fullname, phone=phone, password="StrongPass123", **extra)
+
+    def make_pressure_item(self, name, pressure_name, *, reps="8-10"):
+        pressure, _ = ExercisePressureType.objects.get_or_create(name=pressure_name)
+        exercise = Exercise.objects.create(
+            name=name,
+            primary_muscle=self.exercise.primary_muscle,
+            body_part=self.exercise.body_part,
+            movement_type=self.exercise.movement_type,
+            joint_type=self.exercise.joint_type,
+            power_type=self.exercise.power_type,
+            difficulty_level=self.exercise.difficulty_level,
+            equipment_type=self.equipment,
+            pressure_type=pressure,
+        )
+        item = WorkoutProgramExercise.objects.create(
+            day=self.day,
+            exercise=exercise,
+            sets="3",
+            reps=reps,
+            rest="90 ثانیه",
+        )
+        return exercise, item
 
     def test_athlete_measurement_is_timestamped_attributed_and_history_is_owner_scoped(self):
         payload = {
@@ -216,6 +239,195 @@ class MeasurementAndTrainingApiTests(ApiTestCase):
         history = self.client.get(reverse("api:workout_sessions"), **self.headers)
         self.assertEqual(history.status_code, 200)
         self.assertEqual(history.json()["data"]["items"][0]["sets"][0]["actual_reps"], 9)
+
+    def test_session_api_calculates_pressure_loads_and_preserves_zero_effort_values(self):
+        self.user.weight_kg = 70
+        self.user.save(update_fields=["weight_kg"])
+        bodyweight, bodyweight_item = self.make_pressure_item("شنا سوئدی", "وزن بدن")
+        combined, combined_item = self.make_pressure_item("بارفیکس وزنه‌دار", "وزنه/وزن بدن/زمان")
+        assisted, assisted_item = self.make_pressure_item("بارفیکس کمکی", "وزنه کمکی")
+        timed, timed_item = self.make_pressure_item("وال‌سیت", "زمان")
+
+        response = self.client.post(
+            reverse("api:workout_sessions"),
+            data=json.dumps({
+                "program_id": self.program.pk,
+                "program_day_id": self.day.pk,
+                "sets": [
+                    {
+                        "program_exercise_id": bodyweight_item.pk,
+                        "set_number": 1,
+                        "actual_reps": 8,
+                        "rpe": 0,
+                        "rir": 0,
+                    },
+                    {
+                        "program_exercise_id": combined_item.pk,
+                        "set_number": 1,
+                        "actual_reps": 8,
+                        "actual_load_kg": "15",
+                        "duration_seconds": 35,
+                    },
+                    {
+                        "program_exercise_id": assisted_item.pk,
+                        "set_number": 1,
+                        "actual_reps": 8,
+                        "actual_load_kg": "80",
+                    },
+                    {
+                        "program_exercise_id": timed_item.pk,
+                        "set_number": 1,
+                        "duration_seconds": 45,
+                    },
+                ],
+            }),
+            content_type="application/json",
+            **self.headers,
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        session = WorkoutSession.objects.get(user=self.user)
+        results = {
+            result.exercise_id: result
+            for result in WorkoutSetResult.objects.filter(session=session)
+        }
+        self.assertEqual(results[bodyweight.pk].actual_load_kg, 70)
+        self.assertEqual(results[bodyweight.pk].body_weight_kg, 70)
+        self.assertEqual((results[bodyweight.pk].rpe, results[bodyweight.pk].rir), (0, 0))
+        self.assertEqual(results[combined.pk].actual_load_kg, 85)
+        self.assertEqual(results[combined.pk].body_weight_kg, 70)
+        self.assertEqual(results[combined.pk].duration_seconds, 35)
+        self.assertEqual(results[assisted.pk].actual_load_kg, 0)
+        self.assertEqual(results[assisted.pk].body_weight_kg, 70)
+        self.assertEqual(results[timed.pk].duration_seconds, 45)
+
+        recommendation = TrainingAdjustmentRecommendation.objects.get(
+            source_session=session,
+            exercise=assisted,
+        )
+        self.assertTrue(recommendation.evidence["needs_substitution"])
+        self.assertIn("حرکت مناسب ورزشکار نیست", recommendation.rationale)
+        bodyweight_recommendation = TrainingAdjustmentRecommendation.objects.get(
+            source_session=session,
+            exercise=bodyweight,
+        )
+        outcome = bodyweight_recommendation.evidence["outcomes"][0]
+        self.assertEqual(outcome["average_rpe"], 0)
+        self.assertEqual(outcome["average_rir"], 0)
+        self.assertTrue(outcome["effort_data_present"])
+
+    def test_versioned_performance_api_normalizes_bodyweight_time_and_assistance(self):
+        self.user.weight_kg = 70
+        self.user.save(update_fields=["weight_kg"])
+        bodyweight, bodyweight_item = self.make_pressure_item("شنا", "وزن بدن")
+        bodyweight_time, bodyweight_time_item = self.make_pressure_item("پل باسن", "وزن بدن/زمان")
+        combined, combined_item = self.make_pressure_item("دیپ وزنه‌دار", "وزن بدن/وزنه")
+        assisted, assisted_item = self.make_pressure_item("دیپ کمکی", "وزنه کمکی")
+        timed, timed_item = self.make_pressure_item("آویزان ماندن", "زمان")
+
+        response = self.client.post(
+            reverse("api:program_performance", kwargs={"pk": self.program.pk}),
+            data=json.dumps({
+                "day_id": self.day.pk,
+                "records": [
+                    {
+                        "program_exercise_id": bodyweight_item.pk,
+                        "exercise_id": bodyweight.pk,
+                        "mode": WorkoutPerformanceRecord.Mode.WEIGHT,
+                        "repetitions": "8",
+                        "set_number": 1,
+                        "value": "10",
+                    },
+                    {
+                        "program_exercise_id": bodyweight_time_item.pk,
+                        "exercise_id": bodyweight_time.pk,
+                        "mode": WorkoutPerformanceRecord.Mode.TIME,
+                        "repetitions": "30 ثانیه",
+                        "set_number": 1,
+                        "value": "30",
+                    },
+                    {
+                        "program_exercise_id": combined_item.pk,
+                        "exercise_id": combined.pk,
+                        "mode": WorkoutPerformanceRecord.Mode.WEIGHT,
+                        "repetitions": "8",
+                        "set_number": 1,
+                        "value": "15",
+                    },
+                    {
+                        "program_exercise_id": assisted_item.pk,
+                        "exercise_id": assisted.pk,
+                        "mode": WorkoutPerformanceRecord.Mode.WEIGHT,
+                        "repetitions": "8",
+                        "set_number": 1,
+                        "value": "80",
+                    },
+                    {
+                        "program_exercise_id": timed_item.pk,
+                        "exercise_id": timed.pk,
+                        "mode": WorkoutPerformanceRecord.Mode.TIME,
+                        "repetitions": "45 ثانیه",
+                        "set_number": 1,
+                        "value": "45",
+                    },
+                ],
+            }),
+            content_type="application/json",
+            **self.headers,
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["data"]["saved_records"], 5)
+        records = {
+            (record.exercise_id, record.mode): record.value
+            for record in WorkoutPerformanceRecord.objects.filter(user=self.user)
+        }
+        self.assertEqual(records[(bodyweight.pk, WorkoutPerformanceRecord.Mode.BODY_WEIGHT)], 70)
+        self.assertEqual(records[(bodyweight_time.pk, WorkoutPerformanceRecord.Mode.TIME)], 30)
+        self.assertEqual(records[(bodyweight_time.pk, WorkoutPerformanceRecord.Mode.BODY_WEIGHT)], 70)
+        self.assertEqual(records[(combined.pk, WorkoutPerformanceRecord.Mode.WEIGHT)], 85)
+        self.assertEqual(records[(assisted.pk, WorkoutPerformanceRecord.Mode.WEIGHT)], 0)
+        self.assertEqual(records[(timed.pk, WorkoutPerformanceRecord.Mode.TIME)], 45)
+
+    def test_session_api_rejects_missing_bodyweight_and_timed_duration(self):
+        bodyweight, bodyweight_item = self.make_pressure_item("شنا با وزن بدن", "وزن بدن")
+        timed, timed_item = self.make_pressure_item("پلانک زمان‌دار", "زمان")
+        endpoint = reverse("api:workout_sessions")
+        bodyweight_missing = self.client.post(
+            endpoint,
+            data=json.dumps({
+                "program_id": self.program.pk,
+                "program_day_id": self.day.pk,
+                "sets": [{
+                    "program_exercise_id": bodyweight_item.pk,
+                    "set_number": 1,
+                    "actual_reps": 8,
+                }],
+            }),
+            content_type="application/json",
+            **self.headers,
+        )
+        self.assertEqual(bodyweight_missing.status_code, 400)
+        self.assertIn("وزن بدن", str(bodyweight_missing.json()))
+
+        self.user.weight_kg = 70
+        self.user.save(update_fields=["weight_kg"])
+        duration_missing = self.client.post(
+            endpoint,
+            data=json.dumps({
+                "program_id": self.program.pk,
+                "program_day_id": self.day.pk,
+                "sets": [{
+                    "program_exercise_id": timed_item.pk,
+                    "set_number": 1,
+                    "actual_reps": 8,
+                }],
+            }),
+            content_type="application/json",
+            **self.headers,
+        )
+        self.assertEqual(duration_missing.status_code, 400)
+        self.assertIn("ثانیه", str(duration_missing.json()))
 
     def test_session_post_is_idempotent_and_rejects_key_reuse_with_different_payload(self):
         endpoint = reverse("api:workout_sessions")

@@ -1,8 +1,10 @@
 from django.urls import path
 
-from . import gym_views, views
+from . import access_views, gym_views, views
 
 urlpatterns = [
+    path("admin/access/", access_views.AdminAccessGroupsView.as_view(), name="admin_access_groups"),
+    path("admin/access/<int:group_id>/", access_views.AdminAccessGroupEditView.as_view(), name="admin_access_group_edit"),
     path("admin/", views.AdminSearchView.as_view(), name="admin_search"),
     path("admin/training-recommendations/", views.TrainingRecommendationQueueView.as_view(), name="admin_training_recommendations"),
     path("admin/training-recommendations/<int:recommendation_id>/review/", views.TrainingRecommendationReviewView.as_view(), name="training_recommendation_queue_review"),
@@ -47,6 +49,7 @@ urlpatterns = [
     path("admin/users/<int:user_id>/programs/", gym_views.AdminProgramListView.as_view(), name="admin_program_list"),
     path("admin/users/<int:user_id>/programs/add/", gym_views.AdminProgramFormView.as_view(), name="admin_program_add"),
     path("admin/users/<int:user_id>/programs/<int:pk>/edit/", gym_views.AdminProgramFormView.as_view(), name="admin_program_edit"),
+    path("admin/users/<int:user_id>/programs/<int:pk>/copy/", gym_views.AdminProgramCopyView.as_view(), name="admin_program_copy"),
     path("admin/users/<int:user_id>/programs/<int:pk>/delete/", gym_views.AdminProgramDeleteView.as_view(), name="admin_program_delete"),
     path("admin/users/<int:user_id>/programs/<int:pk>/pdf/", gym_views.AdminProgramPdfView.as_view(), name="admin_program_pdf"),
     path("admin/library/muscles/", gym_views.MuscleListView.as_view(), name="admin_muscle_list"),
@@ -93,14 +96,4 @@ urlpatterns = [
         name="admin_exercise_suggestion_review",
     ),
     path("admin/analytics/", views.AdminAnalyticsView.as_view(), name="admin_analytics"),
-    path("coach/", views.CoachDashboardView.as_view(), name="coach_dashboard"),
-    path("coach/athletes/add/", views.CoachAthleteCreateView.as_view(), name="coach_athlete_add"),
-    path("coach/health-alerts/settings/", views.CoachHealthAlertSettingsView.as_view(), name="coach_health_alert_settings"),
-    path("coach/profile/", views.CoachProfileView.as_view(), name="coach_profile"),
-    path(
-        "coach/exercise-suggestions/",
-        views.CoachExerciseSuggestionsView.as_view(),
-        name="coach_exercise_suggestions",
-    ),
-    path("coach/blog/", views.CoachBlogPostsView.as_view(), name="coach_blog"),
 ]

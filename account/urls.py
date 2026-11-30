@@ -8,4 +8,5 @@ urlpatterns = [
     path("", include("account.workouts.urls")),
     path("", include("account.documents.urls")),
     path("", include("account.admin_portal.urls")),
+    path("", include("account.coach_portal.urls")),
 ]

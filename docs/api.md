@@ -27,12 +27,13 @@ Use an OS-secure mobile keychain or an equivalent server-side secret store.
 - `POST /auth/otp/request/`, `POST /auth/otp/verify/`
 - `POST /auth/password-reset/request/`, `POST /auth/password-reset/confirm/`
 - `POST /auth/refresh/`, `POST /auth/logout/`
-- `GET/PATCH /me/`, `PATCH /me/metrics/{weight|height|birth_date|blood_group}/`
+- `GET/PATCH /me/`, `GET /me/capabilities/`, `PATCH /me/metrics/{weight|height|birth_date|blood_group}/`
+- `GET /ai/workout-insights/` — 30-day adherence, 14-day workload comparison, RPE/RIR fatigue signals, strength trends and rule observations. This does not change a program.
 - `GET/POST /me/measurements/{circumference|caliper}/` — measurement values, ISO `measured_at` or Jalali `date`, method, protocol version and trial number; the server assigns the athlete source.
-- `GET/PATCH /me/training-preferences/` — goal, weekly sessions, experience, optional session duration in minutes, preferred days and equipment IDs. `primary_goal` uses the shared key from `/library/goals/`; GET also returns `goal_catalog` items with `id`, `key` and Persian `name`. PATCH accepts legacy goal aliases and stores the shared key.
+- `GET/PATCH /me/training-preferences/` — goal, weekly sessions, training experience in months, optional session duration in minutes, preferred days and equipment IDs. GET returns both `experience_months` and the compatible `experience_years`; PATCH accepts `experience_months` or the legacy `experience_years`. `primary_goal` uses the shared key from `/library/goals/`; GET also returns `goal_catalog` items with `id`, `key` and Persian `name`. PATCH accepts legacy goal aliases and stores the shared key.
 - `GET /me/training-insights/` — 30-day adherence, estimated muscle recovery and recent e1RM history used by automatic programming.
 - `GET/PUT/DELETE /me/exercise-preferences/` — list or update an exercise as `favorite`, `avoid` or `pain`; DELETE accepts `exercise_id` and removes only the signed-in athlete's preference.
-- `GET/POST /me/workout-sessions/` — independent session history and set results linked to the athlete's own published program day. POST requires `program_id`, `program_day_id` and a `sets` array; each set references its program exercise and slot, with actual reps/load or cardio duration/distance/average and peak heart rate plus RPE/RIR. Mark planned warm-up rows with `is_warmup: true`; they are stored but excluded from e1RM, progression and working-set PR calculations. Results create progression recommendations; only a coach-approved load, rep target or deload can affect a later generated program. Programs with periodization metadata expose the active cycle and deload-adjusted working sets. Send an optional `Idempotency-Key` header (1–64 characters) so a retry returns the existing session; reusing that key with a different body returns `400`.
+- `GET/POST /me/workout-sessions/` — independent session history and set results linked to the athlete's own published program day. POST requires `program_id`, `program_day_id` and a `sets` array; each set references its program exercise and slot. `actual_load_kg` is interpreted using the movement's pressure type: body-weight movements use the athlete's profile weight, added loads are combined with body weight where required, and assisted loads are subtracted and clamped at zero. `duration_seconds` stores time-based performance; the server snapshots the body weight it used in the response's `body_weight_kg` field. RPE and RIR accept zero. Mark planned warm-up rows with `is_warmup: true`; they are stored but excluded from e1RM, progression and working-set PR calculations. Results create progression recommendations; assisted movements are flagged for replacement review, and only a coach-approved load, rep target or deload can affect a later generated program. Programs with periodization metadata expose the active cycle and deload-adjusted working sets. Send an optional `Idempotency-Key` header (1–64 characters) so a retry returns the existing session; reusing that key with a different body returns `400`.
 - `GET /coach/athletes/{athlete_id}/training-recommendations/` and `PATCH /coach/athletes/{athlete_id}/training-recommendations/{recommendation_id}/` — read evidence-backed, rule-based training adjustments and record a coach decision. Decisions are stored for review and do not silently edit a program.
 - `POST /me/password/change/`, `POST /me/phone/request/`, `POST /me/phone/confirm/`
 - `GET /me/dashboard/`, `/me/courses/`, `/me/orders/`, `/me/notifications/`
@@ -42,7 +43,7 @@ Use an OS-secure mobile keychain or an equivalent server-side secret store.
 - `POST /courses/{id}/comments/` and `/replies/`
 - `GET /articles/`, `GET /articles/{slug}/`, `GET /search/`
 - `GET/POST /me/coach-requests/`
-- `GET /me/programs/` returns the active training-cycle phase, scheduled weekdays and saved session-duration estimates; its set prescriptions reflect deload weeks. `POST /me/programs/{id}/performance/`
+- `GET /me/programs/` returns the active training-cycle phase, scheduled weekdays and saved session-duration estimates; its set prescriptions reflect deload weeks. `POST /me/programs/{id}/performance/` applies the same pressure-type rules to `records[].value`: body-weight records use profile weight, combined loads include body weight, assisted loads are subtracted and clamped at zero, and `mode: "time"` values are seconds. A zero effective assisted load is valid.
 - `GET /cart/`, `POST /cart/items/{id}/`, `DELETE /cart/items/{id}/delete/`, `DELETE /cart/empty/`
 - `POST /orders/`, `POST /orders/{id}/discount/`, `POST /orders/{id}/payment/`
 - `GET /me/documents/{id}/download/`, `POST /me/documents/{id}/payment/`, `GET /episodes/{id}/video/`
@@ -51,12 +52,13 @@ Use an OS-secure mobile keychain or an equivalent server-side secret store.
 ## Coach and administrator endpoints
 
 Every endpoint in this section requires a bearer token. Administrator routes
-require `User.is_admin`; coach routes require the separate `User.is_coach`
-role. The two roles are independent and can be held together (the seeded owner
-account is both an administrator and a coach). An administrator can grant or
-revoke `is_coach` for any account other than their own, including other
-administrators. A coach can access an athlete only while `athlete.coach_id`
-points to that coach. Role selection in a client never grants server access.
+require `User.is_admin` and their configured domain permission; coach routes
+require the separate `User.is_coach` role and, for roster, health, training,
+and request actions, the matching coach capability. The two roles are
+independent and can be held together. `GET /me/capabilities/` returns the
+signed-in user's effective roles and permissions. A coach can access an athlete
+only while `athlete.coach_id` points to that coach. Role selection in a client
+never grants server access.
 
 - `GET /coach/athletes/` (supports `q`, `page`, `page_size`)
 - `GET /coach/athletes/{athlete_id}/analysis/` (accepts `start`/`end` Jalali dates)
@@ -85,7 +87,7 @@ points to that coach. Role selection in a client never grants server access.
 - `GET /admin/exercise-suggestions/` and `PATCH /admin/exercise-suggestions/{suggestion_id}/review/` with `{"action": "approve"|"reject", "reason": "..."}`
 - `GET /admin/analytics/overview/` — site-wide athlete/coach totals, measurement counts, pending review counts, per-coach athlete counts and financial analytics for successful course, workout-program and document payments. Optional `from_date` and `to_date` query parameters accept Jalali dates in `YYYY/MM/DD`; the default range is the latest 30 local calendar days. The `financial` object includes the selected period, summary totals, category breakdown, coach revenue shares, and a daily (or monthly for ranges over 90 days) time series.
 - `GET /admin/program-templates/` — list templates available to this administrator or enabled coach; supports `q`, `page` and `page_size`
-- `POST /admin/automatic-programming/` with `action: "preview"|"save"` and automatic-program inputs, including optional `athlete_goal` and accessible `template` IDs. Administrators may target any athlete; a coach must have automatic programming enabled and may target only their own active roster. Coach saves are always published and free.
+- `POST /admin/automatic-programming/` with `action: "preview"|"save"` and automatic-program inputs, including optional `athlete_goal` and accessible `template` IDs. Administrators need the training-program permission and may target any athlete; a coach needs the automatic-programming capability and may target only their own active roster. Coach saves are always published and free.
 - `GET/POST /admin/courses/`, `PATCH /admin/courses/{course_id}/`
 - `POST /admin/courses/{course_id}/seasons/`, `POST /admin/seasons/{season_id}/episodes/`
 - `GET /me/media/{media_id}/{image|video}/`
@@ -124,36 +126,47 @@ a numeric `id` can be marked read with `POST /me/notifications/{id}/read/`.
 shared goal catalog), `sessions_per_week`, `movements_per_session`, optional
 `athlete_goal` (the same shared key returned by
 `GET /me/training-preferences/`), accessible `template` ID,
-equipment/abnormality and movement-target fields, and `seed` for reproducible generation. It returns the
-generated program payload with algorithm version, adherence and recovery
-metadata, per-muscle weekly volume targets, warm-up prescriptions, previous
+equipment/abnormality and muscle-target fields (`target_muscles`,
+`muscle_counts_json`, and `session_muscle_targets_json` with `muscle` IDs), and
+`seed` for reproducible generation. `program_type` also accepts
+`push_leg_pull_leg` (four sessions) and `agonist_antagonist`. The optional
+Priority System fields are `priority_enabled`, root `priority_body_part` ID,
+`priority_sessions` (1–3), and `priority_movements` (1–5, no more than the
+session movement count); evenly spaced sessions are selected, with the 2-of-4
+and 3-of-6 schedules fixed to days 1/3 and 2/4/6. Per-exercise `training_method`
+is stored with the saved program item. A method-specific set/repetition/rest
+library is used when complete; otherwise the preview marks its normal-library
+fallback. Advanced methods without dedicated rules remain selectable and are
+saved as metadata for coach review. This replaces the former
+secondary-movement target contract. It returns the generated program payload
+with algorithm version, adherence and recovery metadata, weekly volume targets
+by main body-part category, warm-up prescriptions, previous
 performance, selection rationale and compatibility scores. A saved preview
 links approved coach decisions to that new program revision.
 Saved programs carry a revision; each logged session snapshots that revision and
 the targets that were active when it was performed.
 
-The `is_coach` field separates coach access from administrator access, but the
-two are not mutually exclusive: an administrator may also be a coach and use the
-coach roster. The website admin portal mirrors the API rules: the user hub can
-grant or revoke `is_coach` for any account other than the signed-in administrator
-(including other administrators), and neither role can be changed on the
-signed-in account itself. Existing users assigned as coaches are migrated to this role. The
-current account model has a single `is_admin` flag for full administrator
-access; a finer distinction between multiple administrator tiers is not
-represented in this project.
+The `is_admin` and `is_coach` fields remain independent, so one account may
+hold both roles. Administrator access is split into editable permission groups
+for users, coaches, health, training, the exercise library, content, analytics,
+and access management. Coach capabilities are configured through coach groups;
+their athlete queries remain limited to their assigned roster. Existing admins
+are migrated as full administrators to preserve their access, and existing
+coaches receive the base coach group. `/Mpannel/` is restricted to full admins;
+the account's admin portal and coach portal keep their existing URLs.
 
-Automatic programming is the exception to the admin-only route rule: a coach
-must have can_use_automatic_programming enabled and can generate only for
-their own active athletes. Coach-created automatic programs are always free
-and published. Recommendation decisions, templates, adherence, recovery and
-the athlete's exercise preferences are applied through the same generation
-service used by the web portal.
+Automatic programming requires the training-program permission for admins or
+the automatic-programming capability for coaches. The existing per-coach
+`can_use_automatic_programming` toggle remains supported during the transition.
+Coach-created automatic programs are always free and published. Recommendation
+decisions, templates, adherence, recovery and the athlete's exercise
+preferences are applied through the same generation service used by the web
+portal.
 Course publication uses a new `is_published` flag rather than the existing
 `is_compeleted` (course completion) flag. Unpublished courses disappear from
 public discovery; paid users retain course access, while new free enrollments
 are blocked. Private client media is served through authenticated, ownership-
 checked API routes with private cache headers.
-
 ## Security rules
 
 - API requests never authenticate from Django's browser session cookie.
@@ -184,6 +197,11 @@ use:
   `page`, and `page_size` (maximum 100).
 - `GET /library/exercises/{id}/` returns the complete exercise and media
   contract.
+- Exercise records include `sport_type`, `importance_factor` (1–5),
+  `suitable_abnormalities`, and `excluded_abnormalities`. Difficulty lookups are
+  ordered as مبتدی, مقدماتی, متوسط, پیشرفته, بسیار پیشرفته. Legacy exercises
+  whose difficulty or sport has not yet been reviewed return `null` for that
+  field; the automatic generator skips exercises with no difficulty.
 - `GET /library/corrective-exercises/` and
   `/library/corrective-exercises/{id}/` expose corrective exercises.
 - `GET /library/cardio-exercises/` and `/library/cardio-exercises/{id}/` expose
@@ -193,9 +211,17 @@ use:
 - Lookup tables are available through `/library/{lookup}/` and
   `/library/{lookup}/{id}/`, including `body-parts`, `movement-types`,
   `joint-types`, `power-types`, `difficulty-levels`, `equipment-types`,
-  `execution-equipment-types`, `secondary-movement-types`,
+  `execution-equipment-types`,
   `abnormality-types`, `pressure-types`, `sport-types`, `goals`, `set-types`,
   `repetition-types`, and `rest-types`.
+  Body-part lookup items include `parent_id` and a nullable `parent` object;
+  exercise records include `body_part_needs_review` for legacy categories that
+  still need a coach to choose the correct leaf category.
+  The admin taxonomy groups chest (lower/mid/upper), shoulders (front/side/rear
+  deltoid), legs (quadriceps/hamstrings/inner/outer thigh), glutes, calves,
+  arms, upper back, lower back and abdomen under main categories. Each exercise
+  uses a leaf category; uncertain legacy assignments are flagged and omitted
+  from automatic exercise selection until reviewed.
 
 Goal records expose a canonical `key`; set, repetition and rest records expose
 the same value as both `goal` and `goal_key`.

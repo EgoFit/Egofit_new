@@ -17,7 +17,6 @@ from account.models import (
     Exercise,
     ExerciseAbnormalityType,
     ExerciseBodyPart,
-    ExerciseSecondaryMovementType,
     Muscle,
 )
 from home.models import ArticleBlogModel, Episode, SeriesModel
@@ -121,17 +120,16 @@ class WorkoutBodybuildingView(TemplateView):
         context["page_description"] = _("حرکت‌های بدنسازی را بر اساس عضله و بخش بدن پیدا کنید.")
         context["page_kind"] = "exercises"
         category_names = [
-            "سینه", "بخش بالایی پشت", "بخش پایینی پشت", "شانه", "جلو بازو",
-            "پشت بازو", "پا", "ساق", "سرینی", "ساعد",
+            "سینه", "سرشانه", "بخش پا", "سرینی", "ساق", "بازو",
+            "بخش بالایی پشت", "بخش پایینی پشت", "شکم",
         ]
         category_order = Case(
             *[When(name=name, then=index) for index, name in enumerate(category_names)],
             output_field=IntegerField(),
         )
-        context["workout_categories"] = ExerciseSecondaryMovementType.objects.filter(
+        context["workout_categories"] = ExerciseBodyPart.objects.filter(
             name__in=category_names,
-        ).exclude(
-            name__in=["بالاتنه", "بالا تنه", "پایین‌تنه", "پایین تنه"],
+            parent__isnull=True,
         ).filter(
             Q(name__icontains=query) | Q(name_en__icontains=query) if query else Q()
         ).order_by(category_order)
@@ -203,9 +201,9 @@ class WorkoutCategoryView(TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        category = get_object_or_404(ExerciseSecondaryMovementType, pk=kwargs["pk"])
+        category = get_object_or_404(ExerciseBodyPart, pk=kwargs["pk"])
         query = (self.request.GET.get("q") or "").strip()
-        exercises = Exercise.objects.filter(secondary_movement_type=category).select_related(
+        exercises = Exercise.objects.filter(body_part=category).select_related(
             "primary_muscle", "secondary_muscle", "movement_type", "joint_type",
             "difficulty_level", "equipment_type"
         )

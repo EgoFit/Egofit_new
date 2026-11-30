@@ -80,7 +80,14 @@ def filters(request):
                 for item in get_muscle_queryset().annotate(exercise_count_value=Count("primary_exercises"))
             ],
             "lookups": {
-                key: [serialize_lookup(item) for item in model.objects.all().order_by("pk")]
+                key: [
+                    serialize_lookup(item)
+                    for item in (
+                        model.objects.all().order_by("sort_order", "pk")
+                        if key == "difficulty-levels"
+                        else model.objects.all().order_by("pk")
+                    )
+                ]
                 for key, model in LOOKUP_MODELS.items()
             },
         }

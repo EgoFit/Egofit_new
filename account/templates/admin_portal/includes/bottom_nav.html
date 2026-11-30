@@ -6,6 +6,18 @@
         </span>
         <span class="admin-bottom-nav__label">{% if is_coach_only %}{% trans 'شاگردان' %}{% else %}{% trans 'پنل ادمین' %}{% endif %}</span>
     </a>
+    {% if is_coach_only and request.user.is_admin and perms.account.access_admin_portal %}
+    <a href="{% url 'register:admin_notifications' %}" class="admin-bottom-nav__item">
+        <span class="admin-bottom-nav__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.8"/><path d="M16 16L20 20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+        <span class="admin-bottom-nav__label">{% trans 'پنل ادمین' %}</span>
+    </a>
+    {% endif %}
+    {% if request.user.is_coach and not is_coach_only %}
+    <a href="{% url 'register:coach_dashboard' %}" class="admin-bottom-nav__item">
+        <span class="admin-bottom-nav__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M4 12.5L12 5L20 12.5M6.5 11V19H17.5V11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="admin-bottom-nav__label">{% trans 'پنل مربی' %}</span>
+    </a>
+    {% endif %}
     {% if is_coach_only %}
     <details class="admin-bottom-nav__group">
         <summary class="admin-bottom-nav__item admin-bottom-nav__group-toggle {% if active_section == 'coach_dashboard' or active_section == 'coach_analysis' or active_section == 'coach_profile' or active_section == 'coach_blog' or active_section == 'coach_suggestions' or active_section == 'recommendations' or active_section == 'automatic' %}is-active{% endif %}" aria-controls="coach-nav-menu">
@@ -27,7 +39,7 @@
                 </a>
             </li>
             <li>
-                {% if request.user.can_use_automatic_programming %}
+                {% if request.user.can_access_automatic_programming %}
                 <a href="{% url 'register:admin_automatic_programming' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'automatic' %}is-active{% endif %}">
                     <span>{% trans 'برنامه‌ریزی خودکار' %}</span>
                 </a>
@@ -135,6 +147,12 @@
             <li><a href="{% url 'register:admin_password_change' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'settings' %}is-active{% endif %}"><span>{% trans 'تغییر رمز عبور' %}</span></a></li>
         </ul>
     </details>
+    {% endif %}
+    {% if request.user.is_superuser %}
+    <a href="{% url 'register:admin_access_groups' %}" class="admin-bottom-nav__item {% if active_section == 'access' %}is-active{% endif %}">
+        <span class="admin-bottom-nav__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5L19 6.5V11.5C19 15.5 16.2 18.8 12 20.5C7.8 18.8 5 15.5 5 11.5V6.5L12 3.5Z" stroke="currentColor" stroke-width="1.8"/><path d="M9 12L11 14L15.5 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span class="admin-bottom-nav__label">{% trans 'دسترسی‌ها' %}</span>
+    </a>
     {% endif %}
     <a href="{% url 'register:logout' %}" class="admin-bottom-nav__item">
         <span class="admin-bottom-nav__icon" aria-hidden="true">

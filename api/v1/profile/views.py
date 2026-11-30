@@ -35,6 +35,39 @@ def me(request):
         request.user.save(update_fields=update_fields)
     return ok({"user": _serialize_user(request, request.user)})
 
+
+@api_endpoint
+@api_methods("GET")
+@api_auth_required
+def capabilities(request):
+    """Return the authenticated user's effective portal roles and access."""
+    from account.access_control import (
+        ADMIN_PERMISSION_CODENAMES,
+        COACH_PERMISSION_CODENAMES,
+        has_admin_permission,
+        has_coach_capability,
+    )
+
+    user = request.user
+    return ok(
+        {
+            "roles": {
+                "admin": bool(user.is_admin),
+                "coach": bool(user.is_coach),
+                "athlete": not user.is_admin and not user.is_coach,
+                "full_admin": bool(user.is_admin and user.is_superuser),
+            },
+            "admin_permissions": {
+                codename: has_admin_permission(user, codename)
+                for codename in ADMIN_PERMISSION_CODENAMES
+            },
+            "coach_capabilities": {
+                codename: has_coach_capability(user, codename)
+                for codename in COACH_PERMISSION_CODENAMES
+            },
+        }
+    )
+
 @api_endpoint
 @api_methods("PATCH")
 @api_auth_required
@@ -114,12 +147,23 @@ def training_preferences(request):
                 "target_date": profile.target_date.isoformat() if profile and profile.target_date else None,
                 "sessions_per_week": profile.sessions_per_week if profile else None,
                 "experience_years": profile.experience_years if profile else None,
+                "experience_months": profile.experience_months if profile else None,
                 "session_duration_minutes": profile.session_duration_minutes if profile else None,
                 "preferred_days": profile.preferred_days if profile else [],
                 "available_equipment": equipment,
             }
         })
     data = request_data(request)
+    has_legacy_experience = "experience_years" in data
+    legacy_experience_years = data.pop("experience_years", None)
+    if has_legacy_experience and "experience_months" not in data:
+        if legacy_experience_years in (None, ""):
+            data["experience_months"] = ""
+        else:
+            try:
+                data["experience_months"] = int(legacy_experience_years) * 12
+            except (TypeError, ValueError):
+                data["experience_months"] = legacy_experience_years
     if "primary_goal" in data:
         if not isinstance(data["primary_goal"], str):
             raise ValidationError({"primary_goal": "primary_goal must be a goal key."})
@@ -136,6 +180,7 @@ def training_preferences(request):
             "target_date": profile.target_date.isoformat() if profile.target_date else "",
             "sessions_per_week": profile.sessions_per_week,
             "experience_years": profile.experience_years,
+            "experience_months": profile.experience_months,
             "session_duration_minutes": profile.session_duration_minutes,
             "preferred_days": profile.preferred_days,
             "available_equipment": list(profile.available_equipment.values_list("pk", flat=True)),
@@ -158,6 +203,7 @@ def training_preferences(request):
             "target_date": profile.target_date.isoformat() if profile.target_date else None,
             "sessions_per_week": profile.sessions_per_week,
             "experience_years": profile.experience_years,
+            "experience_months": profile.experience_months,
             "session_duration_minutes": profile.session_duration_minutes,
             "preferred_days": profile.preferred_days or [],
             "available_equipment": list(profile.available_equipment.order_by("name").values("id", "name")),
@@ -494,7 +540,12 @@ def program_performance(request, pk):
         for entry in records:
             if not isinstance(entry, dict):
                 raise ValidationError({"records": "Each record must be an object."})
-            item = get_object_or_404(WorkoutProgramExercise.objects.select_related("exercise", "superset_exercise", "third_exercise", "day"), pk=entry.get("program_exercise_id"), day__program=program)
+            item = get_object_or_404(WorkoutProgramExercise.objects.select_related(
+                "exercise__pressure_type",
+                "superset_exercise__pressure_type",
+                "third_exercise__pressure_type",
+                "day",
+            ), pk=entry.get("program_exercise_id"), day__program=program)
             if day is not None and item.day_id != day.pk:
                 raise ValidationError({"program_exercise_id": "The exercise does not belong to day_id."})
             exercise_id = parse_int(entry.get("exercise_id"), field="exercise_id")
@@ -510,19 +561,75 @@ def program_performance(request, pk):
             try:
                 value = Decimal(str(entry.get("value")))
             except (InvalidOperation, TypeError, ValueError):
-                raise ValidationError({"value": "value must be a positive number."})
-            if value <= 0 or value > Decimal("999999.99"):
+                raise ValidationError({"value": "value must be a non-negative number."})
+            if not value.is_finite() or value < 0 or value > Decimal("999999.99"):
                 raise ValidationError({"value": "value must be between 0 and 999999.99."})
-            record, created = WorkoutPerformanceRecord.objects.select_for_update().get_or_create(
-                user=request.user, exercise_id=exercise_id, repetitions=repetitions, mode=mode, set_number=set_number,
-                recorded_on=timezone.localdate(),
-                defaults={"program": program, "program_exercise": item, "value": value},
+            movement = next(
+                exercise
+                for exercise in (item.exercise, item.superset_exercise, item.third_exercise)
+                if exercise is not None and exercise.pk == exercise_id
             )
-            if not created and value > record.value:
-                record.value = value
-                record.program = program
-                record.program_exercise = item
-                record.save(update_fields=["value", "program", "program_exercise", "updated_at"])
+            from account.services.exercise_pressure_service import ExercisePressureService
+
+            pressure_kind = ExercisePressureService.kind(movement)
+            if mode == WorkoutPerformanceRecord.Mode.TIME:
+                if not ExercisePressureService.includes_time(movement):
+                    raise ValidationError({"mode": "This movement does not record duration."})
+                if value <= 0:
+                    raise ValidationError({"value": "time values must be greater than zero seconds."})
+            elif pressure_kind == ExercisePressureService.TIME:
+                raise ValidationError({"mode": "This movement records duration in seconds."})
+            elif pressure_kind == ExercisePressureService.ASSISTED:
+                if mode != WorkoutPerformanceRecord.Mode.WEIGHT:
+                    raise ValidationError({"mode": "Assisted movements record the entered assistance as weight."})
+                body_weight = request.user.weight_kg
+                if body_weight is None or body_weight <= 0:
+                    raise ValidationError({"value": "Record your body weight before logging an assisted movement."})
+                value = ExercisePressureService.effective_load(movement, value, body_weight)
+                mode = WorkoutPerformanceRecord.Mode.WEIGHT
+            elif pressure_kind == ExercisePressureService.BODYWEIGHT:
+                if mode not in {WorkoutPerformanceRecord.Mode.WEIGHT, WorkoutPerformanceRecord.Mode.BODY_WEIGHT}:
+                    raise ValidationError({"mode": "This movement records body weight."})
+                body_weight = request.user.weight_kg
+                if body_weight is None or body_weight <= 0:
+                    raise ValidationError({"value": "Record your body weight before logging this movement."})
+                value = body_weight
+                mode = WorkoutPerformanceRecord.Mode.BODY_WEIGHT
+            elif (
+                pressure_kind == ExercisePressureService.BODYWEIGHT_PLUS_LOAD
+                and mode == WorkoutPerformanceRecord.Mode.WEIGHT
+            ):
+                body_weight = request.user.weight_kg
+                if body_weight is None or body_weight <= 0:
+                    raise ValidationError({"value": "Record your body weight before logging this movement."})
+                value = ExercisePressureService.effective_load(movement, value, body_weight)
+            elif mode != WorkoutPerformanceRecord.Mode.WEIGHT:
+                raise ValidationError({"mode": "This movement records external weight."})
+            if value < 0 or (value == 0 and pressure_kind != ExercisePressureService.ASSISTED):
+                raise ValidationError({"value": "value must be greater than zero."})
+            record_values = [(mode, value)]
+            if (
+                mode == WorkoutPerformanceRecord.Mode.TIME
+                and pressure_kind == ExercisePressureService.BODYWEIGHT
+            ):
+                body_weight = request.user.weight_kg
+                if body_weight is None or body_weight <= 0:
+                    raise ValidationError({"value": "Record your body weight before logging this movement."})
+                record_values.append((WorkoutPerformanceRecord.Mode.BODY_WEIGHT, body_weight))
+            for record_mode, record_value in record_values:
+                record, created = WorkoutPerformanceRecord.objects.select_for_update().get_or_create(
+                    user=request.user, exercise_id=exercise_id, repetitions=repetitions, mode=record_mode, set_number=set_number,
+                    recorded_on=timezone.localdate(),
+                    defaults={"program": program, "program_exercise": item, "value": record_value},
+                )
+                if not created and (
+                    pressure_kind == ExercisePressureService.ASSISTED
+                    or record_value > record.value
+                ):
+                    record.value = record_value
+                    record.program = program
+                    record.program_exercise = item
+                    record.save(update_fields=["value", "program", "program_exercise", "updated_at"])
             saved += 1
         if "difficulty" in data:
             difficulty = parse_int(data.get("difficulty"), field="difficulty")

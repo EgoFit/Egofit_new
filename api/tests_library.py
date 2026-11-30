@@ -12,7 +12,6 @@ from account.models import (
     ExerciseMovementType,
     ExercisePowerType,
     ExercisePressureType,
-    ExerciseSecondaryMovementType,
     Muscle,
 )
 from api.tests_shared import ApiTestCase
@@ -22,14 +21,16 @@ class LibraryApiTests(ApiTestCase):
     def setUp(self):
         super().setUp()
         self.muscle = Muscle.objects.create(name="API سینه", name_en="API Chest")
-        self.body_part = ExerciseBodyPart.objects.create(name="API بالاتنه", name_en="API Upper body")
+        self.body_part_root = ExerciseBodyPart.objects.create(name="API بالاتنه", name_en="API Upper body")
+        self.body_part = ExerciseBodyPart.objects.create(
+            name="API سینه", name_en="API Chest", parent=self.body_part_root
+        )
         self.movement_type = ExerciseMovementType.objects.create(name="API هل دادن", name_en="API Push")
         self.joint_type = ExerciseJointType.objects.create(name="API چندمفصلی", name_en="API Multi-joint")
         self.power_type = ExercisePowerType.objects.create(name="API قدرتی", name_en="API Strength")
         self.difficulty = ExerciseDifficultyLevel.objects.create(name="API متوسط", name_en="API Intermediate")
         self.equipment = ExerciseEquipmentType.objects.create(name="API هالتر", name_en="API Barbell")
         self.execution_equipment = ExerciseExecutionEquipmentType.objects.create(name="API هالتر آزاد", name_en="API Free barbell")
-        self.secondary_movement = ExerciseSecondaryMovementType.objects.create(name="API سینه", name_en="API Chest")
         self.abnormality = ExerciseAbnormalityType.objects.create(name="API گرد پشتی", name_en="API Kyphosis")
         self.pressure = ExercisePressureType.objects.create(name="API وزنه", name_en="API Weight")
         self.exercise = Exercise.objects.create(
@@ -43,7 +44,6 @@ class LibraryApiTests(ApiTestCase):
             difficulty_level=self.difficulty,
             equipment_type=self.equipment,
             execution_equipment_type=self.execution_equipment,
-            secondary_movement_type=self.secondary_movement,
             pressure_type=self.pressure,
             description="حرکت پایه API سینه",
         )
@@ -82,6 +82,7 @@ class LibraryApiTests(ApiTestCase):
         self.assertEqual(payload["pagination"]["total"], 1)
         self.assertEqual(payload["items"][0]["id"], self.exercise.pk)
         self.assertEqual(payload["items"][0]["primary_muscle"]["id"], self.muscle.pk)
+        self.assertEqual(payload["items"][0]["body_part"]["id"], self.body_part.pk)
 
     def test_exercise_detail_and_corrective_detail_include_media_contract(self):
         exercise = self.client.get(
@@ -104,7 +105,7 @@ class LibraryApiTests(ApiTestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["data"]["items"][0]["id"], self.body_part.pk)
+        self.assertEqual(response.json()["data"]["items"][0]["id"], self.body_part_root.pk)
 
         set_types = self.client.get(
             reverse("api:library:lookup_list", kwargs={"lookup": "set-types"}),

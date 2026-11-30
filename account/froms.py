@@ -521,7 +521,7 @@ class AthleteTrainingProfileForm(forms.ModelForm):
             "primary_goal",
             "target_date",
             "sessions_per_week",
-            "experience_years",
+            "experience_months",
             "session_duration_minutes",
             "preferred_days",
             "available_equipment",
@@ -530,7 +530,7 @@ class AthleteTrainingProfileForm(forms.ModelForm):
             "primary_goal": forms.Select(attrs={"class": INPUT_CLASS}),
             "target_date": forms.DateInput(attrs={"class": INPUT_CLASS, "type": "date", "dir": "ltr"}),
             "sessions_per_week": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 7, "step": 1}),
-            "experience_years": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 100, "step": 1}),
+            "experience_months": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 1200, "step": 1}),
             "session_duration_minutes": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 15, "max": 180, "step": 5, "inputmode": "numeric", "dir": "ltr"}),
         }
 
@@ -545,6 +545,16 @@ class AthleteTrainingProfileForm(forms.ModelForm):
         )
         self.fields["available_equipment"].queryset = ExerciseEquipmentType.objects.order_by("name")
         self.fields["preferred_days"].initial = self.instance.preferred_days or []
+        self.fields["experience_months"].label = _("سابقه تمرین، ماه")
+
+    def save(self, commit=True):
+        profile = super().save(commit=False)
+        months = self.cleaned_data.get("experience_months")
+        profile.experience_years = months // 12 if months is not None else None
+        if commit:
+            profile.save()
+            self.save_m2m()
+        return profile
 
     def clean_primary_goal(self):
         return ExerciseGoalService.canonical_key(self.cleaned_data["primary_goal"])

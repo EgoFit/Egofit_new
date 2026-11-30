@@ -9,5 +9,6 @@ class AccountConfig(AppConfig):
         from account.image_signals import connect_account_image_optimizer
 
         connect_account_image_optimizer()
+        from account import access_signals  # noqa: F401
 
 

@@ -18,6 +18,7 @@ from django.views.generic import TemplateView
 from account.models import (
     CorrectiveExercise,
     Exercise,
+    TrainingAdjustmentRecommendation,
     WorkoutPerformanceRecord,
     WorkoutBestRecord,
     WorkoutProgram,
@@ -26,12 +27,15 @@ from account.models import (
     WorkoutProgramExercise,
     WorkoutProgramFeedback,
     WorkoutProgramPayment,
+    WorkoutSetResult,
 )
 from account.portal_mixins import UserPortalRequiredMixin
+from account.services.exercise_pressure_service import ExercisePressureService
 from account.services.gym_program_pdf import build_program_pdf
 from account.services.gym_program_service import GymProgramService
 from account.services.training_data_service import TrainingDataService
 from account.services.training_periodization_service import TrainingPeriodizationService
+from account.services.training_recommendation_review_service import TrainingRecommendationReviewService
 from account.utils import normalize_digits
 from account.view_mixins import AccountPageMixin
 
@@ -305,6 +309,33 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                 exercise_id__in=exercise_ids,
             )
         }
+        approved_loads = {}
+        for recommendation in TrainingAdjustmentRecommendation.objects.filter(
+            user=program.user,
+            exercise_id__in=exercise_ids,
+            status__in=TrainingRecommendationReviewService.APPROVED_STATUSES,
+            reviewed_load_kg__isnull=False,
+        ).exclude(reviewed_load_kg__lte=0).order_by("-reviewed_at", "-pk"):
+            approved_loads.setdefault(
+                (recommendation.exercise_id, recommendation.slot),
+                recommendation.reviewed_load_kg,
+            )
+        last_records = {}
+        for result in WorkoutSetResult.objects.filter(
+            session__user=program.user,
+            exercise_id__in=exercise_ids,
+            completed=True,
+        ).select_related("session").order_by("-session__started_at", "-session__pk", "pk"):
+            entry = last_records.setdefault(
+                (result.exercise_id, result.slot),
+                {"load": None, "duration": None, "body_weight": None, "at": result.session.started_at},
+            )
+            if entry["load"] is None and result.actual_load_kg is not None:
+                entry["load"] = result.actual_load_kg
+            if entry["duration"] is None and result.duration_seconds is not None:
+                entry["duration"] = result.duration_seconds
+            if entry["body_weight"] is None and result.body_weight_kg is not None:
+                entry["body_weight"] = result.body_weight_kg
         for day in days:
             rows = []
             for item in day.items.all():
@@ -340,6 +371,13 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                 for slot, exercise, sets, reps, rest, label in movement_slots:
                     if exercise is None:
                         continue
+                    record_context = ProfileWorkoutProgramsView._movement_record_context(
+                        program.user,
+                        exercise,
+                        slot,
+                        approved_loads=approved_loads,
+                        last_records=last_records,
+                    )
                     rows.append(
                         {
                             "item": item,
@@ -355,29 +393,79 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                             "set_count": gym_program_service.parse_set_count(sets),
                             "set_numbers": range(1, gym_program_service.parse_set_count(sets) + 1),
                             "session_prefix": f"session_{item.pk}_{slot}",
-                            "default_load_kg": (
-                                program.user.weight_kg
-                                if not (slot == "main" and item.cardio_exercise_id)
-                                and ProfileWorkoutProgramsView._uses_bodyweight_pressure(exercise)
-                                else None
-                            ),
+                            **record_context,
                         }
                     )
             day.workout_rows = rows
 
     @staticmethod
-    def _uses_bodyweight_pressure(exercise):
-        pressure_type = getattr(exercise, "pressure_type", None)
-        if pressure_type is None:
-            return False
-        name = re.sub(r"\s+", "", str(pressure_type.name or "").casefold()).replace("／", "/")
-        return name in {
-            "زمان",
-            "وزنبدن",
-            "وزنبدن/زمان",
-            "time",
-            "bodyweight",
-            "bodyweight/time",
+    def _movement_record_context(user, exercise, slot, *, approved_loads, last_records):
+        """Pressure-aware inputs and the history shown beside them."""
+        kind = ExercisePressureService.kind(exercise)
+        time_based = ExercisePressureService.includes_time(exercise)
+        has_body_weight = ExercisePressureService.uses_body_weight(kind)
+        has_external_load = (
+            ExercisePressureService.includes_external_load(exercise)
+            or kind == ExercisePressureService.LOAD
+        )
+        last_entry = last_records.get((exercise.pk, slot)) or {}
+        has_load_record = has_external_load or has_body_weight
+        coach_record = approved_loads.get((exercise.pk, slot)) if has_load_record else None
+        last_record = last_entry.get("load")
+        last_duration = last_entry.get("duration") if time_based else None
+        record_label = _("رکورد (کیلوگرم)")
+        record_hint = ""
+        effective_default = coach_record if coach_record is not None else last_record
+        record_default = effective_default
+        current_body_weight = user.weight_kg
+        default_body_weight = (
+            current_body_weight
+            if coach_record is not None
+            else last_entry.get("body_weight") or current_body_weight
+        )
+        if kind == ExercisePressureService.BODYWEIGHT_PLUS_LOAD and effective_default is not None:
+            record_default = max(effective_default - (default_body_weight or 0), 0)
+        elif kind == ExercisePressureService.ASSISTED and effective_default is not None:
+            record_default = max((default_body_weight or 0) - effective_default, 0)
+        if time_based and not has_external_load and not has_body_weight:
+            record_label = _("رکورد (ثانیه)")
+            record_hint = _("رکورد این حرکت بر حسب ثانیه ثبت می‌شود.")
+            record_default = last_duration
+        elif kind == ExercisePressureService.BODYWEIGHT:
+            record_label = _("رکورد (کیلوگرم)")
+            record_hint = _("وزن بدن شما به‌عنوان رکورد این حرکت ثبت می‌شود.")
+            record_default = current_body_weight
+        elif kind == ExercisePressureService.BODYWEIGHT_PLUS_LOAD:
+            record_label = _("وزنه اضافه (کیلوگرم)")
+            record_hint = _("وزنه واردشده به وزن بدن شما اضافه و به‌عنوان رکورد ثبت می‌شود.")
+        elif kind == ExercisePressureService.ASSISTED:
+            record_label = _("وزنه کمکی (کیلوگرم)")
+            record_hint = _("وزنه کمکی از وزن بدن شما کم می‌شود و به‌عنوان رکورد ثبت می‌گردد.")
+        if time_based and (has_external_load or has_body_weight):
+            record_hint = " ".join(
+                str(value)
+                for value in (
+                    record_hint,
+                    _("مدت اجرا نیز جداگانه بر حسب ثانیه ثبت می‌شود."),
+                )
+                if value
+            )
+        return {
+            "record_kind": kind,
+            "record_label": record_label,
+            "record_hint": record_hint,
+            "record_unit": _("کیلوگرم"),
+            "record_input": "actual_load_kg",
+            "record_default": record_default,
+            "coach_record": coach_record,
+            "last_record": last_record,
+            "last_duration": last_duration,
+            "duration_default": last_duration,
+            "has_body_weight": has_body_weight,
+            "has_external_load": has_external_load,
+            "uses_seconds": time_based,
+            "current_body_weight": current_body_weight,
+            "last_record_at": last_entry.get("at"),
         }
 
     @staticmethod

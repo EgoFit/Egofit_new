@@ -67,12 +67,14 @@ from home.models import ArticleBlogModel, Comment, CommentSectionModel, Reply
 from home.forms import CoachBlogPostForm
 from home.services.content_service import invalidate_blog_caches
 from account.portal_mixins import (
+    CoachPortalRequiredMixin,
     AdminRequiredMixin,
     StaffRequiredMixin,
     coach_roster_queryset,
     is_coach_only,
     staff_portal_role,
 )
+from account.access_control import has_admin_permission, has_coach_capability
 from account.selectors.user_selector import UserSelector
 from account.services.admin_portal_service import AdminPortalService
 from account.services.admin_financial_analytics_service import AdminFinancialAnalyticsService
@@ -100,6 +102,7 @@ USER_LIST_SORT_OPTIONS = {
 
 class AdminPageMixin(AdminRequiredMixin):
     active_section = "search"
+    admin_permission_required = "access_admin_portal"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -117,12 +120,14 @@ class StaffPageMixin(StaffRequiredMixin):
     """
 
     active_section = "search"
+    admin_permission_required = "access_admin_portal"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context.setdefault("active_section", self.active_section)
-        context["portal_role"] = staff_portal_role(self.request.user)
-        context["is_coach_only"] = is_coach_only(self.request.user)
+        coach_mode = getattr(self.request, "portal_access_mode", None) == "coach"
+        context["portal_role"] = "coach" if coach_mode else staff_portal_role(self.request.user)
+        context["is_coach_only"] = coach_mode or is_coach_only(self.request.user)
         return context
 
 
@@ -133,8 +138,21 @@ class StaffUserMixin(StaffPageMixin):
     administrator keeps unrestricted access.
     """
 
+    admin_permission_required = "manage_users"
+    coach_capability_required = "coach_view_assigned_athletes"
+    allow_coach_fallback = True
+
     def dispatch(self, request, *args, **kwargs):
-        if is_coach_only(request.user):
+        coach_mode = is_coach_only(request.user)
+        if request.user.is_admin and request.user.is_coach and not has_admin_permission(
+            request.user, self.admin_permission_required
+        ):
+            coach_mode = bool(
+                self.allow_coach_fallback
+                and has_coach_capability(request.user, self.coach_capability_required)
+            )
+        if coach_mode:
+            request.portal_access_mode = "coach"
             self.target_user = get_object_or_404(
                 User,
                 pk=kwargs["user_id"],
@@ -154,14 +172,35 @@ class StaffUserMixin(StaffPageMixin):
 
 
 class AdminSearchView(StaffPageMixin, TemplateView):
+    coach_capability_required = "coach_view_assigned_athletes"
+    allow_coach_fallback = True
     template_name = "admin_portal/search.html"
     active_section = "search"
+
+    def dispatch(self, request, *args, **kwargs):
+        if (
+            request.user.is_authenticated
+            and request.user.is_admin
+            and request.user.is_coach
+            and not has_admin_permission(request.user, "manage_users")
+            and has_coach_capability(request.user, "coach_view_assigned_athletes")
+        ):
+            request.portal_access_mode = "coach"
+        return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         query = (self.request.GET.get("query") or "").strip()
         form = AdminUserSearchForm(initial={"query": query})
-        if is_coach_only(self.request.user):
+        context.update(
+            {
+                "can_manage_users": has_admin_permission(self.request.user, "manage_users"),
+                "can_manage_coaches": has_admin_permission(self.request.user, "manage_coaches"),
+                "can_manage_health_records": has_admin_permission(self.request.user, "manage_health_records"),
+                "can_manage_access_groups": has_admin_permission(self.request.user, "manage_access_groups"),
+            }
+        )
+        if getattr(self.request, "portal_access_mode", None) == "coach":
             roster = coach_roster_queryset(self.request.user).select_related("coach")
             if query:
                 roster = UserSelector.search_clients(roster, query)
@@ -175,32 +214,63 @@ class AdminSearchView(StaffPageMixin, TemplateView):
                 }
             )
             return context
-        results = admin_portal_service.search_users(query=query) if query else []
-        context.update(admin_portal_service.get_dashboard_context())
+        can_manage_users = context["can_manage_users"]
+        if can_manage_users:
+            results = admin_portal_service.search_users(query=query) if query else []
+            context.update(admin_portal_service.get_dashboard_context())
+            if not context["can_manage_coaches"]:
+                context.update(
+                    {
+                        "pending_coach_requests": [],
+                        "pending_coach_requests_count": 0,
+                        "unread_coach_requests_count": 0,
+                    }
+                )
+        else:
+            results = []
+            context.update(
+                {
+                    "total_users": None,
+                    "completed_profiles_count": None,
+                    "admin_users": [],
+                    "admin_users_count": 0,
+                    "pending_coach_requests": [],
+                    "pending_coach_requests_count": 0,
+                    "unread_coach_requests_count": 0,
+                    "birthday_users": [],
+                }
+            )
         context.update(
             {
                 "form": form,
                 "search_query": query,
                 "search_results": results,
-                "has_searched": bool(query),
+                "has_searched": bool(query and can_manage_users),
             }
         )
-        context.update(
-            {
-                "health_alerts": health_alert_service.get_alerts(self.request.user),
-                "health_alert_push_enabled": bool(
-                    settings.WEBPUSH_VAPID_PUBLIC_KEY and settings.WEBPUSH_VAPID_PRIVATE_KEY
-                ),
-                "health_alert_vapid_public_key": settings.WEBPUSH_VAPID_PUBLIC_KEY,
-                "health_alert_push_subscribed": MoodReminderSubscription.objects.filter(
-                    user=self.request.user
-                ).exists(),
-            }
+        context["health_alerts"] = (
+            health_alert_service.get_alerts(self.request.user)
+            if context["can_manage_health_records"]
+            else []
+        )
+        context["health_alert_push_enabled"] = bool(
+            context["can_manage_health_records"]
+            and settings.WEBPUSH_VAPID_PUBLIC_KEY
+            and settings.WEBPUSH_VAPID_PRIVATE_KEY
+        )
+        context["health_alert_vapid_public_key"] = (
+            settings.WEBPUSH_VAPID_PUBLIC_KEY if context["can_manage_health_records"] else ""
+        )
+        context["health_alert_push_subscribed"] = (
+            MoodReminderSubscription.objects.filter(user=self.request.user).exists()
+            if context["can_manage_health_records"]
+            else False
         )
         return context
 
 
 class AdminUserListView(AdminPageMixin, ListView):
+    admin_permission_required = "manage_users"
     model = User
     template_name = "admin_portal/user_list.html"
     context_object_name = "clients"
@@ -228,6 +298,7 @@ class AdminUserListView(AdminPageMixin, ListView):
 
 
 class AdminUserCreateView(AdminPageMixin, View):
+    admin_permission_required = "manage_users"
     template_name = "admin_portal/user_create.html"
     active_section = "clients"
 
@@ -251,6 +322,7 @@ class AdminUserCreateView(AdminPageMixin, View):
 
 
 class AdminUserDeleteView(AdminRequiredMixin, View):
+    admin_permission_required = "manage_users"
     def post(self, request, user_id):
         target = get_object_or_404(User, pk=user_id, is_admin=False)
         success, error = admin_portal_service.delete_user(target)
@@ -284,18 +356,67 @@ class AdminUserHubView(StaffUserMixin, TemplateView):
                 workout_record_query=self.request.GET.get("exercise"),
             )
         )
-        recommendation_service = TrainingRecommendationReviewService()
-        context["training_recommendation_pending_count"] = recommendation_service.pending_group_queryset(
-            self.request.user
-        ).filter(user=self.target_user).count()
-        recommendations = self.target_user.training_adjustment_recommendations
-        context["training_recommendation_history_count"] = recommendations.exclude(
-            status=TrainingAdjustmentRecommendation.Status.PENDING
-        ).count()
+        actor = self.request.user
+        coach_mode = getattr(self.request, "portal_access_mode", None) == "coach"
+        can_view_health_records = has_coach_capability(
+            actor, "coach_view_health_records"
+        ) if coach_mode else has_admin_permission(actor, "manage_health_records")
+        can_manage_programs = has_coach_capability(
+            actor, "coach_manage_programs"
+        ) if coach_mode else has_admin_permission(actor, "manage_training_programs")
+        can_manage_coach_requests = has_coach_capability(
+            actor, "coach_manage_athlete_requests"
+        ) if coach_mode else has_admin_permission(actor, "manage_coaches")
+        context.update(
+            {
+                "can_view_health_records": can_view_health_records,
+                "can_manage_health_records": has_admin_permission(actor, "manage_health_records"),
+                "can_manage_programs": can_manage_programs,
+                "can_manage_access_groups": (
+                    not coach_mode and has_admin_permission(actor, "manage_access_groups")
+                ),
+                "can_view_user_files": (
+                    has_coach_capability(actor, "coach_view_health_records")
+                    if coach_mode
+                    else has_admin_permission(actor, "manage_users")
+                ),
+                "can_upload_user_files": (
+                    has_coach_capability(actor, "coach_manage_programs")
+                    if coach_mode
+                    else has_admin_permission(actor, "manage_users")
+                ),
+                "can_manage_coach_requests": can_manage_coach_requests,
+            }
+        )
+        if not can_view_health_records:
+            context["latest_circumference"] = None
+            context["latest_caliper"] = None
+        if not context["can_view_user_files"]:
+            context["latest_media"] = []
+            context["latest_documents"] = []
+        if not can_manage_coach_requests:
+            context["coach_requests"] = []
+            context["unread_coach_requests_count"] = 0
+        if can_manage_programs:
+            recommendation_service = TrainingRecommendationReviewService()
+            context["training_recommendation_pending_count"] = recommendation_service.pending_group_queryset(
+                actor,
+                coach_scope=coach_mode,
+            ).filter(user=self.target_user).count()
+            recommendations = self.target_user.training_adjustment_recommendations
+            context["training_recommendation_history_count"] = recommendations.exclude(
+                status=TrainingAdjustmentRecommendation.Status.PENDING
+            ).count()
+        else:
+            context["training_recommendation_pending_count"] = 0
+            context["training_recommendation_history_count"] = 0
         return context
 
 
 class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
+    admin_permission_required = "manage_training_programs"
+    coach_capability_required = "coach_manage_programs"
+    allow_coach_fallback = True
     template_name = "admin_portal/training_recommendations.html"
     active_section = "recommendations"
     page_size = 25
@@ -326,11 +447,12 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
         if not user_id.isdigit():
             user_id = ""
 
-        visible = service.visible_queryset(self.request.user).select_related(
+        coach_scope = getattr(self.request, "portal_access_mode", None) == "coach"
+        visible = service.visible_queryset(self.request.user, coach_scope=coach_scope).select_related(
             "user", "exercise", "source_session", "reviewed_by", "superseded_by", "applied_to_program"
         )
         pending_groups = self._apply_filters(
-            service.pending_group_queryset(self.request.user), query, user_id
+            service.pending_group_queryset(self.request.user, coach_scope=coach_scope), query, user_id
         )
         history = self._apply_filters(
             visible.exclude(status=TrainingAdjustmentRecommendation.Status.PENDING), query, user_id
@@ -377,7 +499,13 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
         set_results = []
         if selected:
             if tab == "pending":
-                selected_group = list(service.pending_group_records(self.request.user, selected))
+                selected_group = list(
+                    service.pending_group_records(
+                        self.request.user,
+                        selected,
+                        coach_scope=coach_scope,
+                    )
+                )
             else:
                 selected_group = [selected]
             session_ids = {selected.source_session_id}
@@ -428,9 +556,14 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
 class TrainingRecommendationReviewView(StaffPageMixin, View):
     """Review the latest pending recommendation and archive older duplicates."""
 
+    admin_permission_required = "manage_training_programs"
+    coach_capability_required = "coach_manage_programs"
+    allow_coach_fallback = True
+
     def post(self, request, recommendation_id, user_id=None):
         service = TrainingRecommendationReviewService()
-        visible = service.visible_queryset(request.user)
+        coach_scope = getattr(request, "portal_access_mode", None) == "coach"
+        visible = service.visible_queryset(request.user, coach_scope=coach_scope)
         if user_id is not None:
             get_object_or_404(visible, pk=recommendation_id, user_id=user_id)
 
@@ -447,6 +580,7 @@ class TrainingRecommendationReviewView(StaffPageMixin, View):
                 status=status,
                 reviewed_load=reviewed_load,
                 coach_note=(request.POST.get("coach_note") or "").strip(),
+                coach_scope=coach_scope,
             )
         except TrainingAdjustmentRecommendation.DoesNotExist:
             return get_object_or_404(visible, pk=recommendation_id)
@@ -463,7 +597,10 @@ class TrainingRecommendationReviewView(StaffPageMixin, View):
         else:
             messages.success(request, _("تصمیم ثبت شد و پیشنهاد از صف انتظار خارج شد."))
 
-        remaining = service.pending_group_queryset(request.user)
+        remaining = service.pending_group_queryset(
+            request.user,
+            coach_scope=getattr(request, "portal_access_mode", None) == "coach",
+        )
         query = " ".join((request.POST.get("q") or "").split())
         user_filter = (request.POST.get("user") or "").strip()
         if user_filter.isdigit():
@@ -497,6 +634,8 @@ class TrainingRecommendationReviewView(StaffPageMixin, View):
 
 
 class AdminUserFilesView(StaffUserMixin, TemplateView):
+    admin_permission_required = "manage_users"
+    coach_capability_required = "coach_view_health_records"
     template_name = "admin_portal/user_files.html"
     active_section = "records"
 
@@ -506,6 +645,16 @@ class AdminUserFilesView(StaffUserMixin, TemplateView):
             {
                 "client_documents": self.target_user.client_documents.select_related("uploaded_by").all(),
                 "client_media": self.target_user.client_media.select_related("uploaded_by").all(),
+                "can_delete_user_files": (
+                    has_coach_capability(self.request.user, "coach_manage_programs")
+                    if getattr(self.request, "portal_access_mode", None) == "coach"
+                    else has_admin_permission(self.request.user, "manage_users")
+                ),
+                "can_upload_user_files": (
+                    has_coach_capability(self.request.user, "coach_manage_programs")
+                    if getattr(self.request, "portal_access_mode", None) == "coach"
+                    else has_admin_permission(self.request.user, "manage_users")
+                ),
                 "page_title": _("فایل‌های کاربر"),
             }
         )
@@ -513,6 +662,8 @@ class AdminUserFilesView(StaffUserMixin, TemplateView):
 
 
 class AdminUserFileDeleteView(StaffUserMixin, View):
+    admin_permission_required = "manage_users"
+    coach_capability_required = "coach_manage_programs"
     def post(self, request, user_id, file_kind, pk):
         if file_kind == "document":
             instance = get_object_or_404(ClientDocument, pk=pk, user=self.target_user)
@@ -527,12 +678,16 @@ class AdminUserFileDeleteView(StaffUserMixin, View):
 
 
 class AdminUserCoachRequestsReadView(StaffUserMixin, View):
+    admin_permission_required = "manage_coaches"
+    coach_capability_required = "coach_manage_athlete_requests"
     def post(self, request, user_id):
         count = admin_portal_service.mark_pending_coach_requests_read(user=self.target_user)
         return JsonResponse({"marked_read": count})
 
 
 class AdminUserCoachRequestDeleteView(StaffUserMixin, View):
+    admin_permission_required = "manage_coaches"
+    coach_capability_required = "coach_manage_athlete_requests"
     def post(self, request, user_id, pk):
         coach_request = get_object_or_404(CoachRequest, pk=pk, user=self.target_user)
         admin_portal_service.delete_coach_request(coach_request=coach_request)
@@ -541,6 +696,8 @@ class AdminUserCoachRequestDeleteView(StaffUserMixin, View):
 
 
 class AdminPersonalInfoView(StaffUserMixin, View):
+    admin_permission_required = "manage_users"
+    coach_capability_required = "coach_manage_athletes"
     template_name = "admin_portal/personal_info.html"
     active_section = "records"
 
@@ -551,7 +708,9 @@ class AdminPersonalInfoView(StaffUserMixin, View):
     def post(self, request, user_id):
         form = AdminPersonalInfoForm(request.POST, instance=self.target_user)
         if form.is_valid():
-            form.save()
+            with transaction.atomic():
+                form.save()
+                form.save_training_profile()
             messages.success(request, _("اطلاعات شخصی با موفقیت ثبت شد."))
             return redirect("register:admin_user_hub", user_id=self.target_user.pk)
         return render(request, self.template_name, self._context(form))
@@ -566,6 +725,8 @@ class AdminPersonalInfoView(StaffUserMixin, View):
 
 
 class AdminHealthRecordView(StaffUserMixin, View):
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
     template_name = "admin_portal/health_details.html"
     active_section = "records"
 
@@ -580,7 +741,7 @@ class AdminHealthRecordView(StaffUserMixin, View):
         form = AdminHealthRecordForm(request.POST, instance=instance)
         self._scope_coach_form(form)
         if form.is_valid():
-            if is_coach_only(request.user):
+            if getattr(request, "portal_access_mode", None) == "coach":
                 if form.cleaned_data.get("abnormality_type"):
                     form.instance.title = form.cleaned_data["abnormality_type"].name
                 else:
@@ -592,13 +753,16 @@ class AdminHealthRecordView(StaffUserMixin, View):
 
     def _context(self, form, instance=None):
         context = admin_portal_service.get_user_health_context(self.target_user)
-        coach_scoped = is_coach_only(self.request.user)
+        coach_scoped = getattr(self.request, "portal_access_mode", None) == "coach"
         if coach_scoped:
             context["health_records"] = [
                 record for record in context["health_records"]
                 if record.status == UserHealthRecord.Status.ACTIVE
                 and record.category in {UserHealthRecord.CategoryChoices.INJURY, UserHealthRecord.CategoryChoices.ABNORMALITY}
             ]
+            context["mood_entries"] = []
+            context["heart_rate_entries"] = []
+            context["mood_chart_data"] = {}
         context.update({
             "form": form,
             "target_user": self.target_user,
@@ -612,7 +776,7 @@ class AdminHealthRecordView(StaffUserMixin, View):
         return context
 
     def _scope_coach_form(self, form):
-        if not is_coach_only(self.request.user):
+        if getattr(self.request, "portal_access_mode", None) != "coach":
             return
         form.fields["category"].choices = tuple(
             choice for choice in form.fields["category"].choices
@@ -623,9 +787,11 @@ class AdminHealthRecordView(StaffUserMixin, View):
 
 
 class AdminHealthRecordDeleteView(StaffUserMixin, View):
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
     def post(self, request, user_id, pk):
         queryset = UserHealthRecord.objects.filter(user=self.target_user)
-        if is_coach_only(request.user):
+        if getattr(request, "portal_access_mode", None) == "coach":
             queryset = queryset.filter(category__in=(UserHealthRecord.CategoryChoices.INJURY, UserHealthRecord.CategoryChoices.ABNORMALITY))
         record = get_object_or_404(queryset, pk=pk)
         record.delete()
@@ -634,6 +800,8 @@ class AdminHealthRecordDeleteView(StaffUserMixin, View):
 
 
 class AdminCircumferenceView(StaffUserMixin, View):
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
     template_name = "admin_portal/circumference.html"
     active_section = "records"
 
@@ -667,6 +835,8 @@ class AdminCircumferenceView(StaffUserMixin, View):
 
 
 class AdminCircumferenceEditView(StaffUserMixin, View):
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
     template_name = "admin_portal/circumference.html"
     active_section = "records"
 
@@ -696,6 +866,8 @@ class AdminCircumferenceEditView(StaffUserMixin, View):
 
 
 class AdminCaliperView(StaffUserMixin, View):
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
     template_name = "admin_portal/caliper.html"
     active_section = "records"
 
@@ -729,6 +901,8 @@ class AdminCaliperView(StaffUserMixin, View):
 
 
 class AdminCaliperEditView(StaffUserMixin, View):
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
     template_name = "admin_portal/caliper.html"
     active_section = "records"
 
@@ -765,6 +939,8 @@ def _measurement_date_label(record) -> str:
 
 
 class AdminMeasurementHistoryView(StaffUserMixin, TemplateView):
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
     template_name = "admin_portal/measurement_history.html"
     active_section = "records"
 
@@ -794,6 +970,8 @@ class AdminMeasurementHistoryView(StaffUserMixin, TemplateView):
 
 @method_decorator(never_cache, name="dispatch")
 class AdminUserAnalysisView(StaffUserMixin, TemplateView):
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
     template_name = "admin_portal/analysis.html"
     active_section = "analysis"
 
@@ -832,6 +1010,7 @@ class AdminUserAnalysisView(StaffUserMixin, TemplateView):
 
 
 class AdminCoachManagementView(AdminPageMixin, View):
+    admin_permission_required = "manage_coaches"
     template_name = "admin_portal/coach_management.html"
     active_section = "coaches"
 
@@ -933,6 +1112,8 @@ class AdminPasswordChangeView(StaffPageMixin, PasswordChangeView):
 
 
 class AdminUploadView(StaffUserMixin, View):
+    admin_permission_required = "manage_users"
+    coach_capability_required = "coach_manage_programs"
     template_name = "admin_portal/upload.html"
     active_section = "search"
     hide_admin_chrome = True
@@ -975,6 +1156,7 @@ class AdminUploadView(StaffUserMixin, View):
 
 
 class AdminRoleToggleView(AdminRequiredMixin, View):
+    admin_permission_required = "manage_access_groups"
     def post(self, request, user_id):
         target_user = get_object_or_404(User, pk=user_id)
         form = AdminRoleToggleForm(request.POST)
@@ -992,6 +1174,7 @@ class AdminRoleToggleView(AdminRequiredMixin, View):
 
 
 class AdminCoachRoleToggleView(AdminRequiredMixin, View):
+    admin_permission_required = "manage_access_groups"
     def post(self, request, user_id):
         target_user = get_object_or_404(User, pk=user_id)
         form = AdminCoachRoleToggleForm(request.POST)
@@ -1009,9 +1192,12 @@ class AdminCoachRoleToggleView(AdminRequiredMixin, View):
 
 
 class CoachRequestMarkHandledView(StaffRequiredMixin, View):
+    admin_permission_required = "manage_coaches"
+    coach_capability_required = "coach_manage_athlete_requests"
+    allow_coach_fallback = True
     def post(self, request, pk):
         queryset = CoachRequest.objects.select_related("user")
-        if is_coach_only(request.user):
+        if getattr(request, "portal_access_mode", None) == "coach":
             coach_request = get_object_or_404(queryset, pk=pk, user__coach=request.user)
         else:
             coach_request = get_object_or_404(queryset, pk=pk)
@@ -1022,6 +1208,7 @@ class CoachRequestMarkHandledView(StaffRequiredMixin, View):
 
 
 class CoachRequestPushMeasurementsView(AdminRequiredMixin, View):
+    admin_permission_required = "manage_health_records"
     def post(self, request, pk):
         coach_request = get_object_or_404(CoachRequest, pk=pk)
         result = admin_portal_service.save_coach_request_to_database(
@@ -1038,61 +1225,71 @@ class CoachRequestPushMeasurementsView(AdminRequiredMixin, View):
 
 
 class AdminNotificationsView(AdminPageMixin, TemplateView):
+    admin_permission_required = "access_admin_portal"
     template_name = "admin_portal/notifications.html"
     active_section = "notifications"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        admin_portal_service.send_pending_birthday_sms()
-        today_jalali = jdatetime.date.today().strftime("%Y/%m/%d")
-        sent_user_ids = set(
-            BirthdaySmsLog.objects.filter(sent_on=today_jalali).values_list("user_id", flat=True)
-        )
-        birthday_users = [
-            {"user": user, "sms_sent": user.pk in sent_user_ids}
-            for user in admin_portal_service.get_birthday_users()
-        ]
+        can_manage_users = has_admin_permission(self.request.user, "manage_users")
+        can_manage_coaches = has_admin_permission(self.request.user, "manage_coaches")
+        can_manage_health_records = has_admin_permission(self.request.user, "manage_health_records")
+        can_moderate_content = has_admin_permission(self.request.user, "moderate_content")
+        birthday_users = []
+        if can_manage_users:
+            admin_portal_service.send_pending_birthday_sms()
+            today_jalali = jdatetime.date.today().strftime("%Y/%m/%d")
+            sent_user_ids = set(
+                BirthdaySmsLog.objects.filter(sent_on=today_jalali).values_list("user_id", flat=True)
+            )
+            birthday_users = [
+                {"user": user, "sms_sent": user.pk in sent_user_ids}
+                for user in admin_portal_service.get_birthday_users()
+            ]
         context.update(
             {
-                "pending_coach_requests": list(admin_portal_service.coach_request_service.get_pending_queryset()),
-                "pending_coach_applications": list(
-                    coach_application_service.get_pending_queryset().select_related("user")[:10]
-                ),
-                "pending_exercise_suggestions": list(
-                    exercise_suggestion_service.get_pending_queryset()[:10]
-                ),
+                "can_manage_users": can_manage_users,
+                "can_manage_coaches": can_manage_coaches,
+                "can_manage_health_records": can_manage_health_records,
+                "can_moderate_content": can_moderate_content,
+                "pending_coach_requests": list(admin_portal_service.coach_request_service.get_pending_queryset()) if can_manage_coaches else [],
+                "pending_coach_applications": list(coach_application_service.get_pending_queryset().select_related("user")[:10]) if can_manage_coaches else [],
+                "pending_exercise_suggestions": list(exercise_suggestion_service.get_pending_queryset()[:10]) if can_manage_coaches else [],
                 "birthday_users": birthday_users,
                 "pending_opinions": list(
                     Comment.objects.filter(publication_status=Comment.PublicationStatus.PENDING)
                     .select_related("user")
                     .order_by("-id")
-                ),
+                ) if can_moderate_content else [],
                 "pending_comments": list(
                     CommentSectionModel.objects.filter(publication_status=CommentSectionModel.PublicationStatus.PENDING)
                     .select_related("user", "series")
                     .order_by("-created_at")
-                ),
+                ) if can_moderate_content else [],
                 "pending_articles": list(
                     ArticleBlogModel.objects.filter(
                         publication_status=ArticleBlogModel.PublicationStatus.PENDING
                     )
                     .select_related("author")
                     .order_by("-id")
-                ),
-                "health_alerts": health_alert_service.get_alerts(self.request.user),
+                ) if can_moderate_content else [],
+                "health_alerts": health_alert_service.get_alerts(self.request.user) if can_manage_health_records else [],
                 "health_alert_push_enabled": bool(
-                    settings.WEBPUSH_VAPID_PUBLIC_KEY and settings.WEBPUSH_VAPID_PRIVATE_KEY
+                    can_manage_health_records and settings.WEBPUSH_VAPID_PUBLIC_KEY and settings.WEBPUSH_VAPID_PRIVATE_KEY
                 ),
-                "health_alert_vapid_public_key": settings.WEBPUSH_VAPID_PUBLIC_KEY,
-                "health_alert_push_subscribed": MoodReminderSubscription.objects.filter(
-                    user=self.request.user
-                ).exists(),
+                "health_alert_vapid_public_key": settings.WEBPUSH_VAPID_PUBLIC_KEY if can_manage_health_records else "",
+                "health_alert_push_subscribed": (
+                    MoodReminderSubscription.objects.filter(user=self.request.user).exists()
+                    if can_manage_health_records
+                    else False
+                ),
             }
         )
         return context
 
 
 class AdminCommentModerationView(AdminRequiredMixin, View):
+    admin_permission_required = "moderate_content"
     def post(self, request):
         kind = request.POST.get("kind")
         object_id = request.POST.get("object_id")
@@ -1131,6 +1328,8 @@ class AdminCommentModerationView(AdminRequiredMixin, View):
 class AdminRoleSetView(AdminRequiredMixin, View):
     """Assign admin / coach / athlete in one atomic action."""
 
+    admin_permission_required = "manage_access_groups"
+
     def post(self, request, user_id):
         target_user = get_object_or_404(User, pk=user_id)
         form = AdminRoleSetForm(request.POST)
@@ -1142,10 +1341,26 @@ class AdminRoleSetView(AdminRequiredMixin, View):
         if target_user.pk == request.user.pk and role != User.Role.ADMIN:
             messages.error(request, _("امکان حذف نقش ادمین از حساب خودتان وجود ندارد."))
             return redirect(f"{reverse('register:admin_search')}?query={target_user.fullname}")
+        if (
+            target_user.is_admin
+            and role != User.Role.ADMIN
+            and User.objects.filter(is_admin=True).exclude(pk=target_user.pk).count() == 0
+        ):
+            messages.error(request, _("حداقل یک ادمین باید در سیستم باقی بماند."))
+            return redirect(f"{reverse('register:admin_search')}?query={target_user.fullname}")
+        if (
+            target_user.is_superuser
+            and role != User.Role.ADMIN
+            and not User.objects.filter(is_admin=True, is_superuser=True, is_active=True)
+            .exclude(pk=target_user.pk)
+            .exists()
+        ):
+            messages.error(request, _("حداقل یک ادمین کامل و فعال باید در سیستم باقی بماند."))
+            return redirect(f"{reverse('register:admin_search')}?query={target_user.fullname}")
 
         with transaction.atomic():
             target_user.set_role(role)
-            update_fields = ["is_admin", "is_coach"]
+            update_fields = ["is_admin", "is_coach", "is_superuser"]
             if role != User.Role.COACH and target_user.can_use_automatic_programming:
                 target_user.can_use_automatic_programming = False
                 update_fields.append("can_use_automatic_programming")
@@ -1157,6 +1372,7 @@ class AdminRoleSetView(AdminRequiredMixin, View):
 
 
 class AdminCoachApplicationsView(AdminPageMixin, TemplateView):
+    admin_permission_required = "manage_coaches"
     template_name = "admin_portal/coach_applications.html"
     active_section = "coach_applications"
 
@@ -1179,6 +1395,7 @@ class AdminCoachApplicationsView(AdminPageMixin, TemplateView):
 
 
 class AdminCoachApplicationReviewView(AdminRequiredMixin, View):
+    admin_permission_required = "manage_coaches"
     def post(self, request, pk):
         application = get_object_or_404(CoachApplication, pk=pk)
         form = AdminCoachApplicationReviewForm(request.POST)
@@ -1199,6 +1416,7 @@ class AdminCoachApplicationReviewView(AdminRequiredMixin, View):
 
 
 class AdminExerciseSuggestionsView(AdminPageMixin, TemplateView):
+    admin_permission_required = "manage_coaches"
     template_name = "admin_portal/exercise_suggestions.html"
     active_section = "exercise_suggestions"
 
@@ -1221,6 +1439,7 @@ class AdminExerciseSuggestionsView(AdminPageMixin, TemplateView):
 
 
 class AdminExerciseSuggestionReviewView(AdminRequiredMixin, View):
+    admin_permission_required = "manage_coaches"
     def post(self, request, pk):
         suggestion = get_object_or_404(ExerciseSuggestion, pk=pk)
         form = AdminExerciseSuggestionReviewForm(request.POST)
@@ -1243,6 +1462,7 @@ class AdminExerciseSuggestionReviewView(AdminRequiredMixin, View):
 class AdminAnalyticsView(AdminPageMixin, TemplateView):
     """Site-wide people and financial analytics for the administrator."""
 
+    admin_permission_required = "view_analytics"
     template_name = "admin_portal/analytics.html"
     active_section = "analytics"
 
@@ -1285,13 +1505,9 @@ class AdminAnalyticsView(AdminPageMixin, TemplateView):
         return context
 
 
-class CoachDashboardView(StaffRequiredMixin, TemplateView):
+class CoachDashboardView(CoachPortalRequiredMixin, TemplateView):
+    coach_capability_required = "coach_view_assigned_athletes"
     template_name = "account/coach-dashboard.html"
-
-    def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated and not is_coach_only(request.user):
-            return redirect("register:admin_search")
-        return super().dispatch(request, *args, **kwargs)
 
     def post(self, request, *args, **kwargs):
         form = DailyMoodForm(request.POST)
@@ -1350,13 +1566,9 @@ class CoachDashboardView(StaffRequiredMixin, TemplateView):
         return context
 
 
-class CoachAthleteCreateView(StaffRequiredMixin, View):
+class CoachAthleteCreateView(CoachPortalRequiredMixin, View):
+    coach_capability_required = "coach_manage_athletes"
     template_name = "admin_portal/coach_athlete_create.html"
-
-    def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated and not is_coach_only(request.user):
-            return redirect("register:admin_search")
-        return super().dispatch(request, *args, **kwargs)
 
     def _render(self, request, form):
         return render(
@@ -1384,11 +1596,8 @@ class CoachAthleteCreateView(StaffRequiredMixin, View):
         return self._render(request, form)
 
 
-class CoachHealthAlertSettingsView(StaffRequiredMixin, View):
-    def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated and not is_coach_only(request.user):
-            return redirect("register:admin_search")
-        return super().dispatch(request, *args, **kwargs)
+class CoachHealthAlertSettingsView(CoachPortalRequiredMixin, View):
+    coach_capability_required = "coach_manage_health_alerts"
 
     def post(self, request, *args, **kwargs):
         enabled = request.POST.get("enabled") == "true"
@@ -1401,24 +1610,23 @@ class CoachHealthAlertSettingsView(StaffRequiredMixin, View):
 
 
 class HealthAlertReviewView(StaffRequiredMixin, View):
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_manage_health_alerts"
+    allow_coach_fallback = True
     def post(self, request, pk, *args, **kwargs):
         queryset = AthleteHealthAlert.objects.filter(pk=pk, recipient=request.user)
-        if is_coach_only(request.user):
+        coach_mode = getattr(request, "portal_access_mode", None) == "coach"
+        if coach_mode:
             queryset = queryset.filter(athlete__coach=request.user)
         updated = queryset.update(reviewed_at=timezone.now())
         if updated:
             messages.success(request, _("اعلان به‌عنوان بررسی‌شده ثبت شد."))
-        destination = "register:coach_dashboard" if is_coach_only(request.user) else "register:admin_notifications"
+        destination = "register:coach_dashboard" if coach_mode else "register:admin_notifications"
         return redirect(destination)
 
 
-class CoachProfileView(StaffRequiredMixin, View):
+class CoachProfileView(CoachPortalRequiredMixin, View):
     template_name = "account/coach-profile.html"
-
-    def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated and not is_coach_only(request.user):
-            return redirect("register:admin_search")
-        return super().dispatch(request, *args, **kwargs)
 
     def get(self, request, *args, **kwargs):
         return render(
@@ -1450,13 +1658,8 @@ class CoachProfileView(StaffRequiredMixin, View):
         )
 
 
-class CoachExerciseSuggestionsView(StaffRequiredMixin, View):
+class CoachExerciseSuggestionsView(CoachPortalRequiredMixin, View):
     template_name = "account/coach-exercise-suggestions.html"
-
-    def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated and not is_coach_only(request.user):
-            return redirect("register:admin_search")
-        return super().dispatch(request, *args, **kwargs)
 
     def _context(self, form=None):
         return {
@@ -1479,15 +1682,10 @@ class CoachExerciseSuggestionsView(StaffRequiredMixin, View):
         return render(request, self.template_name, self._context(form=form))
 
 
-class CoachBlogPostsView(StaffRequiredMixin, View):
+class CoachBlogPostsView(CoachPortalRequiredMixin, View):
     """Coach-authored blog posts; new submissions wait for admin approval."""
 
     template_name = "account/coach-blog.html"
-
-    def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated and not is_coach_only(request.user):
-            return redirect("register:admin_search")
-        return super().dispatch(request, *args, **kwargs)
 
     def _context(self, form=None):
         return {
@@ -1522,6 +1720,8 @@ class CoachBlogPostsView(StaffRequiredMixin, View):
 
 class AdminArticleModerationView(AdminRequiredMixin, View):
     """Approve or reject coach-authored blog posts before publication."""
+
+    admin_permission_required = "moderate_content"
 
     def post(self, request, pk):
         article = get_object_or_404(ArticleBlogModel, pk=pk)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import hashlib
 import jdatetime
+from datetime import timedelta
 
 from django.contrib import messages
 from django.core import signing
@@ -13,7 +14,7 @@ from django.db.models.deletion import ProtectedError
 from django.http import HttpResponse
 from django.http import Http404
 from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import Case, Count, IntegerField, Q, Value, When
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -28,6 +29,7 @@ from account.admin_forms import (
     CardioExerciseForm,
     CorrectiveExerciseForm,
     ExerciseForm,
+    ExerciseBodyPartForm,
     LibrarySearchForm,
     MuscleForm,
     MuscleVolumeLandmarkForm,
@@ -39,6 +41,7 @@ from account.admin_forms import (
 )
 from account.admin_portal.views import AdminPageMixin, AdminUserMixin, StaffPageMixin, StaffUserMixin
 from account.portal_mixins import coach_roster_queryset, is_coach_only
+from account.access_control import has_coach_capability
 from account.models import (
     CardioExercise,
     CorrectiveExercise,
@@ -55,9 +58,10 @@ from account.models import (
     ExercisePressureType,
     ExerciseRepetitionType,
     ExerciseRestType,
-    ExerciseSecondaryMovementType,
     ExerciseSetType,
     ExerciseSportType,
+    ExerciseStrengthEstimate,
+    ExerciseTrainingMethod,
     Muscle,
     MuscleVolumeLandmark,
     ProgramTemplate,
@@ -128,10 +132,8 @@ LOOKUP_REGISTRY = {
     "movement-type": {"model": ExerciseMovementType, "title": _("نوع حرکت")},
     "joint-type": {"model": ExerciseJointType, "title": _("نوع مفصل")},
     "power-type": {"model": ExercisePowerType, "title": _("نوع قدرت")},
-    "difficulty-level": {"model": ExerciseDifficultyLevel, "title": _("سطح دشواری")},
     "equipment-type": {"model": ExerciseEquipmentType, "title": _("تجهیزات"), "fields": ("name", "name_en", "load_increment_kg")},
     "execution-equipment-type": {"model": ExerciseExecutionEquipmentType, "title": _("نوع تجهیزات اجرایی")},
-    "secondary-movement-type": {"model": ExerciseSecondaryMovementType, "title": _("نوع حرکت دوم")},
     "abnormality-type": {"model": ExerciseAbnormalityType, "title": _("ناهنجاری")},
     "pressure-type": {"model": ExercisePressureType, "title": _("نوع فشار")},
     "sport-type": {"model": ExerciseSportType, "title": _("نوع ورزش")},
@@ -142,7 +144,11 @@ LOOKUP_REGISTRY = {
 }
 
 
-class GymLibraryView(AdminPageMixin, TemplateView):
+class LibraryPageMixin(AdminPageMixin):
+    admin_permission_required = "manage_exercise_library"
+
+
+class GymLibraryView(LibraryPageMixin, TemplateView):
     template_name = "admin_portal/gym/library.html"
     active_section = "library"
 
@@ -152,45 +158,63 @@ class GymLibraryView(AdminPageMixin, TemplateView):
         return context
 
 
-class MuscleVolumeLandmarkListView(AdminPageMixin, TemplateView):
+class MuscleVolumeLandmarkListView(LibraryPageMixin, TemplateView):
     template_name = "admin_portal/gym/muscle_volume_landmarks.html"
     active_section = "library"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         query = (self.request.GET.get("q") or "").strip()
-        muscles = Muscle.objects.all()
+        body_parts = ExerciseBodyPart.objects.filter(parent__isnull=True).exclude(name_en="Needs Review")
         if query:
-            muscles = muscles.filter(
+            body_parts = body_parts.filter(
                 Q(name__icontains=query) | Q(name_en__icontains=query)
             )
-        muscles_page = Paginator(muscles.order_by("name", "pk").distinct(), 1).get_page(
+        body_parts_page = Paginator(body_parts.order_by("name", "pk").distinct(), 1).get_page(
             self.request.GET.get("page")
         )
-        selected_muscle = muscles_page.object_list.first()
-        context["muscle_page"] = muscles_page
+        selected_body_part = body_parts_page.object_list.first()
+        context["body_part_page"] = body_parts_page
         context["search_query"] = query
-        context["selected_muscle"] = selected_muscle
-        context["landmarks"] = (
-            MuscleVolumeLandmark.objects.filter(muscle=selected_muscle)
-            .select_related("muscle")
-            .order_by("training_goal", "experience_band")
-            if selected_muscle
-            else MuscleVolumeLandmark.objects.none()
+        context["selected_body_part"] = selected_body_part
+        band_order = [value for value, _label in MuscleVolumeLandmark.ExperienceBand.choices if value != "unspecified"]
+        band_sort = Case(
+            *[When(experience_band=value, then=Value(index)) for index, value in enumerate(band_order)],
+            output_field=IntegerField(),
         )
+        landmarks = (
+            list(
+                MuscleVolumeLandmark.objects.filter(body_part=selected_body_part)
+                .select_related("body_part")
+                .order_by("training_goal", band_sort, "pk")
+            )
+            if selected_body_part
+            else []
+        )
+        context["landmarks"] = landmarks
+        context["experience_sections"] = [
+            {
+                "value": band,
+                "label": dict(MuscleVolumeLandmark.ExperienceBand.choices)[band],
+                "items": [item for item in landmarks if item.experience_band == band],
+            }
+            for band in band_order
+        ]
         return context
 
 
-class MuscleVolumeLandmarkFormView(AdminPageMixin, View):
+class MuscleVolumeLandmarkFormView(LibraryPageMixin, View):
     template_name = "admin_portal/gym/muscle_volume_landmark_form.html"
     active_section = "library"
 
     def get(self, request, pk=None):
         instance = get_object_or_404(MuscleVolumeLandmark, pk=pk) if pk else None
         initial = {}
-        if not instance and request.GET.get("muscle"):
+        if not instance and request.GET.get("body_part"):
             try:
-                initial["muscle"] = Muscle.objects.filter(pk=int(request.GET["muscle"])).first()
+                initial["body_part"] = ExerciseBodyPart.objects.filter(
+                    pk=int(request.GET["body_part"]), parent__isnull=True
+                ).first()
             except (TypeError, ValueError):
                 pass
         form = MuscleVolumeLandmarkForm(instance=instance, initial=initial)
@@ -208,8 +232,8 @@ class MuscleVolumeLandmarkFormView(AdminPageMixin, View):
     def _context(self, form, instance):
         goal_labels = dict(MuscleVolumeLandmark._meta.get_field("training_goal").choices)
         experience_labels = dict(MuscleVolumeLandmark.ExperienceBand.choices)
-        existing = MuscleVolumeLandmark.objects.select_related("muscle").order_by(
-            "muscle__name", "training_goal", "experience_band"
+        existing = MuscleVolumeLandmark.objects.select_related("body_part").order_by(
+            "body_part__name", "training_goal", "experience_band"
         )
         return {
             "form": form,
@@ -217,8 +241,8 @@ class MuscleVolumeLandmarkFormView(AdminPageMixin, View):
             "active_section": self.active_section,
             "existing_landmark_options": [
                 {
-                    "muscle_id": item.muscle_id,
-                    "muscle_name": item.muscle.name,
+                    "body_part_id": item.body_part_id,
+                    "body_part_name": item.body_part.name,
                     "training_goal": item.training_goal,
                     "training_goal_label": str(goal_labels.get(item.training_goal, item.training_goal)),
                     "experience_band": item.experience_band,
@@ -230,19 +254,22 @@ class MuscleVolumeLandmarkFormView(AdminPageMixin, View):
         }
 
 
-class MuscleVolumeLandmarkDeleteView(AdminPageMixin, View):
+class MuscleVolumeLandmarkDeleteView(LibraryPageMixin, View):
     def post(self, request, pk):
         get_object_or_404(MuscleVolumeLandmark, pk=pk).delete()
-        messages.success(request, _("مقدار راهنمای حجم حذف شد؛ برای این عضله مقدار پیش‌فرض الگوریتم استفاده می‌شود."))
+        messages.success(request, _("مقدار راهنمای حجم حذف شد؛ برای این بخش بدن مقدار پیش‌فرض الگوریتم استفاده می‌شود."))
         return redirect("register:admin_muscle_volume_landmarks")
 
 
 class ProgramTemplateListView(StaffPageMixin, TemplateView):
+    admin_permission_required = "manage_training_programs"
+    coach_capability_required = "coach_use_automatic_programming"
+    allow_coach_fallback = True
     template_name = "admin_portal/gym/program_templates.html"
     active_section = "library"
 
     def dispatch(self, request, *args, **kwargs):
-        if is_coach_only(request.user) and not request.user.can_use_automatic_programming:
+        if is_coach_only(request.user) and not has_coach_capability(request.user, "coach_use_automatic_programming"):
             return redirect("register:admin_search")
         return super().dispatch(request, *args, **kwargs)
 
@@ -253,33 +280,48 @@ class ProgramTemplateListView(StaffPageMixin, TemplateView):
 
 
 class ProgramTemplateFormView(StaffPageMixin, View):
+    admin_permission_required = "manage_training_programs"
+    coach_capability_required = "coach_use_automatic_programming"
+    allow_coach_fallback = True
     template_name = "admin_portal/gym/program_template_form.html"
     active_section = "library"
 
     def dispatch(self, request, *args, **kwargs):
-        if is_coach_only(request.user) and not request.user.can_use_automatic_programming:
+        if is_coach_only(request.user) and not has_coach_capability(request.user, "coach_use_automatic_programming"):
             return redirect("register:admin_search")
         return super().dispatch(request, *args, **kwargs)
 
     def _instance(self, request, pk):
         if not pk:
             return None
-        queryset = ProgramTemplate.objects.all() if request.user.is_admin else ProgramTemplate.objects.filter(owner=request.user)
+        queryset = ProgramTemplate.objects.all()
+        if getattr(request, "portal_access_mode", None) == "coach":
+            queryset = queryset.filter(owner=request.user)
         return get_object_or_404(queryset, pk=pk)
 
     def get(self, request, pk=None):
         instance = self._instance(request, pk)
-        form = ProgramTemplateForm(instance=instance, actor=request.user)
+        form = ProgramTemplateForm(
+            instance=instance,
+            actor=request.user,
+            coach_mode=getattr(request, "portal_access_mode", None) == "coach",
+        )
         return render(request, self.template_name, self._context(form, instance))
 
     def post(self, request, pk=None):
         instance = self._instance(request, pk)
-        form = ProgramTemplateForm(request.POST, instance=instance, actor=request.user)
+        coach_mode = getattr(request, "portal_access_mode", None) == "coach"
+        form = ProgramTemplateForm(
+            request.POST,
+            instance=instance,
+            actor=request.user,
+            coach_mode=coach_mode,
+        )
         if form.is_valid():
             item = form.save(commit=False)
             if item.pk is None:
                 item.owner = request.user
-            if is_coach_only(request.user):
+            if coach_mode:
                 item.is_shared_with_enabled_coaches = False
             item.save()
             form.save_m2m()
@@ -301,9 +343,9 @@ class ProgramTemplateFormView(StaffPageMixin, View):
             "item": instance,
             "active_section": self.active_section,
             "payload_initial": raw_payload,
-            "movement_type_catalog": [
+            "muscle_catalog": [
                 {"id": item.pk, "label": item.name}
-                for item in ExerciseSecondaryMovementType.objects.order_by("name", "pk")
+                for item in Muscle.objects.filter(primary_exercises__isnull=False).distinct().order_by("name", "pk")
             ],
             "movement_pattern_catalog": [
                 {"id": item.pk, "label": item.name}
@@ -312,7 +354,7 @@ class ProgramTemplateFormView(StaffPageMixin, View):
         }
 
 
-class CardioExerciseListView(AdminPageMixin, TemplateView):
+class CardioExerciseListView(LibraryPageMixin, TemplateView):
     template_name = "admin_portal/gym/cardio_exercise_list.html"
     active_section = "library"
 
@@ -334,7 +376,7 @@ class CardioExerciseListView(AdminPageMixin, TemplateView):
         return context
 
 
-class CardioExerciseFormView(AdminPageMixin, View):
+class CardioExerciseFormView(LibraryPageMixin, View):
     template_name = "admin_portal/gym/cardio_exercise_form.html"
     active_section = "library"
 
@@ -371,7 +413,7 @@ def redirect_to_gym_page(request, fallback_route):
     return redirect(fallback_route)
 
 
-class GymLibraryDeleteView(AdminPageMixin, View):
+class GymLibraryDeleteView(LibraryPageMixin, View):
     model = None
     service_method = ""
     list_route = ""
@@ -388,7 +430,7 @@ class GymLibraryDeleteView(AdminPageMixin, View):
         return redirect_to_gym_page(request, self.list_route)
 
 
-class GymLibraryBulkDeleteView(AdminPageMixin, View):
+class GymLibraryBulkDeleteView(LibraryPageMixin, View):
     model = None
     service_method = ""
     list_route = ""
@@ -441,15 +483,95 @@ class AutomaticProgrammingView(StaffPageMixin, View):
 
     template_name = "admin_portal/gym/automatic_programming.html"
     active_section = "automatic"
+    admin_permission_required = "manage_training_programs"
+    coach_capability_required = "coach_use_automatic_programming"
+    allow_coach_fallback = True
 
     def dispatch(self, request, *args, **kwargs):
-        if (
-            request.user.is_authenticated
-            and is_coach_only(request.user)
-            and not request.user.can_use_automatic_programming
+        if request.user.is_authenticated and is_coach_only(request.user) and not has_coach_capability(
+            request.user, "coach_use_automatic_programming"
         ):
             return redirect("register:admin_search")
         return super().dispatch(request, *args, **kwargs)
+
+    @staticmethod
+    def _body_part_targets_from_legacy(targets):
+        """Translate saved muscle-based layouts to the current body-part editor."""
+        if not isinstance(targets, list):
+            return []
+        legacy_muscle_ids = set()
+        for target in targets:
+            if not isinstance(target, dict) or "body_parts" in target:
+                continue
+            entries = target.get("targets")
+            if isinstance(entries, list):
+                values = [entry.get("muscle") for entry in entries if isinstance(entry, dict)]
+            else:
+                values = target.get("muscles", [])
+            for value in (values if isinstance(values, list) else []):
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if value > 0:
+                    legacy_muscle_ids.add(value)
+
+        exercise_rows = Exercise.objects.filter(
+            primary_muscle_id__in=legacy_muscle_ids,
+            body_part_needs_review=False,
+        ).exclude(
+            body_part__name_en__in=("Needs Review", "Unclassified")
+        ).exclude(
+            body_part__parent__name_en="Needs Review"
+        ).select_related("body_part", "body_part__parent").only(
+            "primary_muscle_id", "body_part_id", "body_part__parent_id"
+        ) if legacy_muscle_ids else []
+        body_part_by_muscle = {}
+        for exercise in exercise_rows:
+            root_id = exercise.body_part.parent_id or exercise.body_part_id
+            if root_id:
+                counts = body_part_by_muscle.setdefault(str(exercise.primary_muscle_id), {})
+                counts[root_id] = counts.get(root_id, 0) + 1
+
+        converted = []
+        for target in targets:
+            if not isinstance(target, dict):
+                continue
+            if "body_parts" in target:
+                converted.append(target)
+                continue
+            entries = target.get("targets")
+            if not isinstance(entries, list):
+                muscles = target.get("muscles", [])
+                counts = target.get("counts", {}) or {}
+                entries = [
+                    {"muscle": muscle_id, "count": counts.get(str(muscle_id), counts.get(muscle_id, 1))}
+                    for muscle_id in muscles
+                ]
+            part_counts = {}
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                muscle_id = str(entry.get("muscle", entry.get("muscle_id", "")))
+                try:
+                    count = max(0, min(20, int(entry.get("count", entry.get("movement_count", 1)))))
+                except (TypeError, ValueError):
+                    count = 1
+                candidates = body_part_by_muscle.get(muscle_id, {})
+                if not candidates:
+                    continue
+                # Keep one most-used top-level category per legacy muscle.
+                body_part_id = min(candidates, key=lambda item: (-candidates[item], item))
+                part_counts[body_part_id] = min(20, part_counts.get(body_part_id, 0) + count)
+            converted.append({
+                "name": str(target.get("name") or ""),
+                "body_parts": [
+                    {"body_part": str(body_part_id), "count": count}
+                    for body_part_id, count in part_counts.items()
+                ],
+                "patterns": target.get("patterns", []),
+            })
+        return converted
 
     def get(self, request):
         return render(request, self.template_name, self._context(self._form()))
@@ -461,7 +583,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
         except (TypeError, ValueError):
             athlete_id = None
         athletes = automatic_programming_user_queryset().filter(pk=athlete_id) if athlete_id else User.objects.none()
-        if is_coach_only(request.user):
+        if getattr(request, "portal_access_mode", None) == "coach":
             athletes = athletes.filter(coach=request.user, is_active=True)
         athlete = athletes.first()
         if post_data.get("template") and not post_data.get("template_initialized"):
@@ -470,24 +592,66 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                 template_values = ProgramTemplateService.generation_payload(template)
                 post_data["sessions_per_week"] = str(template.days_per_week)
                 post_data["difficulty"] = str(template.difficulty_id)
-                if template_values["session_movement_targets"]:
-                    post_data["session_movement_targets_json"] = json.dumps(
-                        template_values["session_movement_targets"], ensure_ascii=False
+                template_targets = template_values["session_muscle_targets"]
+                if not template_targets and template_values["target_muscle_ids"]:
+                    template_muscle_counts = (
+                        template_values["muscle_counts"]
+                        if isinstance(template_values["muscle_counts"], dict) else {}
                     )
-                if template_values["secondary_movement_counts"]:
-                    post_data["secondary_movement_counts_json"] = json.dumps(
-                        template_values["secondary_movement_counts"], ensure_ascii=False
+                    legacy_targets = [
+                        {
+                            "muscle": muscle_id,
+                            "count": template_muscle_counts.get(str(muscle_id), template_muscle_counts.get(muscle_id, 1)),
+                        }
+                        for muscle_id in template_values["target_muscle_ids"]
+                    ]
+                    template_targets = [
+                        {"name": f"روز {index + 1}", "targets": legacy_targets, "patterns": []}
+                        for index in range(template.days_per_week)
+                    ]
+                if template_targets:
+                    post_data["session_muscle_targets_json"] = json.dumps(
+                        self._body_part_targets_from_legacy(template_targets),
+                        ensure_ascii=False,
                     )
-                target_ids = template_values["target_secondary_movement_type_ids"] or [
-                    entry.get("movement_type")
-                    for target in template_values["session_movement_targets"]
-                    if isinstance(target, dict)
-                    for entry in target.get("targets", [])
-                    if isinstance(entry, dict) and entry.get("movement_type")
-                ]
-                if target_ids:
-                    post_data.setlist("target_secondary_movement_types", [str(value) for value in target_ids])
+                if template_values["muscle_counts"]:
+                    post_data["muscle_counts_json"] = json.dumps(
+                        template_values["muscle_counts"], ensure_ascii=False
+                    )
                 post_data["template_initialized"] = "1"
+        if post_data.get("session_muscle_targets_json"):
+            try:
+                posted_targets = json.loads(post_data.get("session_muscle_targets_json"))
+            except (TypeError, ValueError):
+                posted_targets = None
+            if isinstance(posted_targets, list):
+                if not posted_targets and post_data.getlist("target_muscles"):
+                    try:
+                        requested_sessions = max(1, int(post_data.get("sessions_per_week") or 1))
+                    except (TypeError, ValueError):
+                        requested_sessions = 1
+                    try:
+                        legacy_counts = json.loads(post_data.get("muscle_counts_json") or "{}")
+                    except (TypeError, ValueError):
+                        legacy_counts = {}
+                    legacy_targets = [
+                        {
+                            "muscle": muscle_id,
+                            "count": legacy_counts.get(str(muscle_id), legacy_counts.get(muscle_id, 1))
+                            if isinstance(legacy_counts, dict) else 1,
+                        }
+                        for muscle_id in post_data.getlist("target_muscles")
+                    ]
+                    posted_targets = [
+                        {"name": f"روز {index + 1}", "targets": legacy_targets, "patterns": []}
+                        for index in range(requested_sessions)
+                    ]
+                post_data["session_muscle_targets_json"] = json.dumps(
+                    self._body_part_targets_from_legacy(posted_targets),
+                    ensure_ascii=False,
+                )
+        else:
+            post_data["session_muscle_targets_json"] = "[]"
         if athlete and not post_data.get("title"):
             post_data["title"] = self._program_title(athlete)
         if (
@@ -519,26 +683,23 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                         {"name": _("روز %(number)s") % {"number": index}}
                         for index in range(1, sessions + 1)
                     ]
-                    selected_ids = []
                 else:
                     try:
-                        targets, selected_ids = automatic_program_service.build_session_targets(
+                        targets, _selected_ids = automatic_program_service.build_session_targets(
                             program_type=form.cleaned_data.get("program_type") or WorkoutProgram.ProgramType.NORMAL,
                             sessions=form.cleaned_data["sessions_per_week"],
-                            current_targets=form.cleaned_data.get("session_movement_targets_json") or [],
-                            selected_ids=[
-                                item.pk
-                                for item in form.cleaned_data.get("target_secondary_movement_types", [])
-                            ],
+                            current_targets=form.cleaned_data.get("session_muscle_targets_json") or [],
+                            selected_ids=[],
+                            seed=form.cleaned_data.get("seed"),
                         )
+                        targets = self._body_part_targets_from_legacy(targets)
                     except ValidationError as exc:
                         form.add_error(None, exc)
                         return render(request, self.template_name, self._context(form, preview))
                 post_data.setlist(
-                    "session_movement_targets_json",
+                    "session_muscle_targets_json",
                     [json.dumps(targets, ensure_ascii=False)],
                 )
-                post_data.setlist("target_secondary_movement_types", selected_ids)
                 form = self._form(post_data)
                 if form.is_valid():
                     post_data["applied_settings"] = self._settings_signature(
@@ -565,7 +726,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                 program_data = post_data.copy()
                 if not program_data.get("start_date"):
                     program_data["start_date"] = timezone.localdate().isoformat()
-                if is_coach_only(request.user):
+                if getattr(request, "portal_access_mode", None) == "coach":
                     program_data["is_published"] = "on"
                     program_data["requires_payment"] = ""
                     program_data["price"] = "0"
@@ -670,29 +831,31 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                     adherence_notification_sent = True
                     messages.success(request, _("اعلان پایبندی برای کاربر انتخاب‌شده ایجاد شد."))
             elif action == "generate":
-                movement_type_counts = (
-                    form.cleaned_data.get("secondary_movement_counts_json") or {}
+                muscle_counts = (
+                    form.cleaned_data.get("muscle_counts_json") or {}
                 )
-                session_movement_targets = (
-                    form.cleaned_data.get("session_movement_targets_json") or []
+                session_muscle_targets = (
+                    form.cleaned_data.get("session_muscle_targets_json") or []
                 )
-                selected = {
-                    str(item.pk): movement_type_counts.get(str(item.pk), 1)
-                    for item in form.cleaned_data["target_secondary_movement_types"]
-                }
+                selected = muscle_counts
                 try:
                     athlete_profile = AthleteTrainingProfile.objects.filter(
                         user=form.cleaned_data["user"]
                     ).first()
                     requested_training_goal = form.cleaned_data.get("athlete_goal") or None
-                    selected_training_goal = requested_training_goal or (
+                    template_training_goal = (
                         form.cleaned_data["template"].training_goal
                         if form.cleaned_data.get("template")
-                        else athlete_profile.primary_goal if athlete_profile else None
+                        else None
+                    )
+                    selected_training_goal = (
+                        template_training_goal
+                        or requested_training_goal
+                        or (athlete_profile.primary_goal if athlete_profile else None)
                     )
                     training_goal_source = (
-                        "admin" if requested_training_goal
-                        else "template" if form.cleaned_data.get("template")
+                        "template" if template_training_goal
+                        else "admin" if requested_training_goal
                         else "athlete_profile" if selected_training_goal
                         else "program_goal"
                     )
@@ -703,9 +866,12 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                         sessions=form.cleaned_data["sessions_per_week"],
                         movements=form.cleaned_data["movements_per_session"],
                         goal=form.cleaned_data["goal"],
-                        training_methods=form.cleaned_data.get("training_methods"),
-                        secondary_movement_counts=selected,
-                        session_movement_targets=session_movement_targets,
+                        muscle_counts=selected,
+                        session_muscle_targets=session_muscle_targets,
+                        priority_body_part=form.cleaned_data.get("priority_body_part") if form.cleaned_data.get("priority_enabled") else None,
+                        priority_sessions=form.cleaned_data.get("priority_sessions") if form.cleaned_data.get("priority_enabled") else None,
+                        priority_movements=form.cleaned_data.get("priority_movements") if form.cleaned_data.get("priority_enabled") else None,
+                        program_type=form.cleaned_data.get("program_type") or WorkoutProgram.ProgramType.NORMAL,
                         athlete=form.cleaned_data["user"],
                         training_goal=selected_training_goal,
                         training_goal_source=training_goal_source,
@@ -746,7 +912,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
 
     def _form(self, data=None):
         form = AutomaticProgrammingForm(data, actor=self.request.user)
-        if is_coach_only(self.request.user):
+        if getattr(self.request, "portal_access_mode", None) == "coach":
             form.fields["user"].queryset = coach_roster_queryset(self.request.user).order_by("fullname")
         return form
 
@@ -754,13 +920,19 @@ class AutomaticProgrammingView(StaffPageMixin, View):
     def _settings_signature(cleaned_data, *, equipment_ids=None):
         athlete = cleaned_data["user"]
         profile = AthleteTrainingProfile.objects.filter(user=athlete).prefetch_related("available_equipment").first()
+        template = cleaned_data.get("template")
         effective_equipment_ids = (
             sorted(profile.available_equipment.values_list("pk", flat=True))
             if equipment_ids is None and profile
             else sorted(equipment_ids or [])
         )
         requested_training_goal = cleaned_data.get("athlete_goal") or None
-        selected_training_goal = requested_training_goal or (profile.primary_goal if profile else None)
+        template_training_goal = template.training_goal if template and template.training_goal else None
+        selected_training_goal = (
+            template_training_goal
+            or requested_training_goal
+            or (profile.primary_goal if profile else None)
+        )
         effective_goal = cleaned_data["goal"]
         mapped_training_goal = automatic_program_service.program_goal_for_training_goal(selected_training_goal)
         if mapped_training_goal and not automatic_program_service._is_cardio_goal(effective_goal):
@@ -772,6 +944,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                 "goal": profile.primary_goal,
                 "sessions": profile.sessions_per_week,
                 "experience": profile.experience_years,
+                "experience_months": profile.experience_months,
                 "session_duration_minutes": profile.session_duration_minutes,
                 "preferred_days": profile.preferred_days,
                 "equipment": sorted(profile.available_equipment.values_list("pk", flat=True)),
@@ -784,10 +957,14 @@ class AutomaticProgrammingView(StaffPageMixin, View):
         )
         preferences = AutomaticProgramService._exercise_preferences(athlete.pk)
         last_performance = AutomaticProgramService._last_performance_snapshot(athlete.pk)
-        template = cleaned_data.get("template")
         exercises = list(
-            Exercise.objects.prefetch_related("required_equipment_types", "excluded_abnormalities")
-            .select_related("difficulty_level", "movement_type", "secondary_movement_type", "equipment_type")
+            Exercise.objects.prefetch_related(
+                "required_equipment_types",
+                "excluded_abnormalities",
+                "discouraged_abnormalities",
+                "suitable_abnormalities",
+            )
+            .select_related("difficulty_level", "movement_type", "primary_muscle", "equipment_type", "body_part", "body_part__parent")
             .order_by("pk")
         )
         cardio_catalog = list(CardioExercise.objects.prefetch_related("required_equipment_types").order_by("pk"))
@@ -795,7 +972,10 @@ class AutomaticProgrammingView(StaffPageMixin, View):
             "algorithm_version": AutomaticProgramService.ALGORITHM_VERSION,
             "user": athlete.pk,
             "program_type": cleaned_data.get("program_type") or "normal",
-            "training_methods": sorted(cleaned_data.get("training_methods") or []),
+            "priority_enabled": bool(cleaned_data.get("priority_enabled")),
+            "priority_body_part": cleaned_data.get("priority_body_part").pk if cleaned_data.get("priority_body_part") else None,
+            "priority_sessions": cleaned_data.get("priority_sessions"),
+            "priority_movements": cleaned_data.get("priority_movements"),
             "difficulty": cleaned_data["difficulty"].pk,
             "abnormalities": sorted(item.pk for item in cleaned_data.get("abnormalities", [])),
             "sessions": cleaned_data["sessions_per_week"],
@@ -805,9 +985,17 @@ class AutomaticProgrammingView(StaffPageMixin, View):
             "selected_training_goal": selected_training_goal,
             "seed": cleaned_data.get("seed") or "",
             "equipment_selection": effective_equipment_ids,
-            "selected_targets": sorted(item.pk for item in cleaned_data.get("target_secondary_movement_types", [])),
-            "movement_counts": cleaned_data.get("secondary_movement_counts_json") or {},
-            "session_targets": cleaned_data.get("session_movement_targets_json") or [],
+            "selected_targets": sorted(
+                {
+                    str(entry.get("body_part"))
+                    for target in cleaned_data.get("session_muscle_targets_json", [])
+                    if isinstance(target, dict)
+                    for entry in target.get("body_parts", [])
+                    if isinstance(entry, dict) and entry.get("body_part")
+                }
+            ),
+            "movement_counts": cleaned_data.get("muscle_counts_json") or {},
+            "session_targets": cleaned_data.get("session_muscle_targets_json") or [],
             "profile": profile_data,
             "readiness": readiness,
             "adherence": adherence,
@@ -828,7 +1016,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
             ),
             "volume_landmarks": list(
                 MuscleVolumeLandmark.objects.order_by("pk").values_list(
-                    "pk", "mev", "mav", "mrv", "updated_at"
+                    "pk", "body_part_id", "training_goal", "experience_band", "mev", "mav", "mrv", "updated_at"
                 )
             ),
             "template": {
@@ -889,6 +1077,13 @@ class AutomaticProgrammingView(StaffPageMixin, View):
             if selected_athlete
             else None
         )
+        selected_profile_experience_months = (
+            selected_profile.experience_months
+            if selected_profile and selected_profile.experience_months is not None
+            else selected_profile.experience_years * 12
+            if selected_profile and selected_profile.experience_years is not None
+            else None
+        )
         selected_adherence = TrainingAdherenceService.snapshot(selected_athlete) if selected_athlete else None
         preview_data = preview if isinstance(preview, dict) else {
             "days": [], "correctives": [], "metadata": {}, "token": ""
@@ -918,39 +1113,103 @@ class AutomaticProgrammingView(StaffPageMixin, View):
             else {}
         )
         exercise_catalog = []
+        strength_estimates = {}
+        if selected_athlete:
+            cutoff = timezone.now() - timedelta(days=180)
+            for estimate in ExerciseStrengthEstimate.objects.filter(
+                user=selected_athlete,
+                measured_on__gte=cutoff,
+                e1rm_kg__gt=0,
+            ).order_by("exercise_id", "-measured_on", "-pk").values("exercise_id", "e1rm_kg"):
+                strength_estimates.setdefault(estimate["exercise_id"], str(estimate["e1rm_kg"]))
         cardio_catalog = []
-        body_part_catalog = []
+        body_part_catalog = [
+            {
+                "id": item.pk,
+                "name": item.name,
+                "parent_id": item.parent_id,
+                "parent": item.parent.name if item.parent_id else "",
+                "label": f"{item.parent.name} › {item.name}" if item.parent_id else item.name,
+            }
+            for item in ExerciseBodyPart.objects.select_related("parent")
+            .exclude(name_en__in=("Needs Review", "Unclassified"))
+            .exclude(parent__name_en="Needs Review")
+            .order_by("parent__name", "name", "pk")
+        ]
+        movement_pattern_body_parts = {}
+        movement_pattern_body_part_rows = (
+            Exercise.objects.filter(body_part_needs_review=False)
+            .exclude(body_part__name_en__in=("Needs Review", "Unclassified"))
+            .exclude(body_part__parent__name_en="Needs Review")
+            .values("movement_type_id", "body_part_id", "body_part__parent_id")
+            .annotate(exercise_count=Count("pk"))
+            .order_by("movement_type_id", "-exercise_count", "body_part_id")
+        )
+        for row in movement_pattern_body_part_rows:
+            pattern_id = str(row["movement_type_id"])
+            ordered_ids = movement_pattern_body_parts.setdefault(pattern_id, [])
+            for body_part_id in (row["body_part__parent_id"], row["body_part_id"]):
+                if body_part_id and str(body_part_id) not in ordered_ids:
+                    ordered_ids.append(str(body_part_id))
+        finishing_movement_pattern_ids = [
+            str(item.pk)
+            for item in ExerciseMovementType.objects.order_by("pk")
+            if AutomaticProgramService._is_core_or_lower_back_movement_type(item)
+        ]
         corrective_catalog = []
         if preview_data.get("days") or preview_data.get("correctives"):
             exercise_catalog = [
                 {
                     "id": item.pk,
                     "name": item.name,
-                    "secondary_movement_type": item.secondary_movement_type.name if item.secondary_movement_type else "",
+                    "name_en": item.name_en,
+                    "pressure_type": item.pressure_type.name if item.pressure_type_id else "",
+                    "primary_muscle": item.primary_muscle.name if item.primary_muscle else "",
                     "difficulty_level": item.difficulty_level.name if item.difficulty_level else "",
                     "body_part_id": item.body_part_id,
+                    "body_part_parent_id": item.body_part.parent_id if item.body_part and item.body_part.parent_id else None,
                     "body_part": item.body_part.name if item.body_part else "",
+                    "body_part_parent": item.body_part.parent.name if item.body_part and item.body_part.parent_id else "",
                     "equipment_ids": sorted(
                         [required.pk for required in item.required_equipment_types.all()]
-                        or ([item.equipment_type_id] if item.equipment_type_id else [])
+                        or (
+                            [item.equipment_type_id]
+                            if item.equipment_type_id
+                            and not AutomaticProgramService._is_bodyweight_equipment(item.equipment_type)
+                            else []
+                        )
                     ),
                     "excluded_abnormality_ids": sorted(
                         abnormality.pk for abnormality in item.excluded_abnormalities.all()
                     ),
+                    "discouraged_abnormality_ids": sorted(
+                        abnormality.pk for abnormality in item.discouraged_abnormalities.all()
+                    ),
+                    "estimated_1rm_kg": strength_estimates.get(item.pk, ""),
+                    "load_increment_kg": str(item.equipment_type.load_increment_kg or "") if item.equipment_type_id else "",
+                    "importance_factor": item.importance_factor,
                 }
                 for item in Exercise.objects.select_related(
-                    "body_part", "secondary_movement_type", "difficulty_level"
+                    "body_part", "body_part__parent", "primary_muscle", "difficulty_level", "equipment_type", "pressure_type"
                 ).only(
                     "pk",
                     "name",
-                    "secondary_movement_type_id",
-                    "secondary_movement_type__name",
+                    "name_en",
+                    "pressure_type_id",
+                    "pressure_type__name",
+                    "primary_muscle_id",
+                    "primary_muscle__name",
                     "difficulty_level_id",
                     "difficulty_level__name",
                     "body_part_id",
                     "body_part__name",
+                    "body_part__parent__name",
                     "equipment_type_id",
-                ).prefetch_related("required_equipment_types", "excluded_abnormalities").all()
+                    "equipment_type__name",
+                    "equipment_type__name_en",
+                    "equipment_type__load_increment_kg",
+                    "importance_factor",
+                ).prefetch_related("required_equipment_types", "excluded_abnormalities", "discouraged_abnormalities").all()
             ]
             cardio_catalog = [
                 {
@@ -964,10 +1223,6 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                     "pk", "name", "performance_type"
                 ).prefetch_related("required_equipment_types").all()
             ]
-            body_part_catalog = [
-                {"id": item.pk, "name": item.name}
-                for item in ExerciseBodyPart.objects.only("pk", "name")
-            ]
             corrective_catalog = [
                 {"id": item.pk, "name": item.name}
                 for item in CorrectiveExercise.objects.only("pk", "name")
@@ -979,6 +1234,13 @@ class AutomaticProgrammingView(StaffPageMixin, View):
             "exercise_catalog": exercise_catalog,
             "cardio_catalog": cardio_catalog,
             "body_part_catalog": body_part_catalog,
+            "movement_pattern_body_parts": movement_pattern_body_parts,
+            "finishing_movement_pattern_ids": finishing_movement_pattern_ids,
+            "training_method_options": [
+                {"value": value, "label": str(label)}
+                for value, label in ExerciseTrainingMethod.choices
+            ],
+            "prescription_catalogs": self._prescription_catalogs_for_form(form),
             "corrective_catalog": corrective_catalog,
             "athlete_catalog": [
                 {
@@ -994,6 +1256,13 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                             "goal": training_profiles[athlete.pk].get_primary_goal_display(),
                             "primary_goal": training_profiles[athlete.pk].primary_goal,
                             "experience_years": training_profiles[athlete.pk].experience_years,
+                            "experience_months": (
+                                training_profiles[athlete.pk].experience_months
+                                if training_profiles[athlete.pk].experience_months is not None
+                                else training_profiles[athlete.pk].experience_years * 12
+                                if training_profiles[athlete.pk].experience_years is not None
+                                else None
+                            ),
                             "session_duration_minutes": training_profiles[athlete.pk].session_duration_minutes,
                             "preferred_days": training_profiles[athlete.pk].preferred_days or [],
                             "equipment": [item.name for item in training_profiles[athlete.pk].available_equipment.all()],
@@ -1006,6 +1275,15 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                 for athlete in athletes
             ],
             "selected_profile": selected_profile,
+            "selected_profile_experience_months": selected_profile_experience_months,
+            "difficulty_catalog": [
+                {
+                    "id": item.pk,
+                    "name": item.name,
+                    "rank": AutomaticProgramService._difficulty_rank(item),
+                }
+                for item in ExerciseDifficultyLevel.objects.only("pk", "name", "name_en", "sort_order").order_by("sort_order", "pk")
+            ],
             "selected_athlete": selected_athlete,
             "selected_adherence": selected_adherence,
             "adherence_warning_threshold": TrainingAdherenceService.LOW_ADHERENCE_PERCENT,
@@ -1016,7 +1294,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                 date=timezone.localdate()
             ).strftime("%Y/%m/%d"),
             "active_section": self.active_section,
-            "is_coach_only": is_coach_only(self.request.user),
+            "is_coach_only": getattr(self.request, "portal_access_mode", None) == "coach",
             "page_title": _("برنامه‌ریزی خودکار"),
             "default_start_date": (
                 self.request.POST.get("start_date")
@@ -1025,9 +1303,28 @@ class AutomaticProgrammingView(StaffPageMixin, View):
             "posted_end_date": self.request.POST.get("end_date", ""),
         }
 
+    @staticmethod
+    def _prescription_catalogs_for_form(form):
+        goal = "general"
+        if getattr(form, "is_bound", False) and form.is_valid():
+            goal = form.cleaned_data.get("goal") or "general"
+        elif form.initial.get("goal"):
+            goal = form.initial["goal"]
+        catalogs = {}
+        for method, _label in ExerciseTrainingMethod.choices:
+            try:
+                catalog = automatic_program_service._prescription_catalogs(goal, method)
+                automatic_program_service._prescription_for_index(catalog, 0, method=method)
+                catalogs[method] = catalog
+            except ValidationError:
+                catalogs[method] = None
+        return catalogs
+
 
 class AdminProgramMixin(StaffUserMixin):
     active_section = "records"
+    admin_permission_required = "manage_training_programs"
+    coach_capability_required = "coach_manage_programs"
 
     def _get_program(self, pk=None):
         if not pk:
@@ -1069,6 +1366,18 @@ class AdminProgramListView(AdminProgramMixin, TemplateView):
         context["programs"] = programs
         context.update(programs_page)
         return context
+
+
+class AdminProgramCopyView(AdminProgramMixin, View):
+    def post(self, request, user_id, pk):
+        source = self._get_program(pk)
+        program = gym_program_service.copy_program(
+            program=source,
+            target_user=self.target_user,
+            prescribed_by=request.user,
+        )
+        messages.success(request, _("برنامه و نسخه‌های ذخیره‌شدهٔ آن کپی شد؛ بذر برنامهٔ منبع برای ردیابی حفظ شد."))
+        return redirect("register:admin_program_list", user_id=program.user_id)
 
 
 class AdminProgramFormView(AdminProgramMixin, View):
@@ -1137,9 +1446,10 @@ class AdminProgramFormView(AdminProgramMixin, View):
                     "muscle": exercise.primary_muscle.name,
                     "body_part_id": exercise.body_part_id,
                     "body_part": exercise.body_part.name,
+                    "body_part_parent": exercise.body_part.parent.name if exercise.body_part.parent_id else "",
                 }
                 for exercise in Exercise.objects.select_related(
-                    "primary_muscle", "body_part"
+                    "primary_muscle", "body_part", "body_part__parent"
                 ).only(
                     "pk",
                     "name",
@@ -1147,6 +1457,7 @@ class AdminProgramFormView(AdminProgramMixin, View):
                     "primary_muscle__name",
                     "body_part_id",
                     "body_part__name",
+                    "body_part__parent__name",
                 )
             ],
             "cardio_catalog": [
@@ -1159,8 +1470,12 @@ class AdminProgramFormView(AdminProgramMixin, View):
                 for exercise in CardioExercise.objects.only("pk", "name", "performance_type")
             ],
             "body_part_catalog": [
-                {"id": item.pk, "name": item.name}
-                for item in ExerciseBodyPart.objects.only("pk", "name")
+                {"id": item.pk, "name": item.name, "parent_id": item.parent_id, "parent": item.parent.name if item.parent_id else ""}
+                for item in ExerciseBodyPart.objects.select_related("parent").filter(
+                    parent__isnull=False
+                ).exclude(name_en="Unclassified").exclude(parent__name_en="Needs Review").only(
+                    "pk", "name", "parent_id", "parent__name"
+                )
             ],
             "set_catalog": [
                 {"value": item.set_count, "label": str(item)}
@@ -1192,7 +1507,7 @@ class AdminProgramFormView(AdminProgramMixin, View):
             ],
             "program_payload": raw_payload,
             "active_section": self.active_section,
-            "is_coach_only": is_coach_only(self.request.user),
+            "is_coach_only": getattr(self.request, "portal_access_mode", None) == "coach",
             "page_title": _("ویرایش برنامه بدنسازی") if program else _("افزودن برنامه بدنسازی"),
         }
 
@@ -1226,7 +1541,7 @@ class AdminProgramPdfView(AdminProgramMixin, View):
         return response
 
 
-class MuscleListView(AdminPageMixin, TemplateView):
+class MuscleListView(LibraryPageMixin, TemplateView):
     template_name = "admin_portal/gym/muscle_list.html"
     active_section = "library"
 
@@ -1247,7 +1562,7 @@ class MuscleListView(AdminPageMixin, TemplateView):
         return context
 
 
-class MuscleFormView(AdminPageMixin, View):
+class MuscleFormView(LibraryPageMixin, View):
     template_name = "admin_portal/gym/muscle_form.html"
     active_section = "library"
 
@@ -1286,20 +1601,60 @@ class MuscleBulkDeleteView(GymLibraryBulkDeleteView):
     list_route = "register:admin_muscle_list"
 
 
-class ExerciseListView(AdminPageMixin, TemplateView):
+class ExerciseListView(LibraryPageMixin, TemplateView):
     template_name = "admin_portal/gym/exercise_list.html"
     active_section = "library"
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         query = (self.request.GET.get("query") or "").strip()
+        needs_review = self.request.GET.get("needs_review") == "1"
+
+        def get_filter_id(param_name):
+            try:
+                value = int(self.request.GET.get(param_name, ""))
+            except (TypeError, ValueError):
+                return None
+            return value if value > 0 else None
+
+        body_part_filter_id = get_filter_id("body_part")
+        equipment_filter_id = get_filter_id("equipment")
+        sport_type_filter_id = get_filter_id("sport_type")
+        exercises = gym_library_service.search_exercises(query)
+        if needs_review:
+            exercises = exercises.filter(body_part_needs_review=True)
+        if body_part_filter_id:
+            exercises = exercises.filter(
+                Q(body_part_id=body_part_filter_id)
+                | Q(body_part__parent_id=body_part_filter_id)
+            )
+        if equipment_filter_id:
+            exercises = exercises.filter(
+                Q(required_equipment_types__id=equipment_filter_id)
+                | (
+                    Q(required_equipment_types__isnull=True)
+                    & Q(equipment_type_id=equipment_filter_id)
+                )
+            ).distinct()
+        if sport_type_filter_id:
+            exercises = exercises.filter(sport_type_id=sport_type_filter_id)
         exercises_page = paginate_gym_queryset(
-            self.request, gym_library_service.search_exercises(query).order_by("name", "pk")
+            self.request,
+            exercises.select_related("body_part__parent", "sport_type").order_by("name", "pk"),
         )
         context.update(
             {
                 "form": LibrarySearchForm(initial={"query": query}),
                 "search_query": query,
+                "needs_review": needs_review,
+                "body_parts": ExerciseBodyPart.objects.select_related("parent").order_by(
+                    "parent__name", "name"
+                ),
+                "equipment_types": ExerciseEquipmentType.objects.order_by("name"),
+                "sport_types": ExerciseSportType.objects.order_by("name"),
+                "body_part_filter_id": body_part_filter_id,
+                "equipment_filter_id": equipment_filter_id,
+                "sport_type_filter_id": sport_type_filter_id,
                 "exercises": exercises_page["page_obj"].object_list,
             }
         )
@@ -1307,7 +1662,7 @@ class ExerciseListView(AdminPageMixin, TemplateView):
         return context
 
 
-class ExerciseFormView(AdminPageMixin, View):
+class ExerciseFormView(LibraryPageMixin, View):
     template_name = "admin_portal/gym/exercise_form.html"
     active_section = "library"
 
@@ -1328,6 +1683,7 @@ class ExerciseFormView(AdminPageMixin, View):
         return {
             "form": form,
             "exercise": instance,
+            "needs_body_part_review": bool(instance and instance.body_part_needs_review),
             "active_section": self.active_section,
             "page_title": _("ویرایش حرکت") if instance else _("افزودن حرکت"),
         }
@@ -1346,7 +1702,7 @@ class ExerciseBulkDeleteView(GymLibraryBulkDeleteView):
     list_route = "register:admin_exercise_list"
 
 
-class CorrectiveExerciseListView(AdminPageMixin, TemplateView):
+class CorrectiveExerciseListView(LibraryPageMixin, TemplateView):
     template_name = "admin_portal/gym/corrective_list.html"
     active_section = "library"
 
@@ -1367,7 +1723,7 @@ class CorrectiveExerciseListView(AdminPageMixin, TemplateView):
         return context
 
 
-class CorrectiveExerciseFormView(AdminPageMixin, View):
+class CorrectiveExerciseFormView(LibraryPageMixin, View):
     template_name = "admin_portal/gym/corrective_form.html"
     active_section = "library"
 
@@ -1406,7 +1762,7 @@ class CorrectiveExerciseBulkDeleteView(GymLibraryBulkDeleteView):
     list_route = "register:admin_corrective_list"
 
 
-class LookupKeyMixin(AdminPageMixin):
+class LookupKeyMixin(LibraryPageMixin):
     active_section = "library"
 
     def dispatch(self, request, *args, **kwargs):
@@ -1443,14 +1799,24 @@ class LookupListView(LookupKeyMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         fields = self.lookup_fields
+        lookup_items = gym_library_service.list_lookup(self.lookup_cfg["model"])
+        if self.lookup_key == "body-part":
+            lookup_items = lookup_items.exclude(name_en__in=("Needs Review", "Unclassified")).exclude(
+                parent__name_en="Needs Review"
+            )
         items_page = paginate_gym_queryset(
             self.request,
-            gym_library_service.list_lookup(self.lookup_cfg["model"]).order_by("pk"),
+            lookup_items.order_by(
+                "parent__name", "name", "pk"
+            ) if self.lookup_key == "body-part" else gym_library_service.list_lookup(self.lookup_cfg["model"]).order_by("pk"),
         )
         context["items"] = [
             {
                 "pk": obj.pk,
-                "primary": getattr(obj, fields[0]),
+                "primary": (
+                    f"{obj.parent.name} › {obj.name}" if self.lookup_key == "body-part" and obj.parent_id else getattr(obj, fields[0])
+                ),
+                "is_parent": self.lookup_key == "body-part" and not obj.parent_id,
                 "secondary": getattr(obj, fields[1]) if len(fields) > 1 else "",
                 "tertiary": (
                     obj.get_method_display()
@@ -1470,12 +1836,20 @@ class LookupFormView(LookupKeyMixin, View):
 
     def get(self, request, key, pk=None):
         instance = get_object_or_404(self.lookup_cfg["model"], pk=pk) if pk else None
-        form = build_lookup_form(self.lookup_cfg["model"], fields=self.lookup_fields, instance=instance)
+        form = (
+            ExerciseBodyPartForm(instance=instance)
+            if self.lookup_key == "body-part"
+            else build_lookup_form(self.lookup_cfg["model"], fields=self.lookup_fields, instance=instance)
+        )
         return render(request, self.template_name, self._context(form, instance))
 
     def post(self, request, key, pk=None):
         instance = get_object_or_404(self.lookup_cfg["model"], pk=pk) if pk else None
-        form = build_lookup_form(self.lookup_cfg["model"], fields=self.lookup_fields, data=request.POST, instance=instance)
+        form = (
+            ExerciseBodyPartForm(request.POST, instance=instance)
+            if self.lookup_key == "body-part"
+            else build_lookup_form(self.lookup_cfg["model"], fields=self.lookup_fields, data=request.POST, instance=instance)
+        )
         if form.is_valid():
             gym_library_service.save_lookup(form)
             return redirect("register:admin_lookup_list", key=self.lookup_key)

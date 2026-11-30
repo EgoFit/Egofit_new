@@ -1,12 +1,12 @@
 (function () {
     "use strict";
 
-    var muscle = document.getElementById("id_muscle");
+    var bodyPart = document.getElementById("id_body_part");
     var goal = document.getElementById("id_training_goal");
     var experience = document.getElementById("id_experience_band");
     var notice = document.querySelector("[data-muscle-volume-notice]");
     var dataNode = document.getElementById("muscle-volume-existing-landmarks");
-    if (!muscle || !goal || !experience || !notice || !dataNode) return;
+    if (!bodyPart || !goal || !experience || !notice || !dataNode) return;
 
     var entries = [];
     try {
@@ -17,7 +17,7 @@
 
     function renderNotice() {
         var existing = entries.filter(function (entry) {
-            return String(entry.muscle_id) === String(muscle.value);
+            return String(entry.body_part_id) === String(bodyPart.value);
         });
         notice.replaceChildren();
         notice.hidden = existing.length === 0;
@@ -29,7 +29,7 @@
         var heading = document.createElement("strong");
         heading.textContent = exact
             ? "برای این ترکیب قبلاً مقدار ثبت شده است؛ مورد موجود را ویرایش کنید."
-            : "برای این عضله تنظیمات دیگری ثبت شده است. ترکیب هدف و سطح تجربه را بررسی کنید.";
+            : "برای این بخش بدن تنظیمات دیگری ثبت شده است. ترکیب هدف و سطح تجربه را بررسی کنید.";
         notice.appendChild(heading);
 
         var links = document.createElement("div");
@@ -44,7 +44,7 @@
         notice.appendChild(links);
     }
 
-    [muscle, goal, experience].forEach(function (field) {
+    [bodyPart, goal, experience].forEach(function (field) {
         field.addEventListener("change", renderNotice);
     });
     renderNotice();

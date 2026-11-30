@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import copy, deepcopy
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -8,11 +9,15 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Prefetch, QuerySet
 from django.utils.translation import gettext_lazy as _
+from django.utils import timezone
 
 from account.domain.exercise_goals import goal_lookup_aliases
+from account.domain.automatic_program_rules import validate_fixed_method_prescription
 from account.utils import normalize_digits
 from account.services.notification_service import NotificationService
 from account.services.exercise_goal_service import ExerciseGoalService
+from account.services.automatic_program_service import AutomaticProgramService
+from account.services.exercise_pressure_service import ExercisePressureService
 from account.models import (
     CardioExercise,
     CorrectiveExercise,
@@ -21,6 +26,7 @@ from account.models import (
     ExerciseRepetitionType,
     ExerciseRestType,
     ExerciseSetType,
+    ExerciseTrainingMethod,
     WorkoutProgram,
     WorkoutProgramCorrective,
     WorkoutProgramDay,
@@ -39,6 +45,49 @@ class GymProgramService:
     MAX_DAYS = 14
     MAX_ITEMS_PER_DAY = 50
     MAX_CORRECTIVES = 50
+
+    @transaction.atomic
+    def copy_program(self, *, program: WorkoutProgram, target_user: Any, prescribed_by: Any) -> WorkoutProgram:
+        """Duplicate a saved program and its editable prescription verbatim."""
+        if not program or program.user_id != getattr(target_user, "pk", None):
+            raise ValidationError(_("برنامه برای ورزشکار انتخاب‌شده معتبر نیست."))
+
+        source = self.get_program_queryset().get(pk=program.pk, user=target_user)
+        cloned = WorkoutProgram()
+        for field in WorkoutProgram._meta.concrete_fields:
+            if field.primary_key or field.name in {"created_at", "updated_at"}:
+                continue
+            setattr(cloned, field.attname, getattr(source, field.attname))
+        cloned.title = f"{source.title} (کپی)"[:150]
+        cloned.revision = 1
+        cloned.prescribed_by = prescribed_by
+        metadata = deepcopy(source.generation_metadata or {})
+        metadata["copied_from_program_id"] = source.pk
+        metadata["copied_from_seed"] = source.generation_seed
+        metadata["copied_at"] = timezone.now().isoformat()
+        cloned.generation_metadata = metadata
+        cloned.save()
+
+        for source_day in source.days.all():
+            cloned_day = copy(source_day)
+            cloned_day.pk = None
+            cloned_day.id = None
+            cloned_day.program = cloned
+            cloned_day.save()
+            for source_item in source_day.items.all():
+                cloned_item = copy(source_item)
+                cloned_item.pk = None
+                cloned_item.id = None
+                cloned_item.day = cloned_day
+                cloned_item.save()
+
+        for source_item in source.corrective_items.all():
+            cloned_item = copy(source_item)
+            cloned_item.pk = None
+            cloned_item.id = None
+            cloned_item.program = cloned
+            cloned_item.save()
+        return cloned
 
     @staticmethod
     def parse_set_count(value: str | None) -> int:
@@ -110,6 +159,7 @@ class GymProgramService:
                                 item.third_exercise.name if item.third_exercise_id else ""
                             ),
                             "goal": item.goal,
+                            "training_method": item.training_method or ExerciseTrainingMethod.NORMAL,
                             "sets": item.sets,
                             "reps": item.reps,
                             "rest": item.rest,
@@ -169,6 +219,74 @@ class GymProgramService:
             "generation_metadata": program.generation_metadata,
         }
 
+    @staticmethod
+    def _apply_automatic_movement_rules(days_payload, exercises):
+        """Reapply movement guidance after an editor manually changes selections."""
+        repetition_cache = {}
+
+        def contains_lumbar_movement(item):
+            for exercise_key in ("exercise", "superset_exercise", "third_exercise"):
+                if exercise_key == "exercise" and str(item.get("exercise_type") or "strength").lower() == "cardio":
+                    continue
+                try:
+                    exercise = exercises.get(int(item.get(exercise_key) or 0))
+                except (TypeError, ValueError):
+                    exercise = None
+                if exercise is not None and AutomaticProgramService._is_lumbar_body_part(exercise.body_part):
+                    return True
+            return False
+
+        for day in days_payload:
+            day_items = day.get("items", [])
+            for item in day_items:
+                AutomaticProgramService._annotate_movement_rules(item, exercises)
+                goal = GymProgramService._normalize_goal(item.get("goal"))
+                method = str(item.get("training_method") or ExerciseTrainingMethod.NORMAL)
+                for exercise_key, reps_key in (
+                    ("exercise", "reps"),
+                    ("superset_exercise", "superset_reps"),
+                    ("third_exercise", "third_reps"),
+                ):
+                    if exercise_key == "exercise" and str(item.get("exercise_type") or "strength").lower() == "cardio":
+                        continue
+                    try:
+                        exercise = exercises.get(int(item.get(exercise_key) or 0))
+                    except (TypeError, ValueError):
+                        exercise = None
+                    if exercise is None or not ExercisePressureService.includes_time(exercise):
+                        continue
+                    if "ثانیه" in str(item.get(reps_key) or item.get("reps") or ""):
+                        continue
+                    cache_key = (goal, method)
+                    if cache_key not in repetition_cache:
+                        aliases = goal_lookup_aliases(goal)
+                        values = list(
+                            ExerciseRepetitionType.objects.filter(
+                                goal__in=aliases,
+                                method=method,
+                                reps__icontains="ثانیه",
+                            ).order_by("pk").values_list("reps", flat=True)
+                        )
+                        if not values and method != ExerciseTrainingMethod.NORMAL:
+                            values = list(
+                                ExerciseRepetitionType.objects.filter(
+                                    goal__in=aliases,
+                                    method=ExerciseTrainingMethod.NORMAL,
+                                    reps__icontains="ثانیه",
+                                ).order_by("pk").values_list("reps", flat=True)
+                            )
+                        repetition_cache[cache_key] = values
+                    values = repetition_cache[cache_key]
+                    if not values:
+                        raise ValidationError(
+                            _("برای حرکت زمان‌دار، نسخهٔ تکرار برحسب ثانیه در کتابخانهٔ هدف انتخاب‌شده ثبت نشده است.")
+                        )
+                    item[reps_key] = values[0]
+            lumbar_items = [item for item in day_items if contains_lumbar_movement(item)]
+            if lumbar_items:
+                lumbar_item_ids = {id(item) for item in lumbar_items}
+                day["items"] = [item for item in day_items if id(item) not in lumbar_item_ids] + lumbar_items
+
     @transaction.atomic
     def save_program(
         self,
@@ -212,7 +330,7 @@ class GymProgramService:
 
         exercises = {
             exercise.pk: exercise
-            for exercise in Exercise.objects.filter(pk__in=exercise_ids)
+            for exercise in Exercise.objects.filter(pk__in=exercise_ids).select_related("pressure_type", "body_part")
         }
         cardio_exercises = {
             exercise.pk: exercise
@@ -231,6 +349,9 @@ class GymProgramService:
         missing_correctives = corrective_ids - correctives.keys()
         if missing_correctives:
             raise ValidationError(_("یکی از حرکت‌های اصلاحی انتخاب‌شده در کتابخانه وجود ندارد."))
+
+        if generation_metadata is not None:
+            self._apply_automatic_movement_rules(days_payload, exercises)
 
         program = program_form.save(commit=False)
         is_new = program.pk is None
@@ -253,6 +374,7 @@ class GymProgramService:
 
         program.days.all().delete()
         program.corrective_items.all().delete()
+        method_catalog_cache = {}
 
         for day_order, day_data in enumerate(days_payload, start=1):
             day = WorkoutProgramDay.objects.create(
@@ -295,9 +417,93 @@ class GymProgramService:
                 if third_id and third_id == superset_id:
                     raise ValidationError(_("حرکت سوم باید با حرکت دوم متفاوت باشد."))
                 goal = self._normalize_goal(item_data.get("goal"))
-                self._validate_lookup_value(ExerciseSetType, "set_count", item_data.get("sets"), goal)
-                self._validate_lookup_value(ExerciseRepetitionType, "reps", item_data.get("reps"), goal)
-                self._validate_lookup_value(ExerciseRestType, "rest_time", item_data.get("rest"), goal)
+                training_method = str(item_data.get("training_method") or ExerciseTrainingMethod.NORMAL).strip()
+                if training_method not in ExerciseTrainingMethod.values:
+                    raise ValidationError(_("روش تمرین انتخاب‌شده معتبر نیست."))
+                timed_main_movement = (
+                    exercise_id is not None
+                    and ExercisePressureService.includes_time(exercises.get(exercise_id))
+                )
+                method_note = AutomaticProgramService.METHOD_NOTES.get(training_method, "")
+                note_value = self._text(item_data.get("note"), _("نکته"), max_length=5000)
+                if method_note and method_note not in note_value:
+                    note_value = " — ".join(value for value in (note_value, method_note) if value)
+                if training_method in {ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET}:
+                    required_companions = 2 if training_method == ExerciseTrainingMethod.TRISET else 1
+                    if not superset_id or (required_companions == 2 and not third_id):
+                        raise ValidationError(_("برای روش سوپرست/تری‌ست، حرکت دوم و در تری‌ست حرکت سوم را انتخاب کنید."))
+                    main_exercise = exercises.get(exercise_id)
+                    companion_exercises = [exercises.get(superset_id)] + ([exercises.get(third_id)] if third_id else [])
+                    main_root = (main_exercise.body_part.parent_id or main_exercise.body_part_id) if main_exercise else None
+                    if any(
+                        companion is None
+                        or (companion.body_part.parent_id or companion.body_part_id) != main_root
+                        for companion in companion_exercises[:required_companions]
+                    ):
+                        raise ValidationError(_("حرکت‌های سوپرست و تری‌ست باید از همان گروه بدنی حرکت اصلی باشند."))
+                if training_method in {
+                    ExerciseTrainingMethod.GVT,
+                    ExerciseTrainingMethod.FST_7,
+                    ExerciseTrainingMethod.EXPRESS_CIRCUITS,
+                    ExerciseTrainingMethod.REST_PAUSE,
+                }:
+                    method_error = validate_fixed_method_prescription(
+                        training_method,
+                        goal,
+                        item_data,
+                        allow_timed_reps=timed_main_movement,
+                    )
+                    if method_error:
+                        if method_error == "gvt_goal":
+                            raise ValidationError(_("GVT فقط برای هدف حجم یا قدرت نسخهٔ ثابت دارد."))
+                        raise ValidationError(_("ست، تکرار، استراحت یا درصد بار با قواعد روش انتخاب‌شده سازگار نیست."))
+                fixed_method = training_method in {
+                    ExerciseTrainingMethod.GVT,
+                    ExerciseTrainingMethod.FST_7,
+                    ExerciseTrainingMethod.EXPRESS_CIRCUITS,
+                    ExerciseTrainingMethod.REST_PAUSE,
+                }
+                catalog_key = (goal, training_method)
+                if catalog_key not in method_catalog_cache:
+                    if fixed_method:
+                        method_catalog_cache[catalog_key] = False
+                    else:
+                        try:
+                            AutomaticProgramService._prescription_catalogs(goal, training_method)
+                            method_catalog_cache[catalog_key] = True
+                        except ValidationError:
+                            method_catalog_cache[catalog_key] = False
+                method_catalog_complete = method_catalog_cache[catalog_key]
+                if training_method in {
+                    ExerciseTrainingMethod.PYRAMID,
+                    ExerciseTrainingMethod.REVERSE_PYRAMID,
+                    ExerciseTrainingMethod.TWENTY_ONE_REPS,
+                    ExerciseTrainingMethod.DROP_SET,
+                    ExerciseTrainingMethod.LOW_TO_HIGH,
+                    ExerciseTrainingMethod.HIGH_TO_LOW,
+                } and not method_catalog_complete and not timed_main_movement:
+                    method_label = dict(ExerciseTrainingMethod.choices).get(training_method, training_method)
+                    raise ValidationError(
+                        _("برای روش «%(method)s» نسخهٔ ست، تکرار و استراحت در کتابخانه کامل نیست؛ روش را اصلاح کنید یا داده‌های کتابخانه را تکمیل کنید.")
+                        % {"method": method_label}
+                    )
+                if method_catalog_complete:
+                    if (
+                        training_method in AutomaticProgramService.SET_MATCHED_REPETITION_METHODS
+                        and not timed_main_movement
+                    ):
+                        compatible_repetitions = AutomaticProgramService._repetitions_compatible_with_sets(
+                            [str(item_data.get("reps") or "")],
+                            str(item_data.get("sets") or ""),
+                            training_method,
+                        )
+                        if not compatible_repetitions:
+                            raise ValidationError(_("تعداد تکرارهای روش انتخاب‌شده با تعداد ست‌ها سازگار نیست."))
+                if not fixed_method:
+                    self._validate_lookup_value(ExerciseSetType, "set_count", item_data.get("sets"), goal, training_method, method_catalog_complete)
+                    if not timed_main_movement:
+                        self._validate_lookup_value(ExerciseRepetitionType, "reps", item_data.get("reps"), goal, training_method, method_catalog_complete)
+                    self._validate_lookup_value(ExerciseRestType, "rest_time", item_data.get("rest"), goal, training_method, method_catalog_complete)
                 warmup_payload = item_data.get("warmup_sets") or []
                 if not isinstance(warmup_payload, list) or len(warmup_payload) > 3:
                     raise ValidationError(_("حداکثر سه ست گرم‌کردن برای هر حرکت قابل ثبت است."))
@@ -339,6 +545,7 @@ class GymProgramService:
                     superset_exercise=exercises.get(superset_id) if superset_id else None,
                     third_exercise=exercises.get(third_id) if third_id else None,
                     goal=goal,
+                    training_method=training_method,
                     sets=self._text(item_data.get("sets"), _("تعداد ست"), required=True, max_length=40),
                     reps=self._text(
                         item_data.get("reps"),
@@ -413,7 +620,7 @@ class GymProgramService:
                         if third_id
                         else None
                     ),
-                    note=self._text(item_data.get("note"), _("نکته"), max_length=5000),
+                    note=note_value,
                     sets_min=self._optional_bound(item_data.get("sets_min"), "sets_min", 1, 99)
                     if item_data.get("sets_min") not in (None, "") else self._range_from_text(item_data.get("sets"))[0],
                     sets_max=self._optional_bound(item_data.get("sets_max"), "sets_max", 1, 99)
@@ -598,7 +805,15 @@ class GymProgramService:
         return ExerciseGoalService.canonical_key(value)[:80]
 
     @classmethod
-    def _validate_lookup_value(cls, model, field: str, value: Any, goal: str) -> None:
+    def _validate_lookup_value(
+        cls,
+        model,
+        field: str,
+        value: Any,
+        goal: str,
+        method: str = ExerciseTrainingMethod.NORMAL,
+        method_catalog_complete: bool = False,
+    ) -> None:
         if not goal or not str(value or "").strip():
             return
         goal_key = ExerciseGoalService.canonical_key(goal)
@@ -607,8 +822,12 @@ class GymProgramService:
             return
         aliases = cls._goal_aliases(goal_obj)
         lookup = model.objects.filter(**{f"{field}__iexact": str(value).strip()})
-        if not any((item.goal or "").strip().lower() in {alias.lower() for alias in aliases} for item in lookup):
+        goal_rows = [item for item in lookup if (item.goal or "").strip().lower() in {alias.lower() for alias in aliases}]
+        if not goal_rows:
             raise ValidationError(_("مقدار %(field)s با هدف انتخاب‌شده سازگار نیست.") % {"field": field})
+        method_rows = model.objects.filter(method=method, goal__in=aliases)
+        if method_catalog_complete and method_rows.exists() and not any(item.method == method for item in goal_rows):
+            raise ValidationError(_("مقدار %(field)s با روش تمرین انتخاب‌شده سازگار نیست.") % {"field": field})
 
     @staticmethod
     def _goal_aliases(goal_obj) -> set[str]:

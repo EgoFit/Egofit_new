@@ -52,7 +52,7 @@
 .workout-library-card__link { color: #0f766e; font-size: .84rem; font-weight: 900; }
 .workout-library-empty { grid-column: 1 / -1; margin: 0; padding: 2.25rem 1rem; border: 1px dashed rgba(100,116,139,.3); border-radius: 1.25rem; background: rgba(148,163,184,.08); text-align: center; color: #64748b; }
 @media (max-width: 860px) { .workout-library-grid--featured, .workout-library-grid--bodybuilding-categories { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 640px) { .workout-library-page { padding-top: 1rem; } .workout-library-hero { padding: 1.25rem; border-radius: 1.4rem; } .workout-library-hero h1 { font-size: clamp(1.9rem, 10vw, 2.7rem); } .workout-library-search { display: grid; grid-template-columns: 1fr; } .workout-library-search .cta-primary { width: 100%; } .workout-library-section__heading { align-items: start; } .workout-library-grid, .workout-library-grid--featured, .workout-library-grid--bodybuilding-categories { grid-template-columns: 1fr; } .workout-library-detail-card dl { grid-template-columns: 1fr; gap: .15rem; } .workout-library-detail-card dd { margin-bottom: .35rem; } }
+@media (max-width: 759.98px) { .workout-library-page { padding-top: 1rem; } .workout-library-hero { padding: 1.25rem; border-radius: 1.4rem; } .workout-library-hero h1 { font-size: clamp(1.9rem, 10vw, 2.7rem); } .workout-library-search { display: grid; grid-template-columns: 1fr; } .workout-library-search .cta-primary { width: 100%; } .workout-library-section__heading { align-items: start; } .workout-library-grid, .workout-library-grid--featured, .workout-library-grid--bodybuilding-categories { grid-template-columns: 1fr; } .workout-library-detail-card dl { grid-template-columns: 1fr; gap: .15rem; } .workout-library-detail-card dd { margin-bottom: .35rem; } }
 @media (prefers-reduced-motion: reduce) { .workout-library-card, .workout-library-detail-card, .workout-library-card__meta b { transition: none; } }
 
 /* Workout-library landing page -------------------------------------------------
@@ -473,7 +473,7 @@ html.dark .workout-library-page--home .workout-library-card--home .workout-libra
     background: color-mix(in srgb, var(--library-accent) 17%, #0f172a);
 }
 
-@media (max-width: 900px) {
+@media (max-width: 969.98px) {
     .workout-library-page--home .workout-library-hero--home {
         grid-template-columns: 1fr;
         min-height: 0;
@@ -495,7 +495,7 @@ html.dark .workout-library-page--home .workout-library-card--home .workout-libra
     }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 759.98px) {
     .workout-library-page--home {
         padding-bottom: 3.5rem;
     }
@@ -615,7 +615,7 @@ html.dark .workout-library-modal__content, html.dark .workout-library-modal__det
 html.dark .workout-library-modal__content > h2, html.dark .workout-library-modal__details dt { color: #f8fafc; }
 @keyframes workout-library-modal-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes workout-library-modal-rise { from { opacity: 0; transform: translateY(1rem) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
-@media (max-width: 640px) { .workout-library-modal { align-items: end; padding: 0; } .workout-library-modal__dialog { width: 100%; max-height: min(92dvh, 56rem); border-radius: 1.35rem 1.35rem 0 0; } .workout-library-modal__header { min-height: 3.8rem; padding-inline: 1rem; } .workout-library-modal__content { padding: 1.1rem 1rem max(1.25rem, env(safe-area-inset-bottom)); } .workout-library-modal__details { grid-template-columns: 1fr; gap: .15rem; } .workout-library-modal__details dd { margin-bottom: .4rem; } }
+@media (max-width: 759.98px) { .workout-library-modal { align-items: end; padding: 0; } .workout-library-modal__dialog { width: 100%; max-height: min(92dvh, 56rem); border-radius: 1.35rem 1.35rem 0 0; } .workout-library-modal__header { min-height: 3.8rem; padding-inline: 1rem; } .workout-library-modal__content { padding: 1.1rem 1rem max(1.25rem, env(safe-area-inset-bottom)); } .workout-library-modal__details { grid-template-columns: 1fr; gap: .15rem; } .workout-library-modal__details dd { margin-bottom: .4rem; } }
 @media (prefers-reduced-motion: reduce) { .workout-library-modal__backdrop, .workout-library-modal__dialog, .workout-library-modal__close { animation: none; transition: none; } }
 
 /* -------------------------------------------------------------------------- */
@@ -1720,7 +1720,7 @@ body {
     -webkit-backdrop-filter: blur(18px);
 }
 
-@media (max-width: 991px) {
+@media (max-width: 969.98px) {
     .modern-header__actions .modern-user {
         position: static;
     }
@@ -1809,13 +1809,13 @@ body {
     pointer-events: auto;
 }
 
-@media (max-width: 991px) {
+@media (max-width: 969.98px) {
     .modern-header__mega {
         display: none !important;
     }
 }
 
-@media (min-width: 992px) {
+@media (min-width: 970px) {
     .modern-desktop-nav {
         display: flex !important;
     }
@@ -1825,7 +1825,7 @@ body {
     }
 }
 
-@media (max-width: 991px) {
+@media (max-width: 969.98px) {
     .modern-desktop-nav {
         display: none !important;
     }
@@ -1935,7 +1935,7 @@ body.overflow-hidden {
 
 /* The off-canvas menu is mobile-only. Also hide it when a viewport is
  * resized from mobile to desktop while the Alpine state is still open. */
-@media (min-width: 992px) {
+@media (min-width: 970px) {
     .modern-offcanvas {
         display: none !important;
     }
@@ -3177,14 +3177,14 @@ body.overflow-hidden {
     text-align: center;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 760px) {
     .article-rich-text img,
     .article-rich-text figure img {
         border-radius: 1.25rem;
     }
 }
 
-@media (min-width: 1024px) {
+@media (min-width: 970px) {
     .article-rich-text img.article-inline-image {
         max-width: 100%;
     }
@@ -4236,7 +4236,7 @@ body.overflow-hidden {
 
 }
 
-@media (max-width: 991px) {
+@media (max-width: 969.98px) {
     .section-card {
         border-radius: 26px;
     }
@@ -4287,7 +4287,7 @@ body.overflow-hidden {
     }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 759.98px) {
     .shell-container {
         width: calc(100% - 1rem);
     }
@@ -5408,7 +5408,7 @@ body.overflow-hidden {
     }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 759.98px) {
     .page-section {
         padding: 20px 0 48px;
     }
@@ -5846,7 +5846,7 @@ body.overflow-hidden {
     }
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 969.98px) {
     .public-site .archive-course-grid,
     .public-site .course-archive-section .home-course-slider .swiper-wrapper {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5857,7 +5857,7 @@ body.overflow-hidden {
     }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 759.98px) {
     .public-site .shell-container {
         width: min(100% - 1rem, 640px);
     }
@@ -5946,7 +5946,7 @@ body.overflow-hidden {
     }
 }
 
-@media (max-width: 420px) {
+@media (max-width: 439.98px) {
     .public-site .modern-card--compact {
         grid-template-columns: 104px minmax(0, 1fr);
     }
@@ -6061,7 +6061,7 @@ body.overflow-hidden {
     }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 759.98px) {
     .public-site .home-hero-section .hero-grid {
         grid-template-columns: 1fr;
     }
@@ -6526,4 +6526,41 @@ body.overflow-hidden {
 
 .dark .episode-download-link__meta {
     color: #94a3b8;
+}
+
+/* Four-band responsive refinements: tablet keeps the landing hero in two columns. */
+@media (min-width: 760px) and (max-width: 969.98px) {
+    .public-site .home-hero-section .hero-grid {
+        grid-template-columns: minmax(0, 1.1fr) minmax(220px, 0.9fr);
+        gap: 20px;
+    }
+
+    .public-site .home-hero-section .hero-title {
+        font-size: clamp(1.9rem, 3.2vw, 2.6rem);
+    }
+
+    .public-site .hero-media {
+        min-height: 260px;
+    }
+
+    .public-site .home-down-grid,
+    .public-site .modern-blog-grid,
+    .public-site .modern-blog-grid--compact {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 759.98px) {
+    .modern-header .modern-icon-btn,
+    .modern-header .modern-menu-toggle,
+    .modern-header .modern-user-btn {
+        width: 44px;
+        min-width: 44px;
+        height: 44px;
+        min-height: 44px;
+    }
+
+    .modern-header .modern-user-btn {
+        flex-basis: 44px;
+    }
 }

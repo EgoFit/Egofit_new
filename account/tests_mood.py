@@ -7,7 +7,7 @@ from account.models import DailyHeartRateEntry, DailyMoodEntry, User, UserHealth
 
 class MoodAndHealthPortalTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create(phone="09120000101", fullname="mood_admin", is_admin=True)
+        self.admin = User.objects.create(phone="09120000101", fullname="mood_admin", is_admin=True, is_superuser=True)
         self.user = User.objects.create(phone="09120000102", fullname="mood_client")
 
     def test_user_can_create_and_update_daily_mood(self):

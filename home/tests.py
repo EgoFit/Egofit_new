@@ -43,10 +43,10 @@ class VideoStreamingTests(SimpleTestCase):
 
 class WorkoutLibraryNavigationTests(TestCase):
     def test_category_page_keeps_educational_categories_in_site_header(self):
-        from account.models import ExerciseSecondaryMovementType
+        from account.models import ExerciseBodyPart
 
         Category.objects.create(title="دسته آموزشی", slug="education")
-        ExerciseSecondaryMovementType.objects.get_or_create(name="سینه")
+        ExerciseBodyPart.objects.get_or_create(name="سینه", defaults={"name_en": "Chest"})
         cache.clear()
 
         response = self.client.get(reverse("home:workout_bodybuilding"))

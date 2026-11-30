@@ -1,0 +1,44 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n %}
+
+{% block title %}{% trans 'گروه‌های دسترسی | ایگوفیت' %}{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen">
+    <header class="admin-screen__header">
+        <h1 class="admin-screen__title">{% trans 'گروه‌های دسترسی' %}</h1>
+    </header>
+    <p class="admin-screen__lead">{% trans 'مجوزهای ادمین و قابلیت‌های مربی را از یکجا تنظیم کنید. هر گروه ادمین به پنل دسترسی پایه می‌دهد؛ نقش ادمین و مربی مستقل می‌ماند و عضویت در چند گروه مجاز است.' %}</p>
+
+    <section class="admin-panel-card">
+        <h2 class="admin-panel-card__title">{% trans 'ساخت گروه' %}</h2>
+        <form method="post" class="admin-form-grid">
+            {% csrf_token %}
+            {{ form.non_field_errors }}
+            <div>{{ form.kind.label_tag }}{{ form.kind }}{{ form.kind.errors }}</div>
+            <div>{{ form.title.label_tag }}{{ form.title }}{{ form.title.errors }}</div>
+            <div>{{ form.description.label_tag }}{{ form.description }}{{ form.description.errors }}</div>
+            <fieldset>
+                <legend>{{ form.permissions.label }}</legend>
+                {{ form.permissions }}{{ form.permissions.errors }}
+            </fieldset>
+            <div>{{ form.members.label_tag }}{{ form.members }}{{ form.members.errors }}</div>
+            <button class="admin-primary-btn" type="submit">{% trans 'ساخت گروه و ذخیره اعضا' %}</button>
+        </form>
+    </section>
+
+    <section class="admin-panel-card">
+        <h2 class="admin-panel-card__title">{% trans 'گروه‌های تعریف‌شده' %}</h2>
+        {% for portal_group in groups %}
+            <article class="admin-recent-panel">
+                <h3>{{ portal_group.title }}</h3>
+                <p>{{ portal_group.get_kind_display }}{% if portal_group.description %} · {{ portal_group.description }}{% endif %}</p>
+                <p>{% trans 'اعضا' %}: {{ portal_group.group.user_set.count }} · {% trans 'مجوزها' %}: {{ portal_group.group.permissions.count }}</p>
+                <a class="admin-primary-btn" href="{% url 'register:admin_access_group_edit' portal_group.pk %}">{% trans 'ویرایش گروه' %}</a>
+            </article>
+        {% empty %}
+            <p>{% trans 'گروهی ثبت نشده است.' %}</p>
+        {% endfor %}
+    </section>
+</section>
+{% endblock %}

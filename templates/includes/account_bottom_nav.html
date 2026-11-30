@@ -24,7 +24,7 @@
         <span class="account-bottom-nav__label">{% trans 'آنالیز' %}</span>
     </a>
     <details class="account-bottom-nav__group" data-bottom-nav-group>
-        <summary class="account-bottom-nav__item account-bottom-nav__group-toggle {% if active_section == 'courses' or active_section == 'workout' or active_section == 'plans' or active_section == 'mood' %}is-active{% endif %}" aria-label="{% trans 'دوره‌ها، بدنسازی، برنامه‌ها و روحیات' %}" aria-controls="account-learning-nav-menu">
+        <summary class="account-bottom-nav__item account-bottom-nav__group-toggle {% if active_section == 'courses' or active_section == 'workout' or active_section == 'plans' or active_section == 'mood' or active_section == 'ai' %}is-active{% endif %}" aria-label="{% trans 'دوره‌ها، بدنسازی، برنامه‌ها، تحلیل هوشمند و روحیات' %}" aria-controls="account-learning-nav-menu">
             <span class="account-bottom-nav__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none">
                     <rect x="4.5" y="4.5" width="6" height="6" rx="1.2" stroke="currentColor" stroke-width="1.8"/>
@@ -82,6 +82,7 @@
                     <span>{% trans 'روحیات و خلق‌وخو' %}</span>
                 </a>
             </li>
+
         </ul>
     </details>
     <a href="{% url 'register:profile' %}" class="account-bottom-nav__item {% if active_section == 'dashboard' %}is-active{% endif %}">

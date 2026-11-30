@@ -10,10 +10,40 @@
         <h1 class="admin-screen__title">{% trans 'کتابخانه حرکات تمرینی' %}</h1>
     </header>
 
-    <form method="get" class="admin-search-form">
+    <form method="get" class="admin-search-form admin-exercise-filter-form">
         {{ form.query }}
+        <label class="admin-exercise-filter-field">
+            <span>{% trans 'بخش بدن' %}</span>
+            <select name="body_part" class="form-input">
+                <option value="">{% trans 'همه بخش‌های بدن' %}</option>
+                {% for body_part in body_parts %}
+                    <option value="{{ body_part.pk }}"{% if body_part.pk == body_part_filter_id %} selected{% endif %}>{% if body_part.parent %}{{ body_part.parent.name }} › {% endif %}{{ body_part.name }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="admin-exercise-filter-field">
+            <span>{% trans 'تجهیزات' %}</span>
+            <select name="equipment" class="form-input">
+                <option value="">{% trans 'همه تجهیزات' %}</option>
+                {% for equipment in equipment_types %}
+                    <option value="{{ equipment.pk }}"{% if equipment.pk == equipment_filter_id %} selected{% endif %}>{{ equipment.name }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        <label class="admin-exercise-filter-field">
+            <span>{% trans 'نوع ورزش' %}</span>
+            <select name="sport_type" class="form-input">
+                <option value="">{% trans 'همه انواع ورزش' %}</option>
+                {% for sport_type in sport_types %}
+                    <option value="{{ sport_type.pk }}"{% if sport_type.pk == sport_type_filter_id %} selected{% endif %}>{{ sport_type.name }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        {% if needs_review %}<input type="hidden" name="needs_review" value="1">{% endif %}
         <button type="submit" class="admin-primary-btn">{% trans 'جست و جو' %}</button>
     </form>
+
+    <a class="admin-secondary-btn" href="{% url 'register:admin_exercise_list' %}?{% if not needs_review %}needs_review=1{% endif %}">{% if needs_review %}{% trans 'نمایش همه حرکت‌ها' %}{% else %}{% trans 'بازبینی دسته‌بندی‌های ناقص' %}{% endif %}</a>
 
     <a href="{% url 'register:admin_exercise_add' %}" class="admin-primary-btn">+ {% trans 'افزودن حرکت' %}</a>
 
@@ -40,8 +70,11 @@
                     </div>
                     <div class="admin-result-card__tags">
                         <span>{{ exercise.primary_muscle.name }}</span>
-                        <span>{{ exercise.body_part.name }}</span>
-                        <span>{{ exercise.difficulty_level.name }}</span>
+                        <span>{% if exercise.body_part.parent %}{{ exercise.body_part.parent.name }} › {% endif %}{{ exercise.body_part.name }}</span>
+                        {% if exercise.body_part_needs_review %}<span role="status">{% trans 'نیازمند بازبینی دستهٔ بدن' %}</span>{% endif %}
+                        <span>{% if exercise.difficulty_level %}{{ exercise.difficulty_level.name }}{% else %}{% trans 'نیازمند تعیین سطح' %}{% endif %}</span>
+                        <span>{% if exercise.sport_type %}{{ exercise.sport_type.name }}{% else %}{% trans 'نوع ورزش ثبت نشده' %}{% endif %}</span>
+                        <span>{% trans 'اهمیت' %}: {{ exercise.importance_factor }}</span>
                     </div>
                     <div class="admin-result-card__actions admin-library-actions">
                         <a href="{% url 'register:admin_exercise_edit' exercise.pk %}" class="admin-secondary-btn admin-secondary-btn--small admin-library-edit-btn">{% trans 'ویرایش' %}</a>

@@ -9,6 +9,7 @@
         <h1 class="admin-screen__title">{% trans 'اعلانات' %}</h1>
     </header>
 
+    {% if can_manage_health_records %}
     <section class="admin-panel-card admin-health-alert-push" data-health-alert-push
         data-api-url="{% url 'register:health_alert_push_api' %}"
         data-worker-url="{% url 'register:health_alert_service_worker' %}"
@@ -30,7 +31,9 @@
     </section>
 
     {% include 'admin_portal/_health_alerts.html' %}
+    {% endif %}
 
+    {% if can_manage_coaches %}
     <section class="admin-recent-panel">
         <h2>{% blocktrans with count=pending_coach_applications|length %}درخواست‌های مربی شدن ({{ count }}){% endblocktrans %}</h2>
         <div class="admin-result-list">
@@ -116,15 +119,31 @@
                         {% include 'admin_portal/_coach_request_detail.html' with coach_request=coach_request %}
                     </div>
                     <div class="admin-result-card__actions">
-                        <a href="{% url 'register:admin_user_hub' coach_request.user.id %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'مشاهده کاربر' %}</a>
-                        {% if not coach_request.pushed_to_measurements or not coach_request.pushed_to_caliper or not coach_request.pushed_health_to_records or not coach_request.pushed_attachments_to_files %}
+                        {% if can_manage_users %}<a href="{% url 'register:admin_user_hub' coach_request.user.id %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'مشاهده کاربر' %}</a>{% endif %}
+                        {% if can_manage_health_records and not coach_request.pushed_to_measurements %}
                             <form method="post" action="{% url 'register:admin_coach_request_push' coach_request.pk %}">
                                 {% csrf_token %}
                                 <input type="hidden" name="next" value="{% url 'register:admin_notifications' %}">
                                 <button type="submit" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'ذخیره اطلاعات در دیتابیس' %}</button>
                             </form>
-                        {% else %}
-                            <span class="coach-req-pushed">{% trans 'اطلاعات در دیتابیس ذخیره شد' %}</span>
+                        {% elif can_manage_health_records and not coach_request.pushed_to_caliper %}
+                            <form method="post" action="{% url 'register:admin_coach_request_push' coach_request.pk %}">
+                                {% csrf_token %}
+                                <input type="hidden" name="next" value="{% url 'register:admin_notifications' %}">
+                                <button type="submit" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'ذخیره اطلاعات در دیتابیس' %}</button>
+                            </form>
+                        {% elif can_manage_health_records and not coach_request.pushed_health_to_records %}
+                            <form method="post" action="{% url 'register:admin_coach_request_push' coach_request.pk %}">
+                                {% csrf_token %}
+                                <input type="hidden" name="next" value="{% url 'register:admin_notifications' %}">
+                                <button type="submit" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'ذخیره اطلاعات در دیتابیس' %}</button>
+                            </form>
+                        {% elif can_manage_health_records and not coach_request.pushed_attachments_to_files %}
+                            <form method="post" action="{% url 'register:admin_coach_request_push' coach_request.pk %}">
+                                {% csrf_token %}
+                                <input type="hidden" name="next" value="{% url 'register:admin_notifications' %}">
+                                <button type="submit" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'ذخیره اطلاعات در دیتابیس' %}</button>
+                            </form>
                         {% endif %}
                         <form method="post" action="{% url 'register:admin_coach_request_handled' coach_request.pk %}">
                             {% csrf_token %}
@@ -140,7 +159,9 @@
             {% endfor %}
         </div>
     </section>
+    {% endif %}
 
+    {% if can_moderate_content %}
     <section class="admin-recent-panel">
         <h2>{% blocktrans with count=pending_opinions|length %}نظرات تماس با ما ({{ count }}){% endblocktrans %}</h2>
         <div class="admin-result-list">
@@ -216,7 +237,9 @@
             {% endfor %}
         </div>
     </section>
+    {% endif %}
 
+    {% if can_manage_users %}
     <section class="admin-recent-panel">
         <h2>{% trans '🎉 تولد امروز' %}</h2>
         <div class="admin-result-list">
@@ -242,7 +265,9 @@
             {% endfor %}
         </div>
     </section>
+    {% endif %}
 
+    {% if can_moderate_content %}
     <section class="admin-recent-panel">
         <h2>{% blocktrans with count=pending_articles|length %}پست‌های بلاگ در انتظار انتشار ({{ count }}){% endblocktrans %}</h2>
         <div class="admin-result-list">
@@ -275,5 +300,6 @@
             {% endfor %}
         </div>
     </section>
+    {% endif %}
 </section>
 {% endblock %}

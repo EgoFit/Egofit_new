@@ -12,6 +12,12 @@ from account.domain.workout_prescriptions import (
     is_valid_repetition_prescription,
     parse_set_prescription,
 )
+from account.domain.automatic_program_rules import (
+    AGONIST_ANTAGONIST_PAIRS,
+    MAX_MOVEMENTS_PER_SESSION,
+    MIN_MOVEMENTS_PER_SESSION,
+    session_count_error,
+)
 from account.domain.exercise_goals import canonical_goal_key
 from account.froms import INPUT_CLASS
 from account.models import (
@@ -21,9 +27,10 @@ from account.models import (
     ClientMedia,
     CardioExercise,
     CorrectiveExercise,
+    AthleteTrainingProfile,
     Exercise,
+    ExerciseBodyPart,
     ExerciseMovementType,
-    ExerciseSecondaryMovementType,
     Muscle,
     MeasurementMethod,
     User,
@@ -35,6 +42,7 @@ from account.models import (
     ExerciseRepetitionType,
     ExerciseRestType,
     ExerciseSetType,
+    ExerciseSportType,
     ExerciseTrainingMethod,
     TrainingGoal,
     ProgramTemplate,
@@ -85,6 +93,15 @@ class AdminCommentModerationForm(forms.Form):
 
 
 class AdminPersonalInfoForm(forms.ModelForm):
+    experience_months = forms.IntegerField(
+        required=False,
+        min_value=0,
+        max_value=1200,
+        label=_("سابقهٔ تمرین (ماه)"),
+        help_text=_("۰ تا ۵ ماه: مبتدی؛ ۵ تا ۲۴ ماه: مقدماتی؛ ۲۴ تا ۴۸ ماه: متوسط؛ ۴۸ تا ۷۲ ماه: پیشرفته؛ از ۷۲ ماه: بسیار پیشرفته."),
+        widget=forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 1200, "step": 1, "dir": "ltr"}),
+    )
+
     class Meta:
         model = User
         fields = (
@@ -115,6 +132,14 @@ class AdminPersonalInfoForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        profile = AthleteTrainingProfile.objects.filter(user_id=self.instance.pk).first() if self.instance.pk else None
+        self.fields["experience_months"].initial = (
+            profile.experience_months
+            if profile and profile.experience_months is not None
+            else profile.experience_years * 12
+            if profile and profile.experience_years is not None
+            else None
+        )
         if "coach" in self.fields:
             self.fields["coach"].queryset = User.objects.filter(Q(is_admin=True) | Q(is_coach=True), is_active=True)
             self.fields["coach"].required = False
@@ -129,6 +154,16 @@ class AdminPersonalInfoForm(forms.ModelForm):
             raise forms.ValidationError(_("این نام و نام خانوادگی قبلاً ثبت شده است."))
         cleaned_data["fullname"] = combined
         return cleaned_data
+
+    def save_training_profile(self):
+        months = self.cleaned_data.get("experience_months")
+        AthleteTrainingProfile.objects.update_or_create(
+            user=self.instance,
+            defaults={
+                "experience_months": months,
+                "experience_years": months // 12 if months is not None else None,
+            },
+        )
 
     def save(self, commit=True):
         instance = super().save(commit=False)
@@ -822,7 +857,35 @@ def build_lookup_form(model, *, fields=("name", "name_en"), data=None, instance=
     return form
 
 
+class ExerciseBodyPartForm(forms.ModelForm):
+    class Meta:
+        model = ExerciseBodyPart
+        fields = ("name", "name_en", "parent")
+        widgets = {
+            "name": forms.TextInput(attrs={"class": INPUT_CLASS}),
+            "name_en": forms.TextInput(attrs={"class": INPUT_CLASS, "dir": "ltr"}),
+            "parent": forms.Select(attrs={"class": INPUT_CLASS}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        roots = ExerciseBodyPart.objects.filter(parent__isnull=True).exclude(name_en="Needs Review").order_by("name")
+        self.fields["parent"].queryset = roots.exclude(pk=self.instance.pk) if self.instance.pk else roots
+        self.fields["parent"].required = False
+        self.fields["parent"].label = _("دستهٔ اصلی")
+        self.fields["parent"].help_text = _("خالی بگذارید تا این مورد دستهٔ اصلی باشد.")
+
+    def clean(self):
+        return super().clean()
+
+
 class ExerciseForm(forms.ModelForm):
+    importance_factor = forms.TypedChoiceField(
+        choices=[(value, str(value)) for value in range(1, 6)],
+        coerce=int,
+        label=_("ضریب اهمیت (۱ تا ۵)"),
+        widget=forms.Select(attrs={"class": INPUT_CLASS}),
+    )
     class Meta:
         model = Exercise
         fields = (
@@ -835,11 +898,14 @@ class ExerciseForm(forms.ModelForm):
             "joint_type",
             "power_type",
             "difficulty_level",
+            "sport_type",
+            "importance_factor",
             "equipment_type",
             "required_equipment_types",
             "excluded_abnormalities",
+            "discouraged_abnormalities",
+            "suitable_abnormalities",
             "execution_equipment_type",
-            "secondary_movement_type",
             "pressure_type",
             "description",
             "media",
@@ -857,11 +923,13 @@ class ExerciseForm(forms.ModelForm):
             "joint_type": forms.Select(attrs={"class": INPUT_CLASS}),
             "power_type": forms.Select(attrs={"class": INPUT_CLASS}),
             "difficulty_level": forms.Select(attrs={"class": INPUT_CLASS}),
+            "sport_type": forms.Select(attrs={"class": INPUT_CLASS}),
             "equipment_type": forms.Select(attrs={"class": INPUT_CLASS}),
             "required_equipment_types": forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 5}),
             "excluded_abnormalities": forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 5}),
+            "discouraged_abnormalities": forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 5}),
+            "suitable_abnormalities": forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 5}),
             "execution_equipment_type": forms.Select(attrs={"class": INPUT_CLASS}),
-            "secondary_movement_type": forms.Select(attrs={"class": INPUT_CLASS}),
             "pressure_type": forms.Select(attrs={"class": INPUT_CLASS}),
             "description": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "placeholder": _("توضیحات حرکت")}),
             "media": forms.ClearableFileInput(
@@ -878,6 +946,9 @@ class ExerciseForm(forms.ModelForm):
             ),
         }
         labels = {
+            "excluded_abnormalities": _("نامناسب برای"),
+            "discouraged_abnormalities": _("نامطلوب برای (کاهش اولویت، با امکان انتخاب)"),
+            "suitable_abnormalities": _("مناسب برای"),
             "media": _("تصویر یا ویدیوی قدیمی"),
             "video_1": _("ویدیوی ۱"),
             "video_2": _("ویدیوی ۲"),
@@ -886,16 +957,48 @@ class ExerciseForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["body_part"].queryset = ExerciseBodyPart.objects.filter(
+            parent__isnull=False
+        ).exclude(parent__name_en="Needs Review").select_related("parent").order_by("parent__name", "name")
+        self.fields["body_part"].label_from_instance = lambda item: f"{item.parent.name} › {item.name}"
+        self.fields["body_part"].help_text = _("زیرمجموعهٔ دقیق حرکت را انتخاب کنید.")
+        self.fields["difficulty_level"].required = True
+        self.fields["difficulty_level"].queryset = ExerciseDifficultyLevel.objects.order_by("sort_order", "pk")
+        self.fields["sport_type"].required = True
+        self.fields["sport_type"].queryset = ExerciseSportType.objects.order_by("name")
+        self.fields["importance_factor"].initial = 3
+        self.fields["excluded_abnormalities"].queryset = ExerciseAbnormalityType.objects.order_by("name")
+        self.fields["suitable_abnormalities"].queryset = ExerciseAbnormalityType.objects.order_by("name")
         self.fields["secondary_muscle"].required = False
         self.fields["secondary_muscle"].empty_label = _("بدون عضله فرعی")
         self.fields["pressure_type"].required = False
         self.fields["pressure_type"].empty_label = _("نامشخص")
         self.fields["execution_equipment_type"].required = False
         self.fields["execution_equipment_type"].empty_label = _("نامشخص")
-        self.fields["secondary_movement_type"].required = False
-        self.fields["secondary_movement_type"].empty_label = _("نامشخص")
         self.fields["required_equipment_types"].queryset = ExerciseEquipmentType.objects.order_by("name")
-        self.fields["excluded_abnormalities"].queryset = ExerciseAbnormalityType.objects.order_by("name")
+
+    def clean(self):
+        cleaned = super().clean()
+        unsuitable = set(cleaned.get("excluded_abnormalities", []))
+        suitable = set(cleaned.get("suitable_abnormalities", []))
+        overlap = unsuitable & suitable
+        if overlap:
+            message = _("یک ناهنجاری را نمی‌توان هم‌زمان مناسب و نامناسب ثبت کرد.")
+            self.add_error("suitable_abnormalities", message)
+        return cleaned
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        if (
+            instance.body_part_id
+            and instance.body_part.parent_id
+            and instance.body_part.parent.name_en != "Needs Review"
+        ):
+            instance.body_part_needs_review = False
+        if commit:
+            instance.save()
+            self.save_m2m()
+        return instance
 
     def clean_media(self):
         uploaded_file = self.cleaned_data.get("media")
@@ -1131,9 +1234,8 @@ class AutomaticProgrammingForm(forms.Form):
         required=False,
         label=_("هدف اصلی ورزشکار"),
         help_text=_(
-            "با انتخاب هدف، تنظیمات تولید بر همان اساس انجام می‌شود. در حالت خالی، هدف ثبت‌شدهٔ پروفایل ملاک است؛ "
-            "اگر پروفایل موجود نباشد، هدف برنامه استفاده می‌شود. این انتخاب فقط برای همین برنامه است و پروفایل ورزشکار را تغییر نمی‌دهد؛ "
-            "در حالت انتخاب برنامهٔ هوازی، نوع هوازی حفظ می‌شود."
+            "هدف قالب شروع در صورت انتخاب، اولویت دارد. در نبود قالبِ دارای هدف، هدف انتخاب‌شده برای ورزشکار و سپس هدف برنامه استفاده می‌شود. "
+            "این انتخاب فقط برای همین برنامه است و پروفایل ورزشکار را تغییر نمی‌دهد؛ در حالت انتخاب برنامهٔ هوازی، نوع هوازی حفظ می‌شود."
         ),
         widget=forms.Select(attrs={"class": INPUT_CLASS, "data-athlete-goal": "true"}),
     )
@@ -1144,23 +1246,12 @@ class AutomaticProgrammingForm(forms.Form):
         label=_("نوع برنامه"),
         widget=forms.Select(attrs={"class": INPUT_CLASS}),
     )
-    training_methods = forms.MultipleChoiceField(
-        choices=tuple(
-            choice
-            for choice in ExerciseTrainingMethod.choices
-            if choice[0] != ExerciseTrainingMethod.NORMAL
-        ),
-        required=False,
-        label=_("روش‌های تمرین"),
-        help_text=_(
-            "در هر جلسه ۱ یا ۲ حرکت از روش‌های انتخاب‌شده می‌گیرند؛ روش‌ها باید برای هدف برنامه "
-            "در کاتالوگ ست، تکرار و استراحت نسخه داشته باشند."
-        ),
-        widget=forms.CheckboxSelectMultiple(attrs={"class": "automatic-method-checkbox"}),
-    )
     difficulty = forms.ModelChoiceField(
         queryset=ExerciseDifficultyLevel.objects.all(),
         label=_("سطح دشواری"),
+        help_text=_(
+            "این سطح برای انتخاب حرکت‌هاست؛ اگر سابقهٔ ماهانهٔ ورزشکار ثبت شده باشد، حجم هفتگی بر اساس سابقه محاسبه می‌شود."
+        ),
         widget=forms.Select(attrs={"class": INPUT_CLASS}),
     )
     seed = forms.CharField(
@@ -1169,6 +1260,31 @@ class AutomaticProgrammingForm(forms.Form):
         label=_("بذر بازتولید پیش‌نمایش"),
         help_text=_("برای بازسازی همان انتخاب‌ها، بذر نمایش‌داده‌شده در پیش‌نمایش را وارد کنید."),
         widget=forms.TextInput(attrs={"class": INPUT_CLASS, "dir": "ltr", "autocomplete": "off"}),
+    )
+    priority_enabled = forms.BooleanField(
+        required=False,
+        label=_("Priority System"),
+        widget=forms.CheckboxInput(attrs={"class": "admin-checkbox", "data-priority-toggle": "true"}),
+    )
+    priority_body_part = forms.ModelChoiceField(
+        queryset=ExerciseBodyPart.objects.filter(parent__isnull=True).exclude(name_en="Needs Review").order_by("name"),
+        required=False,
+        label=_("بخش هدف"),
+        widget=forms.Select(attrs={"class": INPUT_CLASS, "data-priority-field": "true"}),
+    )
+    priority_sessions = forms.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=3,
+        label=_("جلسات اولویت‌دار در هفته"),
+        widget=forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 3, "dir": "ltr", "data-priority-field": "true"}),
+    )
+    priority_movements = forms.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=5,
+        label=_("تعداد حرکت آغازین در هر جلسه"),
+        widget=forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 5, "dir": "ltr", "data-priority-field": "true"}),
     )
     abnormalities = forms.ModelMultipleChoiceField(
         queryset=ExerciseAbnormalityType.objects.all(),
@@ -1181,8 +1297,20 @@ class AutomaticProgrammingForm(forms.Form):
         widget=forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 7, "dir": "ltr"}),
     )
     movements_per_session = forms.IntegerField(
-        min_value=1, max_value=50, initial=6, label=_("حرکت در هر جلسه"),
-        widget=forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 50, "dir": "ltr"}),
+        min_value=MIN_MOVEMENTS_PER_SESSION,
+        max_value=MAX_MOVEMENTS_PER_SESSION,
+        initial=MIN_MOVEMENTS_PER_SESSION,
+        label=_("حرکت در هر جلسه (۵ تا ۱۲)"),
+        help_text=_(
+            "بازهٔ اجرایی هر جلسه ۵ تا ۱۲ حرکت است؛ حرکت‌های سوپرست/تری‌ست هم شمرده می‌شوند. "
+            "اگر حجم، زمان یا گزینه‌های واجد شرایط حداقل را تأمین نکند، پیش‌نمایش کمبود را اعلام می‌کند."
+        ),
+        widget=forms.NumberInput(attrs={
+            "class": INPUT_CLASS,
+            "min": MIN_MOVEMENTS_PER_SESSION,
+            "max": MAX_MOVEMENTS_PER_SESSION,
+            "dir": "ltr",
+        }),
     )
     goal = forms.ChoiceField(
         choices=(), initial="general", label=_("هدف برنامه"),
@@ -1191,18 +1319,10 @@ class AutomaticProgrammingForm(forms.Form):
         ),
         widget=forms.Select(attrs={"class": INPUT_CLASS}),
     )
-    target_secondary_movement_types = forms.ModelMultipleChoiceField(
-        queryset=ExerciseSecondaryMovementType.objects.all(),
-        required=False,
-        label=_("انواع حرکت دوم هدف"),
-        widget=forms.SelectMultiple(
-            attrs={"class": INPUT_CLASS, "size": 7, "data-secondary-movement-picker": "true"}
-        ),
-    )
-    secondary_movement_counts_json = forms.JSONField(
+    muscle_counts_json = forms.JSONField(
         required=False, initial={}, widget=forms.HiddenInput()
     )
-    session_movement_targets_json = forms.JSONField(
+    session_muscle_targets_json = forms.JSONField(
         required=False, initial=[], widget=forms.HiddenInput()
     )
     applied_settings = forms.CharField(required=False, widget=forms.HiddenInput())
@@ -1229,46 +1349,77 @@ class AutomaticProgrammingForm(forms.Form):
         ),
     )
 
-    def clean_secondary_movement_counts_json(self):
-        value = self.cleaned_data.get("secondary_movement_counts_json") or {}
+    def clean_muscle_counts_json(self):
+        value = self.cleaned_data.get("muscle_counts_json") or {}
         if not isinstance(value, dict):
-            raise forms.ValidationError(_("تنظیمات تعداد حرکت انواع حرکت دوم معتبر نیست."))
+            raise forms.ValidationError(_("تنظیمات تعداد حرکت بخش‌های انتخاب‌شده معتبر نیست."))
         cleaned = {}
-        for movement_type_id, count in value.items():
+        for muscle_id, count in value.items():
             try:
-                movement_type_id = str(int(movement_type_id))
+                muscle_id = str(int(muscle_id))
                 count = int(count)
             except (TypeError, ValueError):
                 raise forms.ValidationError(_("شناسه یا تعداد حرکت معتبر نیست."))
-            if int(movement_type_id) <= 0 or count < 0 or count > 20:
+            if int(muscle_id) <= 0 or count < 0 or count > 20:
                 raise forms.ValidationError(_("تعداد حرکت باید بین صفر و بیست باشد."))
-            cleaned[movement_type_id] = count
+            cleaned[muscle_id] = count
         return cleaned
 
     def clean(self):
         cleaned = super().clean()
         program_type = cleaned.get("program_type")
         sessions = cleaned.get("sessions_per_week")
-        if program_type == WorkoutProgram.ProgramType.SPLIT and sessions not in {3, 4, 5, 6}:
-            self.add_error("sessions_per_week", _("Split فقط برای ۳ تا ۶ جلسه در هفته قالب آماده دارد."))
-        if program_type == WorkoutProgram.ProgramType.PUSH_PULL_LEGS and sessions not in {3, 6}:
-            self.add_error("sessions_per_week", _("Push/Pull/Leg برای ۳ یا ۶ جلسه در هفته قابل استفاده است."))
+        invalid_session_message = session_count_error(program_type, sessions)
+        if invalid_session_message:
+            self.add_error("sessions_per_week", _(invalid_session_message))
+        if cleaned.get("priority_enabled"):
+            for field_name in ("priority_body_part", "priority_sessions", "priority_movements"):
+                if not cleaned.get(field_name):
+                    self.add_error(field_name, _("برای فعال‌کردن Priority System این مقدار الزامی است."))
+            if sessions and cleaned.get("priority_sessions") and cleaned["priority_sessions"] > sessions:
+                self.add_error("priority_sessions", _("تعداد جلسات اولویت‌دار نمی‌تواند از جلسات برنامه بیشتر باشد."))
+            if cleaned.get("priority_movements") and cleaned.get("movements_per_session") and cleaned["priority_movements"] > cleaned["movements_per_session"]:
+                self.add_error("priority_movements", _("تعداد حرکت‌های اولویت‌دار نمی‌تواند از تعداد حرکت‌های هر جلسه بیشتر باشد."))
+        movement_limit = cleaned.get("movements_per_session")
+        if movement_limit:
+            for session_index, session in enumerate(cleaned.get("session_muscle_targets_json") or []):
+                if not isinstance(session, dict):
+                    continue
+                manual_total = sum(
+                    int(entry.get("count", 0) or 0)
+                    for entry in session.get("body_parts", [])
+                    if isinstance(entry, dict) and entry.get("mode") != "auto"
+                )
+                manual_total += sum(
+                    int(entry.get("count", 0) or 0)
+                    for entry in session.get("patterns", [])
+                    if isinstance(entry, dict) and entry.get("mode") != "auto"
+                )
+                if manual_total > movement_limit:
+                    self.add_error(
+                        "session_muscle_targets_json",
+                        _("جلسهٔ %(day)s دارای %(requested)s حرکت دستی است و از سقف %(limit)s حرکت بیشتر می‌شود.")
+                        % {"day": session_index + 1, "requested": manual_total, "limit": movement_limit},
+                    )
+                    break
         if cleaned.get("requires_payment") and not cleaned.get("price"):
             self.add_error("price", _("برای برنامه پولی مبلغ را وارد کنید."))
         if not cleaned.get("requires_payment"):
             cleaned["price"] = 0
         return cleaned
 
-    def clean_session_movement_targets_json(self):
-        value = self.cleaned_data.get("session_movement_targets_json") or []
+    def clean_session_muscle_targets_json(self):
+        value = self.cleaned_data.get("session_muscle_targets_json") or []
         if not isinstance(value, list):
             raise forms.ValidationError(_("تنظیمات عضلات هر جلسه معتبر نیست."))
         sessions = self.cleaned_data.get("sessions_per_week") or 0
         if len(value) > sessions:
             raise forms.ValidationError(_("تعداد تنظیمات جلسه‌ها بیشتر از تعداد جلسه‌های هفته است."))
-        selected_ids = {
-            str(item.pk)
-            for item in self.cleaned_data.get("target_secondary_movement_types", [])
+        body_part_map = {
+            item.pk: item
+            for item in ExerciseBodyPart.objects.exclude(name_en__in=("Needs Review", "Unclassified"))
+            .exclude(parent__name_en="Needs Review")
+            .only("pk", "parent_id")
         }
         pattern_ids = {
             str(value)
@@ -1278,7 +1429,41 @@ class AutomaticProgrammingForm(forms.Form):
         for session in value:
             if not isinstance(session, dict):
                 raise forms.ValidationError(_("ساختار تنظیمات عضلات هر جلسه معتبر نیست."))
-            normalized_types = []
+            normalized_body_parts = []
+            normalized_body_part_counts = {}
+            normalized_body_part_modes = {}
+            raw_body_parts = session.get("body_parts", [])
+            if not isinstance(raw_body_parts, list):
+                raise forms.ValidationError(_("ساختار بخش‌های بدن جلسه معتبر نیست."))
+            for entry in raw_body_parts:
+                if not isinstance(entry, dict):
+                    continue
+                try:
+                    body_part_id = int(entry.get("body_part", entry.get("body_part_id", 0)))
+                    count = int(entry.get("count", entry.get("movement_count", 0)))
+                except (TypeError, ValueError):
+                    raise forms.ValidationError(_("بخش بدن یا تعداد حرکت جلسه معتبر نیست."))
+                if body_part_id not in body_part_map:
+                    raise forms.ValidationError(_("بخش بدن انتخاب‌شده در کتابخانه معتبر نیست."))
+                if count < 0 or count > 20:
+                    raise forms.ValidationError(_("تعداد حرکت جلسه باید بین صفر و بیست باشد."))
+                mode = str(entry.get("mode") or "manual")
+                if mode not in {"auto", "manual"}:
+                    raise forms.ValidationError(_("روش تعیین تعداد حرکت معتبر نیست."))
+                body_part = body_part_map[body_part_id]
+                if any(
+                    selected_id == body_part_id
+                    or body_part_map[selected_id].parent_id == body_part_id
+                    or body_part.parent_id == selected_id
+                    for selected_id in normalized_body_parts
+                ):
+                    raise forms.ValidationError(_("یک دستهٔ اصلی و زیرمجموعهٔ آن را در یک جلسه هم‌زمان انتخاب نکنید."))
+                if body_part_id not in normalized_body_parts:
+                    normalized_body_parts.append(body_part_id)
+                normalized_body_part_counts[body_part_id] = count
+                normalized_body_part_modes[body_part_id] = mode
+
+            normalized_muscles = []
             normalized_counts = {}
             if "targets" in session:
                 raw_targets = session.get("targets")
@@ -1287,44 +1472,41 @@ class AutomaticProgrammingForm(forms.Form):
                 for entry in raw_targets:
                     if not isinstance(entry, dict):
                         continue
-                    raw_id = entry.get(
-                        "movement_type",
-                        entry.get("movement_type_id", entry.get("target_section")),
-                    )
+                    raw_id = entry.get("muscle")
                     try:
-                        movement_type_id = str(int(raw_id))
+                        muscle_id = str(int(raw_id))
                         count = int(entry.get("count", entry.get("movement_count", 0)))
                     except (TypeError, ValueError):
                         raise forms.ValidationError(_("نوع یا تعداد حرکت جلسه معتبر نیست."))
-                    if movement_type_id not in selected_ids:
-                        raise forms.ValidationError(_("یکی از بخش‌های جلسه در فهرست هدف‌ها نیست."))
+                    if not Muscle.objects.filter(pk=muscle_id).exists():
+                        raise forms.ValidationError(_("یکی از عضلات جلسه در فهرست هدف‌ها نیست."))
                     if count < 0 or count > 20:
                         raise forms.ValidationError(_("تعداد حرکت جلسه باید بین صفر و بیست باشد."))
-                    if movement_type_id not in normalized_types:
-                        normalized_types.append(movement_type_id)
-                    normalized_counts[movement_type_id] = count
+                    if muscle_id not in normalized_muscles:
+                        normalized_muscles.append(muscle_id)
+                    normalized_counts[muscle_id] = count
             else:
-                movement_types = session.get("movement_types", [])
+                muscles = session.get("muscles", [])
                 counts = session.get("counts", {}) or {}
-                if not isinstance(movement_types, list) or not isinstance(counts, dict):
+                if not isinstance(muscles, list) or not isinstance(counts, dict):
                     raise forms.ValidationError(_("ساختار هدف‌های هر جلسه معتبر نیست."))
-                for movement_type_id in movement_types:
+                for muscle_id in muscles:
                     try:
-                        movement_type_id = str(int(movement_type_id))
+                        muscle_id = str(int(muscle_id))
                     except (TypeError, ValueError):
-                        raise forms.ValidationError(_("نوع حرکت دوم انتخاب‌شده معتبر نیست."))
-                    if movement_type_id not in selected_ids:
-                        raise forms.ValidationError(_("یکی از انواع حرکت دوم جلسه در فهرست هدف‌ها نیست."))
-                    if movement_type_id not in normalized_types:
-                        normalized_types.append(movement_type_id)
-                    raw_count = counts.get(movement_type_id, counts.get(int(movement_type_id), 0))
+                        raise forms.ValidationError(_("عضلهٔ هدف انتخاب‌شده معتبر نیست."))
+                    if not Muscle.objects.filter(pk=muscle_id).exists():
+                        raise forms.ValidationError(_("یکی از عضلات جلسه در فهرست هدف‌ها نیست."))
+                    if muscle_id not in normalized_muscles:
+                        normalized_muscles.append(muscle_id)
+                    raw_count = counts.get(muscle_id, counts.get(int(muscle_id), 0))
                     try:
                         count = int(raw_count)
                     except (TypeError, ValueError):
                         raise forms.ValidationError(_("تعداد حرکت جلسه معتبر نیست."))
                     if count < 0 or count > 20:
                         raise forms.ValidationError(_("تعداد حرکت جلسه باید بین صفر و بیست باشد."))
-                    normalized_counts[movement_type_id] = count
+                    normalized_counts[muscle_id] = count
 
             raw_patterns = session.get("patterns", [])
             if not isinstance(raw_patterns, list):
@@ -1340,26 +1522,84 @@ class AutomaticProgrammingForm(forms.Form):
                     raise forms.ValidationError(_("الگو یا تعداد حرکت معتبر نیست."))
                 if pattern_id not in pattern_ids or count < 0 or count > 20:
                     raise forms.ValidationError(_("الگو یا تعداد حرکت معتبر نیست."))
+                mode = str(entry.get("mode") or "manual")
+                if mode not in {"auto", "manual"}:
+                    raise forms.ValidationError(_("روش تعیین تعداد حرکت معتبر نیست."))
                 if count:
                     normalized_patterns.append(
                         {
                             "movement_pattern": pattern_id,
                             "count": count,
+                            "mode": mode,
                             "label": str(entry.get("label") or "")[:80],
                         }
                     )
+            valid_agonist_pair_ids = {
+                f"{first}:{second}" for first, second in AGONIST_ANTAGONIST_PAIRS
+            }
+            raw_agonist_pairs = session.get("agonist_pairs", [])
+            if not isinstance(raw_agonist_pairs, list) or len(raw_agonist_pairs) > len(valid_agonist_pair_ids):
+                raise forms.ValidationError(_("ساختار جفت‌های آگونیست/آنتاگونیست معتبر نیست."))
+            normalized_agonist_pairs = []
+            for pair in raw_agonist_pairs:
+                if not isinstance(pair, dict) or str(pair.get("id") or "") not in valid_agonist_pair_ids:
+                    raise forms.ValidationError(_("شناسهٔ جفت آگونیست/آنتاگونیست معتبر نیست."))
+                pair_data = {"id": str(pair["id"])}
+                for input_key, output_key in (
+                    ("first_body_parts", "first_body_parts"),
+                    ("second_body_parts", "second_body_parts"),
+                ):
+                    raw_ids = pair.get(input_key, [])
+                    if not isinstance(raw_ids, list) or len(raw_ids) > 4:
+                        raise forms.ValidationError(_("دسته‌بندی‌های جفت عضلانی معتبر نیستند."))
+                    normalized_ids = []
+                    for raw_id in raw_ids:
+                        try:
+                            body_part_id = int(raw_id)
+                        except (TypeError, ValueError):
+                            raise forms.ValidationError(_("شناسهٔ بخش بدن در جفت عضلانی معتبر نیست."))
+                        if body_part_id not in body_part_map:
+                            raise forms.ValidationError(_("بخش بدن جفت عضلانی در کتابخانه پیدا نشد."))
+                        normalized_ids.append(str(body_part_id))
+                    pair_data[output_key] = normalized_ids
+                normalized_agonist_pairs.append(pair_data)
+            raw_omitted_pairs = session.get("omitted_agonist_pairs", [])
+            if not isinstance(raw_omitted_pairs, list):
+                raise forms.ValidationError(_("فهرست جفت‌های چرخشی معتبر نیست."))
+            normalized_omitted_pairs = [str(pair_id) for pair_id in raw_omitted_pairs]
+            if any(pair_id not in valid_agonist_pair_ids for pair_id in normalized_omitted_pairs):
+                raise forms.ValidationError(_("یکی از جفت‌های چرخشی معتبر نیست."))
+            raw_rotation = session.get("agonist_pair_rotation")
+            try:
+                normalized_rotation = int(raw_rotation) if raw_rotation is not None else None
+            except (TypeError, ValueError):
+                raise forms.ValidationError(_("شمارهٔ چرخش جفت‌های تمرینی معتبر نیست."))
+            if normalized_rotation is not None and normalized_rotation not in range(4):
+                raise forms.ValidationError(_("شمارهٔ چرخش جفت‌های تمرینی معتبر نیست."))
             cleaned.append(
                 {
                     "name": str(session.get("name") or "")[:80],
+                    "body_parts": [
+                        {
+                            "body_part": str(body_part_id),
+                            "count": normalized_body_part_counts[body_part_id],
+                            "mode": normalized_body_part_modes.get(body_part_id, "manual"),
+                        }
+                        for body_part_id in normalized_body_parts
+                    ],
                     "patterns": normalized_patterns,
+                    "agonist_pairs": normalized_agonist_pairs,
+                    "omitted_agonist_pairs": normalized_omitted_pairs,
+                    "agonist_pair_rotation": normalized_rotation,
+                    "agonist_catalog_shortages": [],
                     "targets": [
                         {
-                            "movement_type": movement_type_id,
-                            "count": normalized_counts[movement_type_id],
+                            "muscle": muscle_id,
+                            "count": normalized_counts[muscle_id],
                         }
-                        for movement_type_id in normalized_types
+                        for muscle_id in normalized_muscles
                     ],
-                    "movement_types": normalized_types,
+                    "muscles": normalized_muscles,
                     "counts": normalized_counts,
                 }
             )
@@ -1367,6 +1607,7 @@ class AutomaticProgrammingForm(forms.Form):
 
     def __init__(self, *args, **kwargs):
         actor = kwargs.pop("actor", None)
+        coach_mode = kwargs.pop("coach_mode", False)
         super().__init__(*args, **kwargs)
         self.fields["user"].label_from_instance = self._user_label
         if actor is not None:
@@ -1410,9 +1651,9 @@ class AutomaticProgrammingForm(forms.Form):
 class MuscleVolumeLandmarkForm(forms.ModelForm):
     class Meta:
         model = MuscleVolumeLandmark
-        fields = ("muscle", "training_goal", "experience_band", "mev", "mav", "mrv")
+        fields = ("body_part", "training_goal", "experience_band", "mev", "mav", "mrv")
         widgets = {
-            "muscle": forms.Select(attrs={"class": INPUT_CLASS}),
+            "body_part": forms.Select(attrs={"class": INPUT_CLASS}),
             "training_goal": forms.Select(attrs={"class": INPUT_CLASS}),
             "experience_band": forms.Select(attrs={"class": INPUT_CLASS}),
             "mev": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 40, "dir": "ltr"}),
@@ -1420,14 +1661,22 @@ class MuscleVolumeLandmarkForm(forms.ModelForm):
             "mrv": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 40, "dir": "ltr"}),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["body_part"].queryset = ExerciseBodyPart.objects.filter(
+            parent__isnull=True
+        ).exclude(name_en="Needs Review").order_by("name")
+
     def clean(self):
         cleaned = super().clean()
-        muscle = cleaned.get("muscle")
+        body_part = cleaned.get("body_part")
         training_goal = cleaned.get("training_goal")
         experience_band = cleaned.get("experience_band")
-        if muscle and training_goal and experience_band:
+        if body_part and body_part.parent_id:
+            self.add_error("body_part", _("حجم هفتگی فقط برای دستهٔ اصلی بدن ثبت می‌شود."))
+        if body_part and training_goal and experience_band:
             duplicate = MuscleVolumeLandmark.objects.filter(
-                muscle=muscle,
+                body_part=body_part,
                 training_goal=training_goal,
                 experience_band=experience_band,
             )
@@ -1435,7 +1684,7 @@ class MuscleVolumeLandmarkForm(forms.ModelForm):
                 duplicate = duplicate.exclude(pk=self.instance.pk)
             if duplicate.exists():
                 raise forms.ValidationError(
-                    _("برای همین عضله، هدف و سطح تجربه قبلاً مقدار ثبت شده است؛ مورد موجود را ویرایش کنید.")
+                    _("برای همین دستهٔ بدن، هدف و سطح تجربه قبلاً مقدار ثبت شده است؛ مورد موجود را ویرایش کنید.")
                 )
         mev, mav, mrv = cleaned.get("mev"), cleaned.get("mav"), cleaned.get("mrv")
         if None not in (mev, mav, mrv) and not mev <= mav <= mrv:
@@ -1466,16 +1715,25 @@ class ProgramTemplateForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["shared_with"].queryset = User.objects.filter(
             is_coach=True,
-            is_admin=False,
-            can_use_automatic_programming=True,
             is_active=True,
-        ).order_by("fullname")
+        ).filter(
+            Q(is_superuser=True)
+            | Q(can_use_automatic_programming=True)
+            | Q(
+                groups__permissions__content_type__app_label="account",
+                groups__permissions__codename="coach_use_automatic_programming",
+            )
+            | Q(
+                user_permissions__content_type__app_label="account",
+                user_permissions__codename="coach_use_automatic_programming",
+            )
+        ).distinct().order_by("fullname")
         self.fields["days_per_week"].initial = self.fields["days_per_week"].initial or 3
         self.fields["payload"].required = False
         self.fields["payload"].help_text = _(
             "برای هر جلسه بخش‌های هدف و تعداد حرکت را انتخاب کنید؛ قالب فقط ساختار جلسه‌ها را مشخص می‌کند و حرکت نهایی با توجه به تجهیزات و محدودیت ورزشکار انتخاب می‌شود."
         )
-        if actor is not None and not getattr(actor, "is_admin", False):
+        if actor is not None and (coach_mode or not getattr(actor, "is_admin", False)):
             self.fields["shared_with"].disabled = True
             self.fields["is_shared_with_enabled_coaches"].disabled = True
 
@@ -1483,7 +1741,7 @@ class ProgramTemplateForm(forms.ModelForm):
         payload = self.cleaned_data.get("payload") or {}
         if not isinstance(payload, dict):
             raise forms.ValidationError(_("محتوای قالب باید یک شیء JSON باشد."))
-        targets = payload.get("session_movement_targets")
+        targets = payload.get("session_muscle_targets")
         if targets is not None and (not isinstance(targets, list) or len(targets) > 7):
             raise forms.ValidationError(_("تقسیم جلسه‌های قالب باید یک فهرست حداکثر هفت‌تایی باشد."))
         return payload

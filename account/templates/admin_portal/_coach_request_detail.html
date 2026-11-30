@@ -47,7 +47,7 @@
         </div>
     {% endif %}
 
-    {% if coach_request.has_body_data %}
+    {% if coach_request.has_body_data and is_coach_only or coach_request.has_body_data and perms.account.manage_health_records %}
         <div class="coach-req-detail__section">
             <h3>{% trans 'اندازه‌های ارسال‌شده' %}</h3>
             <div class="coach-req-detail__table-wrap">
@@ -74,7 +74,7 @@
         </div>
     {% endif %}
 
-    {% if coach_request.has_caliper_data %}
+    {% if coach_request.has_caliper_data and is_coach_only or coach_request.has_caliper_data and perms.account.manage_health_records %}
         <div class="coach-req-detail__section">
             <h3>{% trans 'اندازه‌های کالیپر ارسال‌شده' %}</h3>
             <div class="coach-req-detail__table-wrap">
@@ -96,7 +96,7 @@
         </div>
     {% endif %}
 
-    {% if coach_request.pain_notes or coach_request.illness_notes or coach_request.diet_restrictions %}
+    {% if coach_request.pain_notes and is_coach_only or coach_request.illness_notes and is_coach_only or coach_request.diet_restrictions and is_coach_only or coach_request.pain_notes and perms.account.manage_health_records or coach_request.illness_notes and perms.account.manage_health_records or coach_request.diet_restrictions and perms.account.manage_health_records %}
         <div class="coach-req-detail__section">
             <h3>{% trans 'توضیحات کاربر' %}</h3>
             <div class="coach-req-detail__table-wrap">
@@ -111,6 +111,7 @@
         </div>
     {% endif %}
 
+    {% if is_coach_only or perms.account.manage_health_records %}
     {% with files=coach_request.attachments.all %}
         {% if files %}
             <div class="coach-req-detail__section">
@@ -136,4 +137,5 @@
             </div>
         {% endif %}
     {% endwith %}
+    {% endif %}
 </div>
