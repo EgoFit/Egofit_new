@@ -1,0 +1,350 @@
+{% extends 'coach_portal/_shell.html' %}
+{% load i18n %}
+{% load static %}
+
+{% block title %}{% blocktrans with user_name=target_user.fullname %}آنالیز {{ user_name }} | ایگوفیت{% endblocktrans %}{% endblock %}
+
+{% block coach_content %}
+<section class="analysis-screen analysis-dashboard admin-analysis-screen" data-analysis-root data-jalali-year="{{ analysis_end_date|slice:':4'|default:'1404' }}">
+    <header class="analysis-screen__header admin-screen__header admin-screen__header--split">
+        <a href="{% url 'register:coach_athlete_hub' target_user.id %}" class="admin-back-link" aria-label="{% trans 'بازگشت' %}">→</a>
+        <div>
+            <h2 class="analysis-screen__title">{% trans 'آنالیز بدنی' %}</h2>
+            <p class="admin-screen__lead">{{ target_user.fullname }}</p>
+        </div>
+        {% if analysis_body_fat_formulas %}
+            <form class="analysis-formula-picker" method="get" data-analysis-formula-form>
+                <input type="hidden" name="metric" value="{{ analysis_selected_metric|default:'body_fat' }}">
+                <input type="hidden" name="start" value="{{ analysis_selected_start_date|default:'' }}">
+                <input type="hidden" name="end" value="{{ analysis_selected_end_date|default:'' }}">
+                {% if analysis_selected_circ_date %}
+                    <input type="hidden" name="circ_date" value="{{ analysis_selected_circ_date }}">
+                {% endif %}
+                <label class="analysis-formula-picker__label" for="analysis-body-fat-formula">
+                    {% trans 'فرمول درصد چربی' %}
+                </label>
+                <select
+                    class="analysis-trend-select"
+                    id="analysis-body-fat-formula"
+                    name="body_fat_formula"
+                    aria-label="{% trans 'فرمول درصد چربی' %}"
+                    onchange="this.form.submit()"
+                    dir="ltr"
+                >
+                    {% for option in analysis_body_fat_formulas %}
+                        <option value="{{ option.key }}" {% if option.key == analysis_selected_body_fat_formula %}selected{% endif %}>
+                            {{ option.label }}
+                        </option>
+                    {% endfor %}
+                </select>
+                <noscript><button type="submit" class="analysis-datepicker__go">{% trans 'نمایش' %}</button></noscript>
+            </form>
+        {% endif %}
+    </header>
+
+    <p class="admin-screen__lead">
+        <a class="admin-secondary-btn admin-secondary-btn--small" href="{{ somatotype_assessment_url }}">
+            {% trans 'ثبت یا مشاهدهٔ ارزیابی Heath–Carter' %}
+        </a>
+        <span>{% trans 'سوماتوتیپ توصیفی است و به‌تنهایی نسخهٔ تمرین یا تغذیه تعیین نمی‌کند.' %}</span>
+    </p>
+
+    <nav class="analysis-jump-nav" aria-label="{% trans 'میان‌برهای بخش‌های آنالیز' %}">
+        <a href="#admin-analysis-somatotype">{% trans 'سوماتوتیپ' %}</a>
+        <a href="#admin-analysis-nutrition">{% trans 'راهنمای تغذیه' %}</a>
+        {% if analysis_has_data %}<a href="#admin-analysis-metrics">{% trans 'شاخص‌های بدنی' %}</a>{% endif %}
+        {% if analysis_has_chart_data or analysis_metric_series %}<a href="#admin-analysis-trends">{% trans 'روند تغییرات' %}</a>{% endif %}
+    </nav>
+
+    <section class="analysis-panel analysis-somatotype" id="admin-analysis-somatotype" aria-labelledby="somatotype-admin-title">
+        <strong id="somatotype-admin-title">{% trans 'ارزیابی سوماتوتیپ Heath–Carter' %}</strong>
+        {% if somatotype_assessment %}
+            <p>{% trans 'تاریخ' %}: {{ somatotype_assessment.measured_on|date:'Y/m/d' }} · {{ somatotype_assessment.get_status_display }} · {% trans 'منبع' %}: {{ somatotype_assessment.get_measurement_source_display }} · {% trans 'فرمول' %}: {{ somatotype_assessment.formula_version }}</p>
+            <p>{% trans 'روش‌ها' %}: {{ somatotype_assessment.get_stature_method_display }} · {{ somatotype_assessment.get_weight_method_display }} · {{ somatotype_assessment.get_tape_method_display }} · {{ somatotype_assessment.get_skinfold_method_display }} · {{ somatotype_assessment.get_breadth_method_display }}</p>
+            {% if somatotype_assessment.is_complete %}
+                <div class="analysis-result-grid">
+                    <article class="analysis-result-tile analysis-result-tile--endomorphy"><span class="analysis-result-tile__label">{% trans 'اندومورفی' %}</span><strong class="analysis-result-tile__value">{{ somatotype_assessment.endomorphy }}</strong><span class="analysis-result-tile__unit">{% trans 'امتیاز' %}</span></article>
+                    <article class="analysis-result-tile analysis-result-tile--mesomorphy"><span class="analysis-result-tile__label">{% trans 'مزومورفی' %}</span><strong class="analysis-result-tile__value">{{ somatotype_assessment.mesomorphy }}</strong><span class="analysis-result-tile__unit">{% trans 'امتیاز' %}</span></article>
+                    <article class="analysis-result-tile analysis-result-tile--ectomorphy"><span class="analysis-result-tile__label">{% trans 'اکتومورفی' %}</span><strong class="analysis-result-tile__value">{{ somatotype_assessment.ectomorphy }}</strong><span class="analysis-result-tile__unit">{% trans 'امتیاز' %}</span></article>
+                </div>
+                {% if somatotype_dominant %}
+                    <p class="analysis-somatotype__dominant">
+                        {% trans 'تیپ غالب' %}: <strong>{{ somatotype_dominant.dominant_label }}</strong>
+                        {% if somatotype_dominant.dominant == 'balanced' %}
+                            · {% trans 'امتیازها متعادل‌اند و قاعدهٔ اختصاصی تیپ بدنی اعمال نمی‌شود.' %}
+                        {% else %}
+                            · {% trans 'برنامه تمرینی خودکار از قاعدهٔ همین تیپ استفاده می‌کند.' %}
+                        {% endif %}
+                    </p>
+                {% endif %}
+            {% else %}
+                <p>{% trans 'نتیجه تا تکمیل اندازه‌ها و تأیید روش محاسبه نمی‌شود.' %} {{ somatotype_assessment.missing_measurement_labels|join:'، ' }}</p>
+            {% endif %}
+            {% if somatotype_assessment.warnings %}<ul>{% for warning in somatotype_assessment.warnings %}<li>{{ warning.message }}</li>{% endfor %}</ul>{% endif %}
+            {% if somatotype_assessments|length > 1 %}<p>{% trans 'تعداد ارزیابی‌های ثبت‌شده' %}: {{ somatotype_assessments|length }}</p>{% endif %}
+        {% else %}
+            <p>{% trans 'هنوز ارزیابی استانداردی ثبت نشده است.' %}</p>
+        {% endif %}
+        {% if nutrition_preferences %}
+            <p>{% trans 'ترجیحات تغذیه‌ای ثبت‌شده' %}: {{ nutrition_preferences.get_goal_display|default:'—' }} · {{ nutrition_preferences.get_dietary_pattern_display|default:'—' }}</p>
+            {% if nutrition_preferences.food_preferences %}<p>{% trans 'ترجیحات' %}: {{ nutrition_preferences.food_preferences }}</p>{% endif %}
+            {% if nutrition_preferences.dietary_exclusions %}<p>{% trans 'موارد پرهیز' %}: {{ nutrition_preferences.dietary_exclusions }}</p>{% endif %}
+        {% endif %}
+        <p>{% trans 'امتیازهای سوماتوتیپ توصیفی‌اند و به‌تنهایی رژیم غذایی یا برنامهٔ تمرین را تعیین نمی‌کنند.' %}</p>
+    </section>
+    {% if somatotype_chart_data %}{{ somatotype_chart_data|json_script:"somatotype-radar-data" }}{% endif %}
+
+    <section class="analysis-panel" id="admin-analysis-nutrition" aria-labelledby="admin-nutrition-title">
+        <div class="analysis-explorer-head">
+            <strong id="admin-nutrition-title">{% trans 'برنامه و راهنمای تغذیه' %}</strong>
+            <a class="admin-secondary-btn admin-secondary-btn--small" href="{{ nutrition_plan_editor_url }}">{% trans 'ویرایش برنامه تغذیه دستی' %}</a>
+        </div>
+        {% if nutrition_guidance.manual_plan %}
+            <article class="manual-plan-card">
+                <header class="manual-plan-card__head">
+                    <span class="manual-plan-card__badge">{% trans 'برنامه منتشرشده' %}</span>
+                    <h4>{{ nutrition_guidance.manual_plan.title }}</h4>
+                </header>
+                {% if nutrition_guidance.manual_plan.athlete_note %}<p class="manual-plan-card__note">{{ nutrition_guidance.manual_plan.athlete_note|linebreaksbr }}</p>{% endif %}
+                <div class="manual-plan-card__totals">
+                    <span>{% trans 'کالری' %}: <strong>{{ nutrition_guidance.manual_plan.totals.calories_kcal }}</strong></span>
+                    <span>{% trans 'پروتئین' %}: <strong>{{ nutrition_guidance.manual_plan.totals.protein_g }}</strong> {% trans 'گرم' %}</span>
+                    <span>{% trans 'کربو' %}: <strong>{{ nutrition_guidance.manual_plan.totals.carbs_g }}</strong> {% trans 'گرم' %}</span>
+                    {% if nutrition_guidance.manual_plan.ketogenic_protocol %}<span>{% trans 'پروتکل' %}: <strong>{{ nutrition_guidance.manual_plan.ketogenic_protocol_label }}</strong></span>{% endif %}
+                    {% if nutrition_guidance.pattern == 'ketogenic' %}<span>{% trans 'کربوهیدرات خالص ثبت‌شده' %}: <strong>{{ nutrition_guidance.manual_plan.totals.net_carbs_g|default_if_none:'نامعلوم' }}</strong> {% if nutrition_guidance.manual_plan.totals.net_carbs_known %}{% trans 'گرم' %}{% endif %}</span>{% endif %}
+                    <span>{% trans 'چربی' %}: <strong>{{ nutrition_guidance.manual_plan.totals.fat_g }}</strong> {% trans 'گرم' %}</span>
+                </div>
+                <div class="analysis-table-card">
+                    <table class="analysis-table analysis-food-table">
+                        <thead><tr><th>{% trans 'غذا' %}</th><th>{% trans 'مقدار' %}</th><th>{% trans 'وعده' %}</th><th>{% trans 'پروتئین' %}</th><th>{% trans 'کالری' %}</th></tr></thead>
+                        <tbody>
+                            {% for item in nutrition_guidance.manual_plan.items %}
+                            <tr><td><strong>{{ item.name }}</strong></td><td>{{ item.amount|default:'—' }}</td><td>{{ item.meal }}</td><td>{{ item.protein_g }}</td><td>{{ item.calories_kcal }}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </article>
+        {% else %}
+            <p class="admin-form-tip">{% trans 'هنوز برنامه دستی منتشرشده‌ای برای این ورزشکار ثبت نشده است.' %}</p>
+        {% endif %}
+        <p class="admin-form-tip">
+            {% trans 'راهنمای تغذیه' %}: {{ nutrition_guidance.goal_label }} · {{ nutrition_guidance.pattern_label }}
+            {% if nutrition_guidance.pattern == 'ketogenic' %} · {% trans 'پروتکل و هدف‌های درشت‌مغذی را مربی تعیین و بازبینی می‌کند.' %}{% endif %}
+            {% if nutrition_guidance.targets.calories_kcal %} · {% trans 'کالری هدف' %}: {{ nutrition_guidance.targets.calories_kcal }}{% endif %}
+            · {% trans 'تعداد غذا' %}: {{ nutrition_guidance.foods|length }}
+        </p>
+        {% if nutrition_guidance.somatotype %}<p class="admin-form-tip">{{ nutrition_guidance.somatotype.note }}</p>{% endif %}
+    </section>
+
+    {% if not analysis_has_data %}
+        <article class="analysis-empty" data-analysis-empty>
+            <strong>{% trans 'نتیجه‌ای یافت نشد.' %}</strong>
+            <p>{% trans 'برای نمایش گزارش، حداقل وزن و قد کاربر را در اطلاعات پایه ثبت کنید.' %}</p>
+        </article>
+        <a href="{% url 'register:coach_athlete_personal' target_user.id %}" class="admin-primary-btn">{% trans 'ثبت اطلاعات پایه' %}</a>
+    {% else %}
+
+        {% if analysis_stat_cards %}
+        <p class="analysis-sec-title">{% trans 'اندازه‌گیری‌های بدنی' %}</p>
+        <div class="analysis-stats-grid">
+            {% for card in analysis_stat_cards %}
+                <article class="analysis-stat-card">
+                    <span class="analysis-stat-card__icon" aria-hidden="true">{% include 'includes/profile_metric_icon.html' with icon=card.icon %}</span>
+                    <span class="analysis-stat-card__label">{{ card.label }}</span>
+                    <span class="analysis-stat-card__value">{{ card.value }}<span class="analysis-stat-card__unit"> {{ card.unit }}</span></span>
+                </article>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <div class="analysis-gauge-grid" id="admin-analysis-metrics">
+            <article class="analysis-gauge-card">
+                <span class="analysis-gauge-card__title">{% trans 'شاخص توده بدنی (BMI)' %}</span>
+                <strong class="analysis-gauge-card__num">{{ analysis_gauges.bmi.value|default:'—' }}</strong>
+                <span class="analysis-gauge-card__cat">{{ analysis_gauges.bmi.category|default:'' }}</span>
+                <div class="analysis-gauge-bar analysis-gauge-bar--bmi">
+                    <i class="analysis-gauge-bar__ptr" data-gauge-pct="{{ analysis_gauges.bmi.pct }}"></i>
+                </div>
+                <div class="analysis-gauge-bar__labs">
+                    <span>{% trans 'کمبود وزن' %}</span><span>{% trans 'نرمال' %}</span><span>{% trans 'اضافه وزن' %}</span><span>{% trans 'چاق' %}</span>
+                </div>
+            </article>
+            <article class="analysis-gauge-card">
+                <span class="analysis-gauge-card__title">{% trans 'نسبت کمر به باسن (WHR)' %}</span>
+                <strong class="analysis-gauge-card__num">{{ analysis_gauges.whr.value|default:'—' }}</strong>
+                <span class="analysis-gauge-card__cat">{{ analysis_gauges.whr.status|default:'' }}</span>
+                <div class="analysis-gauge-bar analysis-gauge-bar--whr">
+                    <i class="analysis-gauge-bar__ptr" data-gauge-pct="{{ analysis_gauges.whr.pct }}"></i>
+                </div>
+                <div class="analysis-gauge-bar__labs">
+                    <span>{% trans 'مطلوب' %}</span><span>{% trans 'متوسط' %}</span><span>{% trans 'پرخطر' %}</span>
+                </div>
+            </article>
+        </div>
+
+        {% if analysis_dates %}
+        <form class="analysis-datepicker" method="get" data-analysis-date-form>
+            <input type="hidden" name="metric" value="{{ analysis_selected_metric|default:'body_fat' }}">
+            <input type="hidden" name="body_fat_formula" value="{{ analysis_selected_body_fat_formula|default:'auto' }}">
+            <label class="analysis-datepicker__label" for="analysis-date-select">{% trans 'تاریخ آنالیز' %}</label>
+            <select class="analysis-trend-select" id="analysis-date-select" name="circ_date" data-analysis-date-select onchange="this.form.submit()" dir="ltr">
+                {% for d in analysis_dates %}
+                    <option value="{{ d.value }}" {% if d.value == analysis_selected_date %}selected{% endif %}>{{ d.label }}</option>
+                {% endfor %}
+            </select>
+            <noscript><button type="submit" class="analysis-datepicker__go">{% trans 'نمایش' %}</button></noscript>
+        </form>
+        {% else %}
+            <input type="hidden" name="metric" value="{{ analysis_selected_metric|default:'body_fat' }}">
+        {% endif %}
+
+        {% if analysis_result_tiles %}
+        <p class="analysis-sec-title">{% trans 'نتایج محاسبات' %}</p>
+        <section class="analysis-result-grid">
+            {% for tile in analysis_result_tiles %}
+                <article class="analysis-result-tile analysis-result-tile--{{ tile.tone }}">
+                    <span class="analysis-result-tile__label">{{ tile.label }}</span>
+                    <strong class="analysis-result-tile__value">{{ tile.value }}{% if tile.unit %}<small>{{ tile.unit }}</small>{% endif %}</strong>
+                    {% if tile.status %}<span class="analysis-result-tile__status">{{ tile.status }}</span>{% endif %}
+                </article>
+            {% endfor %}
+        </section>
+        {% endif %}
+
+        {% if analysis_metric_series %}
+        <section class="analysis-panel analysis-metric-explorer" {% if analysis_metric_series %}id="admin-analysis-trends"{% endif %}>
+            <div class="analysis-explorer-head">
+                <strong>{% trans 'بررسی شاخص دلخواه' %}</strong>
+            </div>
+            <form class="analysis-datepicker analysis-range-controls" method="get">
+                <input type="hidden" name="body_fat_formula" value="{{ analysis_selected_body_fat_formula|default:'auto' }}">
+                <div class="analysis-result-control">
+                    <label class="analysis-datepicker__label" for="admin-analysis-start-date">{% trans 'تاریخ شروع' %}</label>
+                    <select class="analysis-trend-select" id="admin-analysis-start-date" name="start" dir="ltr">
+                        {% for d in analysis_range_dates %}
+                            <option value="{{ d.value }}" {% if d.value == analysis_selected_start_date %}selected{% endif %}>{{ d.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="analysis-result-control">
+                    <label class="analysis-datepicker__label" for="admin-analysis-end-date">{% trans 'تاریخ اتمام' %}</label>
+                    <select class="analysis-trend-select" id="admin-analysis-end-date" name="end" dir="ltr">
+                        {% for d in analysis_range_dates %}
+                            <option value="{{ d.value }}" {% if d.value == analysis_selected_end_date %}selected{% endif %}>{{ d.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <button type="submit" class="analysis-datepicker__go">{% trans 'نمایش' %}</button>
+            </form>
+            <select class="analysis-trend-select" data-metric-select aria-label="{% trans 'بررسی شاخص دلخواه' %}">
+                {% for option in analysis_metric_options %}
+                    <option value="{{ option.key }}" {% if option.key == analysis_selected_metric %}selected{% endif %}>{{ option.label }}</option>
+                {% endfor %}
+            </select>
+            <div class="analysis-canvas analysis-canvas--lg"><canvas data-metric-canvas></canvas></div>
+            <p class="analysis-metric-explorer__empty" data-metric-empty hidden>{% trans 'برای این شاخص داده کافی ثبت نشده است.' %}</p>
+        </section>
+        {% endif %}
+
+        {% if analysis_has_chart_data %}
+        <p class="analysis-sec-title" {% if not analysis_metric_series %}id="admin-analysis-trends"{% endif %}>{% trans 'روند تغییرات' %}</p>
+        <div class="analysis-chart-grid">
+            <article class="analysis-chart-box analysis-chart-card"><span>{% trans 'وزن (kg)' %}</span><div class="analysis-canvas"><canvas data-chart="weight"></canvas></div></article>
+            <article class="analysis-chart-box"><span>BMI</span><div class="analysis-canvas"><canvas data-chart="bmi"></canvas></div></article>
+            <article class="analysis-chart-box"><span>{% trans 'نسبت کمر به باسن (WHR)' %}</span><div class="analysis-canvas"><canvas data-chart="whr"></canvas></div></article>
+            <article class="analysis-chart-box"><span>{% trans 'درصد چربی (%)' %}</span><div class="analysis-canvas"><canvas data-chart="body_fat"></canvas></div></article>
+            <article class="analysis-chart-box"><span>{% trans 'کالری روزانه (kcal)' %}</span><div class="analysis-canvas"><canvas data-chart="calories"></canvas></div></article>
+        </div>
+
+        <p class="analysis-sec-title">{% trans 'روند اندازه‌گیری‌های بدنی' %}</p>
+        <div class="analysis-measure-trend" data-measure-trend>
+            <select class="analysis-trend-select" data-measure-select>
+                <option value="chest-shoulder">{% trans 'سینه و سرشانه' %}</option>
+                <option value="mid-body">{% trans 'شکم، کمر و باسن' %}</option>
+                <option value="arms">{% trans 'بازو' %}</option>
+                <option value="wrist-forearm">{% trans 'مچ و ساعد' %}</option>
+                <option value="thigh">{% trans 'ران' %}</option>
+                <option value="calf">{% trans 'ساق' %}</option>
+            </select>
+            <article class="analysis-chart-box analysis-chart-box--lg"><div class="analysis-canvas analysis-canvas--lg"><canvas data-measure-canvas></canvas></div></article>
+        </div>
+        {% endif %}
+
+        {% if analysis_measurements.has_measurements %}
+        <p class="analysis-sec-title">{% trans 'جدول اندازه‌گیری‌های مربی' %}</p>
+        <div class="analysis-tables">
+            {% if analysis_measurements.circumference_rows %}
+            <div class="analysis-table-card">
+                <h3>{% trans 'محیط بدن' %}</h3>
+                <table class="analysis-table">
+                    <thead><tr><th>{% trans 'شاخص' %}</th><th>{% trans 'مقدار' %}</th></tr></thead>
+                    <tbody>
+                        {% for row in analysis_measurements.circumference_rows %}
+                            <tr><td>{{ row.label }}</td><td>{{ row.value }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+            {% if analysis_measurements.caliper_rows %}
+            <div class="analysis-table-card">
+                <h3>{% trans 'کالیپر' %}</h3>
+                <table class="analysis-table">
+                    <thead><tr><th>{% trans 'شاخص' %}</th><th>{% trans 'مقدار' %}</th></tr></thead>
+                    <tbody>
+                        {% for row in analysis_measurements.caliper_rows %}
+                            <tr><td>{{ row.label }}</td><td>{{ row.value }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        {% if analysis_history_rows %}
+        <p class="analysis-sec-title">{% trans 'تاریخچه' %}</p>
+        <div class="analysis-table-card">
+            <table class="analysis-table analysis-table--history">
+                <thead>
+                    <tr>
+                        <th>{% trans 'تاریخ' %}</th>
+                        <th>BMI</th>
+                        <th>
+                            {% trans 'درصد چربی' %}
+                            <small class="analysis-table__formula">({{ analysis_selected_body_fat_formula_label }})</small>
+                        </th>
+                        <th>{% trans 'توده بدون چربی' %}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in analysis_history_rows %}
+                        <tr>
+                            <td dir="ltr">{{ row.date }}</td>
+                            <td>{{ row.bmi }}</td>
+                            <td>{{ row.fat_percent }}</td>
+                            <td>{{ row.lean_mass }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+
+        {{ analysis_trend_charts|json_script:"analysis-trend-data" }}
+        {{ analysis_measurement_groups|json_script:"analysis-measure-data" }}
+        {{ analysis_metric_series|json_script:"analysis-metric-series" }}
+
+        <a href="{% url 'register:coach_athlete_hub' target_user.id %}" class="admin-primary-btn">{% trans 'تایید' %}</a>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block coach_page_js %}
+    {{ block.super }}
+    {% if analysis_has_chart_data or analysis_metric_series or somatotype_chart_data %}
+        <script src="{% static 'js/vendor/chart.umd.min.js' %}"></script>
+        <script src="{% static 'js/account-analysis.js' %}"></script>
+    {% endif %}
+{% endblock %}

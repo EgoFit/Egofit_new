@@ -1,0 +1,2663 @@
+{% extends 'coach_portal/_shell.html' %}
+{% load i18n %}
+{% load static %}
+
+{% block title %}{% trans 'برنامه‌ریزی خودکار | ایگوفیت' %}{% endblock %}
+
+{% block coach_page_css %}
+{{ block.super }}
+<link rel="stylesheet" href="{% static 'css/automatic-programming.css' %}">
+{% endblock %}
+
+{% block coach_content %}
+<section class="admin-screen admin-program-screen">
+    <header class="admin-screen__header automatic-program-header">
+        <div class="automatic-program-header__copy">
+            <p class="automatic-program-header__eyebrow">{% trans 'طراحی برنامه با کمک کتابخانه حرکات' %}</p>
+            <h1 class="admin-screen__title">{% trans 'Automatic Programming' %}</h1>
+            {% comment %} <p class="admin-screen__note">{% trans 'با تنظیم ورزشکار، سطح، هدف و تقسیم هر جلسه، یک پیش‌نمایش قابل ویرایش بسازید و پس از بررسی برای کاربر منتشر کنید.' %}</p> {% endcomment %}
+        </div>
+        <span class="automatic-program-header__badge">
+            <span>{% trans 'قابل ویرایش پیش از انتشار' %}</span>
+            <span data-design-summary aria-live="polite">{% trans 'در حال آماده‌سازی…' %}</span>
+        </span>
+    </header>
+
+    <details class="admin-form-panel automatic-design-panel automatic-guide-panel">
+        <summary class="automatic-design-panel__summary">
+            <span>
+                <small>{% trans 'راهنمای مربی' %}</small>
+                <strong>{% trans 'قواعد ساخت برنامه، تقسیم عضلات و استفاده از تجهیزات' %}</strong>
+            </span>
+            <span class="automatic-design-panel__chevron" aria-hidden="true">⌄</span>
+        </summary>
+        <div class="automatic-design-panel__body automatic-guide-panel__body">
+            <div class="automatic-guide-grid">
+                <section class="automatic-guide-card" aria-labelledby="automatic-guide-rules-title">
+                    <h3 id="automatic-guide-rules-title">{% trans 'قواعد تعیین و چیدمان برنامه' %}</h3>
+                    <ol>
+                        <li>{% trans 'هدف، سطح دشواری، تعداد جلسه‌ها و هدف‌های هر جلسه، دامنهٔ حرکت‌های پیشنهادی را تعیین می‌کنند. سطح انتخابی و سطح‌های ساده‌تر مجازند.' %}</li>
+                        <li>{% trans 'حرکت‌های ناسازگار با تجهیزات ثبت‌شده، درد یا محدودیت پیوندخورده در کتابخانه کنار گذاشته می‌شوند؛ برای بعضی هدف‌های عضلانی جایگزین هم‌عضله و هم‌الگو بررسی می‌شود و در غیر این صورت کمبود حرکت گزارش می‌شود.' %}</li>
+                        <li>{% trans 'ضریب اهمیت، تطابق سطح، تناسب یا نامطلوب‌بودن برای ناهنجاری و خستگی در رتبه‌بندی اثر دارند؛ حرکت‌های صریحاً ممنوع و ناسازگار با تجهیزات حذف می‌شوند و بذر انتخاب تصادفی را بازتولید می‌کند.' %}</li>
+                        <li>{% trans 'در هر جلسه، حرکت‌های توان ابتدا می‌آیند؛ سپس بخش‌های بدن به ترتیب هدف چیده می‌شوند و در هر بخش، حرکت چندمفصلی پیش از تک‌مفصلی قرار می‌گیرد. روزها نیز با توجه به خستگی برآوردی مرتب می‌شوند.' %}</li>
+                        <li>{% trans 'ست، تکرار و استراحت از کتابخانهٔ همان هدف و روش خوانده می‌شود. سابقه، خستگی، آمادگی، زمان جلسه و حجم هفتگی ورزشکار می‌توانند پیشنهاد را تعدیل کنند؛ پیش‌نمایش را پیش از انتشار بازبینی کنید.' %}</li>
+                    </ol>
+                </section>
+
+                <section class="automatic-guide-card" aria-labelledby="automatic-guide-split-title">
+                    <h3 id="automatic-guide-split-title">{% trans 'پیشنهاد تقسیم عضلات بر اساس تعداد جلسه' %}</h3>
+                    <ul>
+                        <li><strong>{% trans 'Full Body:' %}</strong> {% trans 'در هر جلسه برای بخش‌های اصلی بدن یک حرکت پیشنهاد می‌شود؛ Normal ترتیب را به مربی واگذار می‌کند.' %}</li>
+                        <li><strong>{% trans 'Push/Pull:' %}</strong> {% trans 'برای ۲، ۴ یا ۶ جلسه قابل انتخاب است و روزهای Push و Pull یکی‌درمیان می‌شوند.' %}</li>
+                        <li><strong>{% trans 'Split:' %}</strong> {% trans 'برای ۴، ۵ یا ۶ جلسه؛ الگوی هر روز با ترتیب گروه‌های بدنی درخواستی ساخته می‌شود.' %}</li>
+                        <li><strong>{% trans 'Push/Pull/Leg:' %}</strong> {% trans 'برای ۳ یا ۴ جلسه؛ Push/Leg/Pull/Leg فقط برای ۴ جلسه قابل انتخاب است.' %}</li>
+                        <li><strong>{% trans 'Agonist/Antagonist:' %}</strong> {% trans 'در هر جلسه یک جفت عضلهٔ مخالف از نگاشت کتابخانه قرار می‌گیرد.' %}</li>
+                    </ul>
+                    <p class="automatic-guide-note">{% trans 'برای بزرگسالان سالم، راهنمای ACSM در سال ۲۰۲۶ تمرین گروه‌های عضلانی اصلی دست‌کم دو بار در هفته را نقطهٔ شروع می‌داند. تمام‌بدن و اسپلیت، با حجم هفتگی برابر، برتری قطعی نسبت به هم ندارند؛ برنامه‌ای را انتخاب کنید که با زمان و پایبندی ورزشکار سازگار باشد.' %}</p>
+                </section>
+
+                <section class="automatic-guide-card" aria-labelledby="automatic-guide-equipment-title">
+                    <h3 id="automatic-guide-equipment-title">{% trans 'چطور تجهیزات ورزشکار را دخیل کنیم؟' %}</h3>
+                    <ol>
+                        <li>{% trans 'پس از انتخاب ورزشکار، تجهیزات در دسترس او از پروفایل علامت می‌خورند؛ می‌توانید برای همین برنامه هر موردی را تغییر دهید. حرکت‌ها فقط با تجهیزات انتخاب‌شده پیشنهاد می‌شوند.' %}</li>
+                        <li>{% trans 'در کتابخانهٔ هر حرکت، همهٔ تجهیزات واقعاً لازم را در «تجهیزات موردنیاز» ثبت کنید؛ اگر این فهرست خالی باشد، نوع تجهیزات اصلی حرکت مبنا قرار می‌گیرد.' %}</li>
+                        <li>{% trans 'تجهیزات جایگزین را هم‌زمان به‌عنوان موردنیاز ثبت نکنید؛ فیلتر، همهٔ موارد ثبت‌شده را لازم می‌داند. برای نسخه‌های دمبل، کش، دستگاه یا وزن بدن، حرکت‌های جداگانه با تجهیزات درست بسازید.' %}</li>
+                        <li>{% trans 'پس از تولید، هشدار تجهیزات و دلیل انتخاب حرکت را ببینید. اگر حرکت کافی باقی نمانده، تجهیزات انتخاب‌شده یا برچسب‌های کتابخانه را اصلاح کنید یا جایگزین هم‌عضله و هم‌الگو اضافه کنید.' %}</li>
+                    </ol>
+                </section>
+            </div>
+            <p class="automatic-guide-source">{% trans 'مرجع تقسیم‌بندی: بیانیهٔ موضعی ACSM دربارهٔ تمرین مقاومتی، ۲۰۲۶؛ فراتحلیل تمام‌بدن در برابر اسپلیت، ۲۰۲۴. این‌ها راهنمای عمومی‌اند و جای ارزیابی شرایط فردی را نمی‌گیرند.' %}</p>
+        </div>
+    </details>
+
+    {% comment %} <div class="automatic-form-tip" role="note">
+        <span aria-hidden="true">i</span>
+        <div>
+            <strong>{% trans 'مبنای نسخهٔ تمرین' %}</strong>
+            <p>{% trans 'راهنمای ACSM سال ۲۰۲۶ برای بزرگسالان سالم، دست‌کم ۲ ست در هر حرکت را پیشنهاد می‌کند؛ برای قدرت معمولاً ۲ تا ۳ ست و برای رشد عضله حدود ۱۰ ست هفتگی برای هر گروه عضلانی یک مرجع عمومی است. این مقادیر باید با سطح، بازیابی و شرایط ورزشکار تنظیم شوند.' %}</p>
+        </div>
+    </div> {% endcomment %}
+
+    {% comment %} <nav class="automatic-program-steps" aria-label="{% trans 'مراحل طراحی برنامه' %}">
+        <div class="automatic-program-step">
+            <span class="automatic-program-step__number">۱</span>
+            <span class="automatic-program-step__copy"><strong>{% trans 'انتخاب پارامترها' %}</strong><small>{% trans 'ورزشکار و هدف' %}</small></span>
+        </div>
+        <div class="automatic-program-step">
+            <span class="automatic-program-step__number">۲</span>
+            <span class="automatic-program-step__copy"><strong>{% trans 'تقسیم جلسه‌ها' %}</strong><small>{% trans 'بخش هدف و تعداد حرکت' %}</small></span>
+        </div>
+        <div class="automatic-program-step">
+            <span class="automatic-program-step__number">۳</span>
+            <span class="automatic-program-step__copy"><strong>{% trans 'بازبینی و انتشار' %}</strong><small>{% trans 'ویرایش جزئیات برنامه' %}</small></span>
+        </div>
+    </nav> {% endcomment %}
+
+    <form method="post" id="automatic-program-editor" class="admin-program-editor" novalidate>
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+            <div class="admin-form-errors">
+                {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+            </div>
+        {% endif %}
+
+        <details class="admin-form-panel automatic-design-panel" {% if form.errors %}open{% endif %}>
+            <summary class="automatic-design-panel__summary">
+                <span><small>{% trans 'مرحله اول' %}</small><strong>{% trans 'پارامترهای طراحی برنامه' %}</strong></span>
+                <span class="automatic-design-panel__chevron" aria-hidden="true">⌄</span>
+            </summary>
+            <div class="automatic-design-panel__body">
+
+            <div class="admin-form-grid admin-form-grid--cols2">
+                {% for field in form %}
+                    {% if field.name == 'template_initialized' %}
+                        {{ field.as_hidden }}
+                    {% elif field.name == 'program_type' %}
+                        <div class="field-group automatic-program-type-field">
+                            <div class="automatic-program-type-field__label">
+                                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                            </div>
+                            <div class="automatic-program-type-field__select">
+                                {{ field }}
+                            </div>
+                        </div>
+                    {% elif field.name == 'priority_enabled' %}
+                        <div class="field-group admin-checkbox-field automatic-priority-toggle">
+                            <label class="automatic-publish-toggle" for="{{ field.id_for_label }}">{{ field }}<span>{{ field.label }}</span></label>
+                            {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{{ field.errors }}
+                        </div>
+                    {% elif field.name == 'priority_body_part' or field.name == 'priority_sessions' or field.name == 'priority_movements' %}
+                        <div class="field-group automatic-priority-setting" data-priority-setting{% if not form.is_bound or not form.data.priority_enabled %} hidden{% endif %}>
+                            <label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{{ field.errors }}
+                        </div>
+                    {% elif field.name != 'muscle_counts_json' and field.name != 'session_muscle_targets_json' and field.name != 'applied_settings' %}
+                        <div class="field-group {% if field.name == 'abnormalities' %}admin-form-grid__full automatic-field--abnormalities{% endif %} {% if field.name == 'equipment_selection' %}admin-form-grid__full automatic-field--equipment{% endif %} {% if field.name == 'gender' %}automatic-field--gender{% endif %} {% if field.name == 'sessions_per_week' %}automatic-field--sessions{% endif %} {% if field.name == 'goal' %}automatic-field--goal{% endif %} {% if field.name == 'title' %}automatic-field--title{% endif %} {% if field.name == 'is_published' or field.name == 'requires_payment' %}admin-checkbox-field{% endif %}">
+                            {% if field.name == 'user' %}
+                                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                                <div class="automatic-athlete-picker" data-athlete-picker>
+                                    <div class="automatic-athlete-picker__search">
+                                        <span class="automatic-athlete-picker__search-icon" aria-hidden="true">⌕</span>
+                                        <input type="search" id="automatic-athlete-search" class="admin-input" placeholder="{% trans 'جستجو با نام، نام خانوادگی یا شماره تماس' %}" autocomplete="off" aria-controls="{{ field.id_for_label }}" aria-describedby="automatic-athlete-help">
+                                        <button type="button" class="automatic-athlete-picker__clear" data-athlete-search-clear hidden aria-label="{% trans 'پاک کردن جستجوی ورزشکار' %}">×</button>
+                                    </div>
+                                    <div class="automatic-athlete-picker__toolbar">
+                                        <small id="automatic-athlete-help" data-athlete-search-status role="status" aria-live="polite"></small>
+                                        <button type="button" class="automatic-athlete-picker__reset" data-athlete-search-reset hidden>{% trans 'نمایش همه' %}</button>
+                                    </div>
+                                    {{ field }}
+                                    <div class="automatic-athlete-picker__selected" data-athlete-selection role="status" aria-live="polite"></div>
+                                </div>
+                            {% elif field.name == 'is_published' or field.name == 'requires_payment' %}
+                                <label for="{{ field.id_for_label }}" class="automatic-publish-toggle">
+                                    {{ field }}
+                                    <span>{{ field.label }}</span>
+                                </label>
+                            {% elif field.name == 'equipment_selection' %}
+                                <fieldset class="automatic-equipment-fieldset">
+                                    <legend>{{ field.label }}</legend>
+                                    <label class="automatic-equipment-select-all">
+                                        <input type="checkbox" data-equipment-select-all>
+                                        <span>{% trans 'انتخاب همه تجهیزات' %}</span>
+                                    </label>
+                                    <div class="automatic-equipment-options" data-equipment-options>
+                                        {% for checkbox in field %}
+                                            <label class="automatic-equipment-option">{{ checkbox.tag }}<span>{{ checkbox.choice_label }}</span></label>
+                                        {% empty %}
+                                            <small>{% trans 'تجهیزاتی در کتابخانه ثبت نشده است.' %}</small>
+                                        {% endfor %}
+                                    </div>
+                                </fieldset>
+                            {% elif field.name == 'difficulty' %}
+                                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                                {{ field }}
+                                <small class="automatic-difficulty-hint" data-difficulty-experience-hint hidden></small>
+                                <p class="automatic-session-count-warning automatic-difficulty-warning" data-difficulty-experience-warning role="alert" hidden></p>
+                            {% else %}
+                                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                                {{ field }}
+                            {% endif %}
+                            {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
+                            {{ field.errors }}
+                        </div>
+                    {% endif %}
+                {% endfor %}
+            </div>
+
+            {% comment %} <div class="automatic-form-tip">
+                <span aria-hidden="true">i</span>
+                <p>{% trans 'برای پیشنهادهای دقیق‌تر، بخش هدف جلسه‌ها را جداگانه تنظیم کنید. اگر کتابخانه برای سطح انتخاب‌شده حرکت نداشته باشد، سیستم از سطح‌های ساده‌تر استفاده می‌کند.' %}</p>
+            </div> {% endcomment %}
+            <aside class="automatic-profile-context" data-athlete-profile-context aria-live="polite">
+                {% if selected_profile %}
+            <strong data-athlete-profile-title>{% trans 'داده‌های ساختاریافته ورزشکار' %}</strong>
+                    <p data-athlete-profile-details>{% trans 'هدف ثبت‌شده:' %} {{ selected_profile.get_primary_goal_display }}{% if selected_profile_experience_months != None %} · {% trans 'سابقه:' %} {{ selected_profile_experience_months }} {% trans 'ماه' %}{% endif %}{% if selected_profile.session_duration_minutes %} · {% trans 'مدت جلسه:' %} {{ selected_profile.session_duration_minutes }} {% trans 'دقیقه' %}{% endif %} · {% trans 'روزهای ترجیحی:' %} {{ selected_profile.preferred_days|join:'، '|default:'ثبت نشده' }} · {% trans 'تجهیزات:' %} {% for equipment in selected_profile.available_equipment.all %}{{ equipment.name }}{% if not forloop.last %}، {% endif %}{% empty %}{% trans 'ثبت نشده' %}{% endfor %}</p>
+                    {% if selected_adherence.available and selected_adherence.percent >= adherence_warning_threshold %}<small>{% trans 'پایبندی ۳۰روزه:' %} {{ selected_adherence.percent }}٪ · {{ selected_adherence.completed_sessions }} {% trans 'جلسه انجام‌شده از' %} {{ selected_adherence.expected_sessions }}</small>{% endif %}
+                    {% if selected_muscle_fatigue %}<small>{% trans 'بازیابی برآوردی عضلات:' %} {% for muscle in selected_muscle_fatigue.values %}{{ muscle.name }} {{ muscle.recovery }}٪{% if not forloop.last %}، {% endif %}{% endfor %}</small>{% endif %}
+                    <small>{% trans 'تجهیزات و محدودیت فقط وقتی فیلتر می‌شوند که برای حرکت در کتابخانه صریحاً ثبت شده باشند؛ پیشنهاد نهایی پیش از انتشار نیازمند بازبینی مربی است.' %}</small>
+                {% else %}
+                    <strong data-athlete-profile-title>{% trans 'پروفایل تمرینی ثبت نشده است' %}</strong>
+                    <p data-athlete-profile-details>{% trans 'انتخاب‌ها بدون اطلاعات تجهیزات و سابقه انجام می‌شوند و با اطمینان پایین‌تری باید بازبینی شوند.' %}</p>
+                    <small>{% trans 'تجهیزات و محدودیت فقط وقتی فیلتر می‌شوند که برای حرکت در کتابخانه صریحاً ثبت شده باشند؛ پیشنهاد نهایی پیش از انتشار نیازمند بازبینی مربی است.' %}</small>
+                {% endif %}
+            </aside>
+            {% if selected_health_audio %}
+                <section class="automatic-health-audio" aria-labelledby="automatic-health-audio-title">
+                    <div><h3 id="automatic-health-audio-title">{% trans 'توضیحات صوتی سوابق سلامت' %}</h3><p>{% trans 'پیش از نهایی‌کردن برنامه، توضیحات ثبت‌شده را گوش کنید.' %}</p></div>
+                    <ul>
+                        {% for recording in selected_health_audio %}
+                            <li>
+                                <span>{{ recording.health_record.title|default:recording.health_record.get_category_display }} · {{ recording.created_at|date:'Y/m/d H:i' }}</span>
+                                <audio controls preload="none" aria-label="{% trans 'پخش توضیح صوتی سابقه سلامت' %}">
+                                    <source src="{% url 'register:coach_athlete_health_audio' selected_athlete.id recording.pk %}" type="{{ recording.content_type|default:'audio/webm' }}">
+                                </audio>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </section>
+            {% endif %}
+            {% if selected_adherence.available and selected_adherence.percent < adherence_warning_threshold %}
+                <aside class="automatic-adherence-alert" role="alert" data-adherence-alert data-athlete-id="{{ selected_athlete.pk }}">
+                    <div class="automatic-adherence-alert__heading">
+                        <span class="automatic-adherence-alert__icon" aria-hidden="true">!</span>
+                        <div>
+                            <strong>{% trans 'پایبندی ۳۰روزه کمتر از ۵۰٪ است' %}</strong>
+                            <p>{% trans 'میزان ثبت‌شده:' %} {{ selected_adherence.percent }}٪ · {{ selected_adherence.completed_sessions }} {% trans 'جلسه از' %} {{ selected_adherence.expected_sessions }} {% trans 'جلسهٔ مورد انتظار' %}</p>
+                            <small>{% trans 'پیش از ادامه، وضعیت ورزشکار را بررسی کنید. می‌توانید برای او راهنمایی مشخص بفرستید.' %}</small>
+                        </div>
+                    </div>
+                    {% if adherence_notification_sent %}
+                        <p class="automatic-adherence-alert__sent" role="status">{% trans 'اعلان برای کاربر ایجاد شد.' %}</p>
+                    {% else %}
+                        <label class="automatic-adherence-alert__message">
+                            <span>{% trans 'پیام برای کاربر' %}</span>
+                            <textarea name="adherence_notification_message" rows="3" maxlength="2000">{% if request.POST.adherence_notification_message %}{{ request.POST.adherence_notification_message }}{% else %}{% trans 'پایبندی شما به برنامه تمرینی در ۳۰ روز گذشته کمتر از حد انتظار بوده است. لطفاً جلسه‌های برنامه را طبق زمان‌بندی انجام دهید و پس از هر جلسه آن را در پنل ثبت کنید. اگر مانعی برای تمرین دارید، با مربی خود هماهنگ کنید.' %}{% endif %}</textarea>
+                        </label>
+                    {% endif %}
+                    <div class="automatic-adherence-alert__actions">
+                        <button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-close-adherence-alert>{% trans 'بستن' %}</button>
+                        {% if not adherence_notification_sent %}
+                            <button type="submit" name="action" value="notify_adherence" class="admin-primary-btn admin-primary-btn--small" data-busy-text="{% trans 'در حال ارسال…' %}" formnovalidate>{% trans 'ایجاد اعلان' %}</button>
+                        {% endif %}
+                    </div>
+                </aside>
+            {% endif %}
+            {% if preview.metadata.adherence.available and preview.metadata.adherence.percent >= adherence_warning_threshold %}
+                <aside class="automatic-profile-context" role="status">{% trans 'پایبندی ۳۰روزه' %}: {{ preview.metadata.adherence.percent }}٪ · {% trans 'تعداد جلسهٔ درخواستی/اجرایی' %}: {{ preview.metadata.adherence.requested_sessions }}/{{ preview.metadata.adherence.effective_sessions }}</aside>
+            {% endif %}
+            {% if preview.metadata.muscle_fatigue %}
+                <details class="automatic-profile-context"><summary>{% trans 'نقشه بازیابی عضلات بر اساس تمرین‌های ۱۴ روز اخیر' %}</summary><ul>{% for muscle in preview.metadata.muscle_fatigue %}<li>{{ muscle.name }} · {% trans 'بازیابی برآوردی' %}: {{ muscle.recovery }}٪</li>{% endfor %}</ul></details>
+            {% endif %}
+            {{ form.applied_settings }}
+            <input type="hidden" name="equipment_selection_present" value="1">
+            <input type="hidden" name="automatic_program_form_version" value="2">
+            <button type="submit" name="action" value="apply" class="admin-secondary-btn automatic-apply-settings" data-busy-text="{% trans 'در حال اعمال…' %}">{% trans 'اعمال تغییرات' %}</button>
+            </div>
+        </details>
+
+        <details id="session-movement-targets" class="admin-form-panel automatic-session-targets automatic-design-panel">
+            <summary class="automatic-design-panel__summary automatic-session-targets__summary">
+                <div class="automatic-session-targets__header">
+                    <div class="automatic-session-targets__header-copy">
+                        <p class="automatic-section-eyebrow">{% trans 'مرحله دوم' %}</p>
+                        <h2>{% trans 'تقسیم هدف و تعداد حرکت‌ها در هر جلسه' %}</h2>
+                    </div>
+                    <span class="automatic-design-panel__chevron" aria-hidden="true">⌄</span>
+                </div>
+            </summary>
+
+            <div class="automatic-design-panel__body automatic-session-targets__body">
+                <p class="automatic-session-targets__intro">{% trans 'برای هر جلسه ردیف‌های مستقل بسازید. حرکت‌های توان اول قرار می‌گیرند، حرکات چندمفصلی هر بخش قبل از حرکات تک‌مفصلی همان بخش چیده می‌شوند، حرکت تکراری در برنامه پیشنهاد نمی‌شود و ست و تکرارها بر اساس هدف از دیتابیس به‌صورت متنوع انتخاب می‌شوند.' %}</p>
+
+                <p class="automatic-cardio-target-note" data-cardio-target-note hidden>{% trans 'برای هر جلسه یک حرکت از کتابخانه تمرینات هوازی انتخاب می‌شود؛ تنظیم ست، مدت و استراحت از هدف هوازی خوانده خواهد شد.' %}</p>
+                <div id="session-movement-target-list" class="automatic-session-target-list"></div>
+                {{ form.session_muscle_targets_json }}
+            </div>
+        </details>
+
+        <details class="admin-form-panel automatic-program-meta automatic-design-panel">
+            <summary class="automatic-design-panel__summary">
+                <span><small>{% trans 'اطلاعات انتشار' %}</small><h2>{% trans 'عنوان، زمان‌بندی و توضیحات' %}</h2></span>
+                <span class="automatic-design-panel__chevron" aria-hidden="true">⌄</span>
+            </summary>
+            <div class="automatic-design-panel__body automatic-program-meta__body">
+                <div class="admin-form-grid admin-form-grid--cols2">
+                    <div class="field-group automatic-date-field">
+                        <label for="id_start_date">{% trans 'تاریخ شروع' %}</label>
+                        <input class="admin-input" type="text" name="start_date" id="id_start_date" value="{{ default_start_date }}" placeholder="۱۴۰۵/۰۱/۰۱" inputmode="numeric" autocomplete="off" dir="ltr" required>
+                        <small>{% trans 'تاریخ شمسی را با قالب سال/ماه/روز وارد کنید.' %}</small>
+                    </div>
+                    <div class="field-group automatic-date-field">
+                        <label for="id_end_date">{% trans 'تاریخ پایان' %}</label>
+                        <input class="admin-input" type="text" name="end_date" id="id_end_date" value="{{ posted_end_date }}" placeholder="۱۴۰۵/۱۲/۲۹" inputmode="numeric" autocomplete="off" dir="ltr">
+                        <small>{% trans 'اختیاری؛ نباید قبل از تاریخ شروع باشد.' %}</small>
+                    </div>
+                    <div class="field-group admin-form-grid__full">
+                        <label for="id_notes">{% trans 'یادداشت برنامه' %}</label>
+                        <textarea class="admin-input" name="notes" id="id_notes" rows="3" placeholder="{% trans 'توضیحات کلی برنامه' %}">{{ request.POST.notes }}</textarea>
+                    </div>
+                    <div class="field-group">
+                        <label for="id_supplements_note">{% trans 'مکمل و نکات تغذیه‌ای' %}</label>
+                        <textarea class="admin-input" name="supplements_note" id="id_supplements_note" rows="3" placeholder="{% trans 'اختیاری' %}">{{ request.POST.supplements_note }}</textarea>
+                    </div>
+                    <div class="field-group">
+                        <label for="id_warmup_notes">{% trans 'توضیحات گرم کردن' %}</label>
+                        <textarea class="admin-input" name="warmup_notes" id="id_warmup_notes" rows="3" placeholder="{% trans 'اختیاری' %}">{{ request.POST.warmup_notes }}</textarea>
+                    </div>
+                    <div class="field-group">
+                        <label for="id_cooldown_notes">{% trans 'توضیحات سرد کردن' %}</label>
+                        <textarea class="admin-input" name="cooldown_notes" id="id_cooldown_notes" rows="3" placeholder="{% trans 'اختیاری' %}">{{ request.POST.cooldown_notes }}</textarea>
+                    </div>
+                </div>
+            </div>
+        </details>
+
+        {% if preview.days %}
+            <section class="admin-form-panel automatic-preview-panel">
+                <div class="admin-program-section-head">
+                    <div>
+                        <p class="automatic-section-eyebrow">{% trans 'مرحله سوم' %}</p>
+                        <h2>{% trans 'پیش‌نمایش قابل ویرایش' %}</h2>
+                        <p>{% trans 'حرکت‌ها، ترتیب توان و چندمفصلی، ست‌ها، تکرارها، استراحت، سوپرست‌ها و توضیحات را پیش از انتشار بررسی کنید.' %}</p>
+                    </div>
+                </div>
+
+                <div id="automatic-preview-summary" class="automatic-preview-summary" aria-live="polite"></div>
+
+                {% if preview.metadata.somatotype.assessment_id %}
+                    <section class="automatic-somatotype-summary" aria-labelledby="automatic-somatotype-title">
+                        <div class="automatic-somatotype-summary__head">
+                            <div>
+                                <strong id="automatic-somatotype-title">{% trans 'ارزیابی ترکیبی Heath–Carter' %}</strong>
+                                <small>
+                                    {% trans 'تیپ غالب' %}: <strong>{{ preview.metadata.somatotype.dominant_label }}</strong>
+                                    {% if preview.metadata.somatotype.applied %}
+                                        · {% trans 'قواعد تیپ بدنی اعمال شد.' %}
+                                    {% else %}
+                                        · {% trans 'قاعدهٔ تیپ بدنی اعمال نشد (ارزیابی ناقص یا متعادل).' %}
+                                    {% endif %}
+                                </small>
+                            </div>
+                            <span class="automatic-somatotype-summary__date">{{ preview.metadata.somatotype.measured_on }}</span>
+                        </div>
+                        <div class="automatic-somatotype-summary__scores">
+                            <span><small>{% trans 'اندومورفی' %}</small><strong>{{ preview.metadata.somatotype.scores.endomorphy|default:'—' }}</strong></span>
+                            <span><small>{% trans 'مزومورفی' %}</small><strong>{{ preview.metadata.somatotype.scores.mesomorphy|default:'—' }}</strong></span>
+                            <span><small>{% trans 'اکتومورفی' %}</small><strong>{{ preview.metadata.somatotype.scores.ectomorphy|default:'—' }}</strong></span>
+                        </div>
+                        {% if preview.metadata.somatotype.applied_rules %}
+                            <ul class="automatic-somatotype-summary__rules">
+                                {% for rule in preview.metadata.somatotype.applied_rules %}
+                                    <li>
+                                        {{ rule.somatotype }} · {% trans 'نسخه' %} {{ rule.version }} ·
+                                        {{ rule.sets_min }}–{{ rule.sets_max }} {% trans 'ست' %} ·
+                                        {{ rule.reps_min }}–{{ rule.reps_max }} {% trans 'تکرار' %} ·
+                                        {{ rule.rest_seconds_min }}–{{ rule.rest_seconds_max }} {% trans 'ثانیه' %}
+                                        {% if rule.session_duration_max_minutes %} · {% trans 'سقف جلسه' %} {{ rule.session_duration_max_minutes }} {% trans 'دقیقه' %}{% endif %}
+                                        {% if rule.deload_cycle_weeks %} · {% trans 'هفتهٔ تخلیه' %} {{ rule.deload_cycle_weeks }}{% endif %}
+                                    </li>
+                                {% endfor %}
+                            </ul>
+                        {% endif %}
+                        {% if preview.metadata.somatotype.recommendations.notes %}
+                            <div class="automatic-somatotype-summary__notes">
+                                {% for note in preview.metadata.somatotype.recommendations.notes %}<small>{{ note }}</small>{% endfor %}
+                            </div>
+                        {% endif %}
+                    </section>
+                {% endif %}
+
+                {% if preview.metadata %}
+                    <div class="automatic-generation-meta">
+                        <strong>{% trans 'مبنای پیشنهاد' %}</strong>
+                        <span>{% trans 'نسخه الگوریتم' %}: {{ preview.metadata.algorithm_version }}</span>
+                        <span>{% trans 'بذر بازتولید' %}: <code>{{ preview.metadata.seed }}</code></span>
+                        <span>{% trans 'گروه سنی' %}: {{ preview.metadata.age_group }}{% if preview.metadata.age|default_if_none:'' %} · {{ preview.metadata.age }} {% trans 'سال' %}{% endif %}</span>
+                        <span>{% trans 'نسخه قواعد سنی' %}: {% for version in preview.metadata.age_rule_versions %}{{ version }}{% if not forloop.last %}، {% endif %}{% empty %}{% trans 'پیش‌فرض' %}{% endfor %}</span>
+                        {% if preview.metadata.age_rule_selection_reason %}<small>{% trans 'دلیل انتخاب نسخه' %}: {{ preview.metadata.age_rule_selection_reason }}</small>{% endif %}
+                        <small>{% trans 'سقف حرکت‌های یک‌طرفه و جانبی' %}: {% trans 'حداکثر ۱۵ تکرار در هر ست' %}</small>
+                    {% if preview.metadata.equipment_ids %}
+                        <span>{% trans 'تجهیزات انتخاب‌شده' %}: {{ preview.metadata.equipment_ids|length }}</span>
+                        <span>{% trans 'حرکت کنارگذاشته‌شده به‌دلیل تجهیزات' %}: {{ preview.metadata.excluded_equipment_count }}</span>
+                    {% else %}
+                        <span>{% trans 'تجهیزات ورزشکار ثبت نشده؛ فیلتر تجهیزات اعمال نشد.' %}</span>
+                    {% endif %}
+                        <small>{% trans 'امتیاز سازگاری رتبه‌بندی داخلی است و احتمال موفقیت یا نتیجه ورزشی را نشان نمی‌دهد.' %}</small>
+                        {% if preview.metadata.readiness.low %}<small>{% trans 'آمادگی پایین از چند ثبت اخیر به‌دست آمده؛ تعدیل‌ها در دلیل هر حرکت ثبت شده‌اند.' %}</small>{% endif %}
+                        {% if preview.metadata.progression_recommendations_applied %}<small>{% trans 'بار هدف فقط از پیشنهاد پیشرفت تأییدشدهٔ مربی وارد شده است.' %}</small>{% endif %}
+                        {% if preview.metadata.periodization %}<small>{{ preview.metadata.periodization.description }}</small>{% endif %}
+                    </div>
+                {% endif %}
+
+                {% if preview.metadata.movement_allocation %}
+                    <div class="automatic-generation-meta automatic-volume-summary">
+                        <strong>{% trans 'تعداد حرکت هر جلسه' %}</strong>
+                        <small>{% trans 'بازهٔ اجرایی محصول ۵ تا ۱۲ حرکت است؛ شمارش شامل حرکت اصلی و مکمل سوپرست/تری‌ست است و گرم‌کردن و حرکات اصلاحی را دربرنمی‌گیرد.' %}</small>
+                        {% for allocation in preview.metadata.movement_allocation %}
+                            <span>
+                                {% trans 'جلسه' %} {{ allocation.session }}: {{ allocation.generated }} / {{ allocation.limit }} {% trans 'حرکت تولید شد' %}
+                                {% if not allocation.within_movement_range %}<strong class="automatic-movement-range-warning">{% trans 'با بازهٔ مجاز برنامه هم‌خوانی ندارد؛ بازبینی لازم است' %}</strong>{% endif %}
+                            </span>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
+                {% if preview.metadata.weekly_volume_targets %}
+                    <div class="automatic-generation-meta automatic-volume-summary">
+                        <strong>{% trans 'مبنای حجم هفتگی' %}</strong>
+                        {% for body_part, target in preview.metadata.weekly_volume_targets.items %}
+                            <span>{{ body_part }}: {{ target.selected_landmark }}={{ target.starting }}، MEV={{ target.minimum }}، MAV={{ target.optimum }}، MRV={{ target.maximum }}</span>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
+                {% if preview.metadata.agonist_antagonist_schedule %}
+                    <div class="automatic-generation-meta automatic-volume-summary">
+                        <strong>{% trans 'پوشش هفتگی جفت‌های آگونیست/آنتاگونیست' %}</strong>
+                        {% for session in preview.metadata.agonist_antagonist_schedule.sessions %}
+                            <span>{% trans 'جلسه' %} {{ session.session }}: {{ session.pairs|join:', ' }}</span>
+                        {% endfor %}
+                        {% if preview.metadata.agonist_antagonist_schedule.omitted_pairs %}
+                            <strong class="automatic-movement-range-warning">{% trans 'جفت‌های چرخشیِ پوشش‌داده‌نشده' %}: {{ preview.metadata.agonist_antagonist_schedule.omitted_pairs|join:', ' }}</strong>
+                        {% endif %}
+                    </div>
+                {% endif %}
+
+                {% if preview.metadata.weekly_body_part_volume %}
+                    <div class="automatic-generation-meta automatic-volume-summary">
+                        <strong>{% trans 'حجم هفتگی برآوردی به تفکیک دستهٔ اصلی بدن' %}</strong>
+                        <small>{% trans 'ست‌های حرکات زیرمجموعه‌های هر دستهٔ اصلی با هم جمع شده‌اند؛ بازه‌ها برآورد هستند.' %}</small>
+                        {% for body_part, volume in preview.metadata.weekly_body_part_volume.items %}
+                            <span>{{ body_part }}: {{ volume.weighted_total_sets.0 }}–{{ volume.weighted_total_sets.1 }} {% trans 'ست' %}</span>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
+                {% if preview_warnings %}
+                    <div class="automatic-form-tip automatic-volume-warnings" role="status">
+                        <span aria-hidden="true">!</span>
+                        <div>
+                            <strong>{% trans 'بازبینی حجم و پوشش حرکت‌ها' %}</strong>
+                            <p>{% trans 'هشدارهای زیر کمبود حرکت واجد شرایط، محدودیت حجم یا جفت عضلانی را مشخص می‌کنند. پس از ویرایش پیش‌نمایش، مجموع و ترتیب حرکت‌ها را بررسی کنید.' %}</p>
+                            <ul>{% for warning in preview_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+                        </div>
+                    </div>
+                {% endif %}
+
+                <section class="automatic-supplements" aria-labelledby="automatic-supplements-title">
+                    <div class="admin-program-section-head">
+                        <div><h2 id="automatic-supplements-title">{% trans 'پیشنهاد مکمل‌ها' %}</h2><p>{% trans 'پیشنهادها را بررسی کنید؛ هر مورد باید جداگانه تأیید شود و فقط موارد تأییدشده ذخیره می‌شوند.' %}</p></div>
+                    </div>
+                    {% if preview.supplement_warnings %}<ul class="supplement-review-needed" role="status">{% for warning in preview.supplement_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
+                    <div class="automatic-supplement-add-row"><label for="automatic-supplement-rule">{% trans 'افزودن از کتابخانه' %}</label><select class="admin-input" id="automatic-supplement-rule"><option value="">{% trans 'انتخاب مکمل' %}</option></select><button class="admin-secondary-btn admin-secondary-btn--small" type="button" id="automatic-supplement-add">{% trans 'افزودن' %}</button></div>
+                    <div id="automatic-supplement-editor" class="automatic-supplement-list" aria-live="polite"></div>
+                </section>
+
+                <div class="automatic-preview-toolbar">
+                    <p>{% trans 'تغییرات شما تا زمان فشردن «ذخیره و ارسال به کاربر» فقط در همین پیش‌نمایش باقی می‌ماند.' %}</p>
+                    <button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-preview-toggle>{% trans 'جمع کردن همه روزها' %}</button>
+                    <nav id="automatic-day-pagination" class="automatic-day-pagination" aria-label="{% trans 'صفحه‌بندی روزهای برنامه' %}" hidden></nav>
+                </div>
+
+                <input type="hidden" name="active_day_page" id="automatic-active-day-page" value="{{ request.POST.active_day_page|default:'0' }}">
+                <div id="automatic-days" class="admin-program-days automatic-days"></div>
+                <div id="automatic-correctives-editor" class="automatic-correctives-editor"></div>
+                <input type="hidden" name="days_json" id="id_days_json">
+                <input type="hidden" name="correctives_json" id="id_correctives_json">
+                <input type="hidden" name="supplements_json" id="id_supplements_json">
+                <input type="hidden" name="generation_metadata_json" id="id_generation_metadata_json">
+                <input type="hidden" name="generation_preview_token" id="id_generation_preview_token">
+
+                <div class="automatic-form-status" data-form-status role="alert" aria-live="assertive"></div>
+                <div class="automatic-program-actions">
+                    <button type="submit" name="action" value="save" class="admin-primary-btn" data-busy-text="{% trans 'در حال ذخیره…' %}">{% trans 'ذخیره برنامه' %}</button>
+                    <button type="submit" name="action" value="generate" class="admin-secondary-btn" data-busy-text="{% trans 'در حال تولید…' %}">{% trans 'تولید دوباره' %}</button>
+                </div>
+            </section>
+        {% else %}
+            {% if form.is_bound and not form.errors %}
+                <div class="automatic-empty-state">
+                    <strong>{% trans 'برای ترکیب انتخاب‌شده حرکتی پیدا نشد.' %}</strong>
+                    <p>{% trans 'سطح دشواری، هدف‌های جلسه یا کتابخانه حرکات را بررسی کنید و دوباره تولید را بزنید.' %}</p>
+                </div>
+            {% endif %}
+            <div class="automatic-form-status" data-form-status role="alert" aria-live="assertive"></div>
+            <button type="submit" name="action" value="generate" class="admin-primary-btn" data-busy-text="{% trans 'در حال تولید…' %}">{% trans 'ساخت برنامه خودکار' %}</button>
+        {% endif %}
+    </form>
+</section>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        var toggle = document.querySelector("[data-payment-toggle]");
+        var price = document.querySelector("[data-payment-price]");
+        if (!toggle || !price) return;
+        function syncPaymentFields() {
+            price.disabled = !toggle.checked;
+            price.required = toggle.checked;
+            if (!toggle.checked) price.value = "0";
+        }
+        toggle.addEventListener("change", syncPaymentFields);
+        syncPaymentFields();
+    });
+</script>
+
+{{ preview|json_script:"automatic-preview" }}
+{{ exercise_catalog|json_script:"automatic-exercises" }}
+{{ cardio_catalog|json_script:"automatic-cardio-exercises" }}
+{{ body_part_catalog|json_script:"automatic-body-parts" }}
+{{ training_method_options|json_script:"automatic-training-methods" }}
+{{ prescription_catalogs|json_script:"automatic-prescription-catalogs" }}
+{{ corrective_catalog|json_script:"automatic-corrective-catalog" }}
+{{ athlete_catalog|json_script:"automatic-athletes" }}
+{{ selected_abnormality_ids|json_script:"automatic-athlete-abnormalities" }}
+{{ movement_pattern_body_parts|json_script:"automatic-movement-pattern-body-parts" }}
+{{ finishing_movement_pattern_ids|json_script:"automatic-finishing-movement-pattern-ids" }}
+{{ difficulty_catalog|json_script:"automatic-difficulty-levels" }}
+{{ supplement_catalog|json_script:"automatic-supplement-catalog" }}
+{% endblock %}
+
+{% block coach_page_js %}
+{{ block.super }}
+<script>
+(function () {
+    "use strict";
+
+    const previewNode = document.getElementById("automatic-preview");
+    const exerciseNode = document.getElementById("automatic-exercises");
+    const cardioExerciseNode = document.getElementById("automatic-cardio-exercises");
+    const bodyPartNode = document.getElementById("automatic-body-parts");
+    const methodNode = document.getElementById("automatic-training-methods");
+    const prescriptionNode = document.getElementById("automatic-prescription-catalogs");
+    const correctiveNode = document.getElementById("automatic-corrective-catalog");
+    const athleteNode = document.getElementById("automatic-athletes");
+    const abnormalityNode = document.getElementById("automatic-athlete-abnormalities");
+    const movementPatternBodyPartsNode = document.getElementById("automatic-movement-pattern-body-parts");
+    const finishingMovementPatternIdsNode = document.getElementById("automatic-finishing-movement-pattern-ids");
+    const difficultyLevelsNode = document.getElementById("automatic-difficulty-levels");
+    const supplementCatalogNode = document.getElementById("automatic-supplement-catalog");
+    const preview = parseJson(previewNode ? previewNode.textContent : "", {days: [], correctives: [], metadata: {}});
+    const exercises = parseJson(exerciseNode ? exerciseNode.textContent : "", []);
+    const cardioExercises = parseJson(cardioExerciseNode ? cardioExerciseNode.textContent : "", []);
+    const bodyParts = parseJson(bodyPartNode ? bodyPartNode.textContent : "", []);
+    const movementPatternBodyParts = parseJson(movementPatternBodyPartsNode ? movementPatternBodyPartsNode.textContent : "", {});
+    const finishingMovementPatternIds = new Set(parseJson(finishingMovementPatternIdsNode ? finishingMovementPatternIdsNode.textContent : "", []).map(stringId));
+    const trainingMethodOptions = parseJson(methodNode ? methodNode.textContent : "", []);
+    const prescriptionCatalogs = parseJson(prescriptionNode ? prescriptionNode.textContent : "", {});
+    const correctiveCatalog = parseJson(correctiveNode ? correctiveNode.textContent : "", []);
+    const athleteCatalog = parseJson(athleteNode ? athleteNode.textContent : "", []);
+    const difficultyLevels = parseJson(difficultyLevelsNode ? difficultyLevelsNode.textContent : "", []);
+    const supplementCatalog = parseJson(supplementCatalogNode ? supplementCatalogNode.textContent : "", []);
+    const equipmentInputNodes = Array.from(document.querySelectorAll('input[name="equipment_selection"]'));
+    const equipmentSelectAll = document.querySelector("[data-equipment-select-all]");
+    const equipmentSelectionIsExplicit = Boolean(document.querySelector('input[name="equipment_selection_present"]'));
+    let athleteEquipmentIds = equipmentInputNodes.filter(function (input) { return input.checked; }).map(function (input) { return String(input.value); });
+    let athleteAbnormalityIds = parseJson(abnormalityNode ? abnormalityNode.textContent : "", []).map(String);
+    const editor = document.getElementById("automatic-program-editor");
+    const sessionTargetsList = document.getElementById("session-movement-target-list");
+    const sessionTargetsInput = document.getElementById("id_session_muscle_targets_json");
+    const sessionsInput = document.getElementById("id_sessions_per_week");
+    const programTypeInput = document.getElementById("id_program_type");
+    const priorityToggle = document.getElementById("id_priority_enabled");
+    const priorityBodyPartInput = document.getElementById("id_priority_body_part");
+    const prioritySessionsInput = document.getElementById("id_priority_sessions");
+    const priorityMovementsInput = document.getElementById("id_priority_movements");
+    const templateSelect = document.getElementById("id_template");
+    const templateInitializedInput = document.getElementById("id_template_initialized");
+    const goalInput = document.getElementById("id_goal");
+    const athleteGoalInput = document.getElementById("id_athlete_goal");
+    const cardioTargetNote = document.querySelector("[data-cardio-target-note]");
+    const athleteSearch = document.getElementById("automatic-athlete-search");
+    const athleteSelect = document.getElementById("id_user");
+    const abnormalityInput = document.getElementById("id_abnormalities");
+    const difficultyInput = document.getElementById("id_difficulty");
+    const titleInput = document.getElementById("id_title");
+    const daysRoot = document.getElementById("automatic-days");
+    const dayPagination = document.getElementById("automatic-day-pagination");
+    const activeDayPageInput = document.getElementById("automatic-active-day-page");
+    const adherenceAlert = document.querySelector("[data-adherence-alert]");
+    const correctiveRoot = document.getElementById("automatic-correctives-editor");
+    const daysInput = document.getElementById("id_days_json");
+    const correctivesInput = document.getElementById("id_correctives_json");
+    const supplementsInput = document.getElementById("id_supplements_json");
+    const supplementsRoot = document.getElementById("automatic-supplement-editor");
+    const supplementRuleSelect = document.getElementById("automatic-supplement-rule");
+    const supplementAddButton = document.getElementById("automatic-supplement-add");
+    const generationMetadataInput = document.getElementById("id_generation_metadata_json");
+    const generationPreviewTokenInput = document.getElementById("id_generation_preview_token");
+    const previewSummary = document.getElementById("automatic-preview-summary");
+    const formStatusNodes = Array.from(document.querySelectorAll("[data-form-status]"));
+    const startDateInput = document.getElementById("id_start_date");
+    const endDateInput = document.getElementById("id_end_date");
+    const previewToggleButton = document.querySelector("[data-preview-toggle]");
+    const jalaliToday = "{{ jalali_today|escapejs }}";
+    let dismissedAdherenceAthleteId = "";
+    let selectedSupplements = Array.isArray(preview.selected_supplements) ? preview.selected_supplements.map(function (item) {
+        const catalogEntry = supplementCatalog.find(function (candidate) {
+            return Number(candidate.rule_id) === Number(item.rule_id) || Number(candidate.supplement_id) === Number(item.supplement_id);
+        });
+        return Object.assign({}, catalogEntry || {}, item);
+    }) : [];
+
+    function syncPriorityFields() {
+        const enabled = Boolean(priorityToggle && priorityToggle.checked);
+        document.querySelectorAll("[data-priority-setting]").forEach(function (wrapper) {
+            wrapper.hidden = !enabled;
+            wrapper.querySelectorAll("input, select").forEach(function (field) {
+                field.disabled = !enabled;
+            });
+        });
+    }
+    if (priorityToggle) {
+        priorityToggle.addEventListener("change", function () {
+            syncPriorityFields();
+            collectSessionTargets();
+            renderSessionTargets();
+        });
+        syncPriorityFields();
+    }
+
+    if (adherenceAlert) {
+        const closeAdherenceAlert = adherenceAlert.querySelector("[data-close-adherence-alert]");
+        if (closeAdherenceAlert) {
+            closeAdherenceAlert.addEventListener("click", function () {
+                dismissedAdherenceAthleteId = stringId(adherenceAlert.dataset.athleteId);
+                adherenceAlert.hidden = true;
+            });
+        }
+    }
+
+    const text = {
+        noAthlete: "{% trans 'هنوز ورزشکاری انتخاب نشده است.' %}",
+        athletesFound: "{% trans 'ورزشکار مطابق جستجو' %}",
+        athletesAvailable: "{% trans 'ورزشکار قابل انتخاب' %}",
+        sections: "{% trans 'بخش بدن' %}",
+        movements: "{% trans 'حرکت' %}",
+        automaticCount: "{% trans 'خودکار بر اساس حجم' %}",
+        manualCount: "{% trans 'دستی' %}",
+        movementCountMode: "{% trans 'مبنای تعداد' %}",
+        sessions: "{% trans 'جلسه' %}",
+        selectSection: "{% trans 'انتخاب بخش بدن' %}",
+        selectExercise: "{% trans 'حرکت اصلی را انتخاب کنید' %}",
+        noSuperset: "{% trans 'بدون حرکت دوم سوپرست' %}",
+        noThird: "{% trans 'بدون حرکت سوم' %}",
+        remove: "{% trans 'حذف' %}",
+        removeDay: "{% trans 'حذف روز' %}",
+        addMovement: "{% trans 'افزودن حرکت' %}",
+        addCorrective: "{% trans 'افزودن حرکت اصلاحی' %}",
+        warmup: "{% trans 'حین گرم کردن' %}",
+        cooldown: "{% trans 'حین سرد کردن' %}",
+        noCorrectives: "{% trans 'حرکت اصلاحی برای این پیش‌نمایش پیشنهاد نشده است؛ در صورت نیاز می‌توانید موردی اضافه کنید.' %}",
+        dayTitle: "{% trans 'عنوان روز' %}",
+        dayNotes: "{% trans 'توضیحات روز' %}",
+        movementMain: "{% trans 'حرکت اصلی' %}",
+        movementSecond: "{% trans 'حرکت دوم سوپرست' %}",
+        movementThird: "{% trans 'حرکت سوم' %}",
+        setsMain: "{% trans 'ست حرکت اصلی' %}",
+        repsMain: "{% trans 'تکرار حرکت اصلی' %}",
+        restMain: "{% trans 'استراحت حرکت اصلی' %}",
+        setsSecond: "{% trans 'ست حرکت دوم' %}",
+        repsSecond: "{% trans 'تکرار حرکت دوم' %}",
+        restSecond: "{% trans 'استراحت حرکت دوم' %}",
+        setsThird: "{% trans 'ست حرکت سوم' %}",
+        repsThird: "{% trans 'تکرار حرکت سوم' %}",
+        restThird: "{% trans 'استراحت حرکت سوم' %}",
+        note: "{% trans 'نکته' %}",
+        sideRepetitions: "{% trans 'تکرار برای هر طرف است.' %}",
+        repCap: "{% trans 'برای این حرکت حداکثر ۱۵ تکرار در هر ست مجاز است.' %}",
+        pauseWarning: "{% trans 'هشدار: مدت مکث این حرکت را در توضیحات بیان کنید.' %}",
+        mainSettings: "{% trans 'تنظیمات حرکت اصلی' %}",
+        secondSettings: "{% trans 'تنظیمات حرکت دوم' %}",
+        thirdSettings: "{% trans 'تنظیمات حرکت سوم' %}",
+        bodyPartFilter: "{% trans 'فیلتر بخش بدن' %}",
+        allBodyParts: "{% trans 'همه بخش‌های بدن' %}",
+        trainingMethod: "{% trans 'روش تمرین این حرکت' %}",
+        prescriptionFallback: "{% trans 'برای این روش نسخه‌ای در کتابخانه ثبت نشده؛ نسخهٔ معمولی انتخاب شد.' %}",
+        noMethodPrescription: "{% trans 'کتابخانه برای نسخهٔ معمولی این هدف هم ست، تکرار و استراحت کامل ندارد؛ روش دیگری انتخاب کنید یا کتابخانه را تکمیل کنید.' %}",
+        noCompanionExercise: "{% trans 'برای این روش، حرکت مکمل کافی از همان گروه بدنی پیدا نشد؛ حرکت دوم و سوم را دستی انتخاب کنید.' %}",
+        gvtUnavailable: "{% trans 'GVT فقط برای هدف حجم یا قدرت نسخهٔ ثابت دارد.' %}",
+        invalidPushPullSessions: "{% trans 'Push/Pull فقط برای ۲، ۴ یا ۶ جلسه در هفته قابل استفاده است.' %}",
+        invalidSplitSessions: "{% trans 'Split فقط برای ۴، ۵ یا ۶ جلسه در هفته قابل استفاده است.' %}",
+        invalidPplSessions: "{% trans 'Push/Pull/Leg فقط برای ۳ یا ۴ جلسه در هفته قابل استفاده است.' %}",
+        invalidPlplSessions: "{% trans 'Push/Leg/Pull/Leg فقط برای ۴ جلسه در هفته قابل استفاده است.' %}",
+        invalidGenericSessions: "{% trans 'تعداد جلسه باید بین ۱ تا ۷ باشد.' %}",
+        cardio: "{% trans 'هوازی' %}",
+        collapseItem: "{% trans 'جمع کردن تنظیمات حرکت' %}",
+        expandItem: "{% trans 'باز کردن تنظیمات حرکت' %}",
+        corrective: "{% trans 'حرکت اصلاحی' %}",
+        phase: "{% trans 'مرحله اجرا' %}",
+        repsOrTime: "{% trans 'تکرار / مدت' %}",
+        previewDays: "{% trans 'روز برنامه' %}",
+        previewMovements: "{% trans 'حرکت برنامه' %}",
+        previewCorrectives: "{% trans 'حرکت اصلاحی' %}",
+        invalidPreview: "{% trans 'برای ذخیره، حرکت‌های اصلی و موارد اصلاحی انتخاب‌شده را کامل کنید.' %}",
+        invalidTargets: "{% trans 'حداقل یک بخش هدف برای جلسه‌ها انتخاب کنید.' %}",
+        invalidDay: "{% trans 'هر روز برنامه باید حداقل یک حرکت اصلی داشته باشد.' %}",
+        invalidExercise: "{% trans 'یکی از حرکت‌های اصلی انتخاب نشده است.' %}",
+        invalidCorrective: "{% trans 'یکی از حرکت‌های اصلاحی انتخاب نشده است.' %}",
+        invalidDate: "{% trans 'تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.' %}",
+        supplementConfirm: "{% trans 'افزودن این مکمل را بررسی و تأیید می‌کنم.' %}",
+        supplementUnconfirmed: "{% trans 'پیش از ذخیره، افزودن همهٔ مکمل‌های پیش‌نویس را تأیید کنید.' %}",
+        supplementSafetyIncomplete: "{% trans 'اطلاعات ایمنی این مکمل کامل نیست؛ یادداشت بازبینی را پر کنید.' %}",
+        supplementSourceAuto: "{% trans 'پیشنهاد خودکار' %}",
+        supplementSourceManual: "{% trans 'افزوده‌شده از کتابخانه' %}",
+        expandAll: "{% trans 'باز کردن همه روزها' %}",
+        collapseAll: "{% trans 'جمع کردن همه روزها' %}",
+        previousDay: "{% trans 'روز قبل' %}",
+        nextDay: "{% trans 'روز بعد' %}",
+        scheduledWeekday: "{% trans 'روز پیشنهادی هفته' %}",
+        selectionReason: "{% trans 'دلیل پیشنهاد' %}",
+        compatibilityScore: "{% trans 'امتیاز سازگاری' %}",
+        intensityTargets: "{% trans 'بار و شدت هدف' %}",
+        targetLoadKg: "{% trans 'بار هدف (کیلوگرم)' %}",
+        targetPercent: "{% trans 'درصد یک تکرار بیشینه' %}",
+        targetRpe: "{% trans 'RPE هدف' %}",
+        targetRir: "{% trans 'RIR هدف' %}",
+        cardioDuration: "{% trans 'مدت هوازی (ثانیه)' %}",
+        intervalCount: "{% trans 'تعداد تناوب' %}",
+        workSeconds: "{% trans 'زمان کار (ثانیه)' %}",
+        recoverySeconds: "{% trans 'زمان بازیابی (ثانیه)' %}",
+        heartRateMin: "{% trans 'حداقل ضربان هدف' %}",
+        heartRateMax: "{% trans 'حداکثر ضربان هدف' %}",
+        noProfile: "{% trans 'پروفایل تمرینی ثبت نشده است' %}",
+        profileRecorded: "{% trans 'داده‌های ساختاریافته ورزشکار' %}",
+        profileGoal: "{% trans 'هدف' %}",
+        profileExperience: "{% trans 'سابقه' %}",
+        profileDays: "{% trans 'روزهای ترجیحی' %}",
+        profileDuration: "{% trans 'حداکثر مدت جلسه (دقیقه)' %}",
+        profileEquipment: "{% trans 'تجهیزات' %}",
+        suggestedLevel: "{% trans 'سطح پیشنهادی' %}",
+        monthsUnit: "{% trans 'ماه' %}",
+        difficultyMismatch: "{% trans 'سطح دشواری انتخاب‌شده با سابقهٔ ورزشکار هم‌خوانی ندارد؛ حجم هفتگی بر اساس سطح انتخابی محاسبه می‌شود و مربی پیش از انتشار بررسی کند.' %}",
+        lastPerformance: "{% trans 'آخرین عملکرد ثبت‌شده' %}",
+        warmupPrescription: "{% trans 'ست‌های گرم‌کردن' %}",
+        weeklyTargets: "{% trans 'ست هفتگی در چرخه' %}",
+        notRecorded: "{% trans 'ثبت نشده' %}",
+        day: "{% trans 'روز' %}",
+        page: "{% trans 'صفحه' %}",
+        of: "{% trans 'از' %}",
+        saving: "{% trans 'در حال انتشار…' %}",
+    };
+
+    const sessionCountWarning = document.createElement("p");
+    sessionCountWarning.className = "automatic-session-count-warning";
+    sessionCountWarning.setAttribute("role", "alert");
+    sessionCountWarning.hidden = true;
+    const sessionCountRules = {
+        push_pull: {allowed: [2, 4, 6], message: text.invalidPushPullSessions},
+        split: {allowed: [4, 5, 6], message: text.invalidSplitSessions},
+        push_pull_legs: {allowed: [3, 4], message: text.invalidPplSessions},
+        push_leg_pull_leg: {allowed: [4], message: text.invalidPlplSessions}
+    };
+    if (sessionsInput && sessionsInput.closest(".field-group")) {
+        sessionsInput.closest(".field-group").appendChild(sessionCountWarning);
+    }
+
+    function sessionCountErrorMessage() {
+        const count = Number(sessionsInput && sessionsInput.value);
+        if (!Number.isInteger(count) || count < 1 || count > 7) return text.invalidGenericSessions;
+        const rule = sessionCountRules[programTypeInput && programTypeInput.value];
+        return rule && !rule.allowed.includes(count) ? rule.message : "";
+    }
+
+    function syncSessionCountWarning() {
+        const message = sessionCountErrorMessage();
+        if (sessionCountWarning) {
+            sessionCountWarning.textContent = message;
+            sessionCountWarning.hidden = !message;
+        }
+        if (sessionsInput) {
+            sessionsInput.setAttribute("aria-invalid", message ? "true" : "false");
+            sessionsInput.classList.toggle("is-invalid", Boolean(message));
+        }
+        return message;
+    }
+
+    const weekdayChoices = [
+        ["", "{% trans 'بدون زمان‌بندی' %}"],
+        ["sat", "{% trans 'شنبه' %}"], ["sun", "{% trans 'یکشنبه' %}"],
+        ["mon", "{% trans 'دوشنبه' %}"], ["tue", "{% trans 'سه‌شنبه' %}"],
+        ["wed", "{% trans 'چهارشنبه' %}"], ["thu", "{% trans 'پنجشنبه' %}"],
+        ["fri", "{% trans 'جمعه' %}"]
+    ];
+
+    let sessionTargetState = [];
+    let allDaysCollapsed = false;
+    let activeDayPage = Math.max(0, Number(activeDayPageInput && activeDayPageInput.value) || 0);
+
+    function parseJson(value, fallback) {
+        try {
+            const parsed = JSON.parse(value || "");
+            return parsed === null || parsed === undefined ? fallback : parsed;
+        } catch (error) {
+            return fallback;
+        }
+    }
+
+    function esc(value) {
+        return String(value === null || value === undefined ? "" : value).replace(/[&<>"']/g, function (character) {
+            return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"}[character];
+        });
+    }
+
+    function stringId(value) {
+        return value === null || value === undefined ? "" : String(value);
+    }
+
+    function selectedEquipmentIds() {
+        return equipmentInputNodes.filter(function (input) { return input.checked; }).map(function (input) { return stringId(input.value); });
+    }
+
+    function syncEquipmentSelectAll() {
+        if (!equipmentSelectAll) return;
+        const selectedCount = equipmentInputNodes.filter(function (input) { return input.checked; }).length;
+        equipmentSelectAll.disabled = equipmentInputNodes.length === 0;
+        equipmentSelectAll.checked = equipmentInputNodes.length > 0 && selectedCount === equipmentInputNodes.length;
+        equipmentSelectAll.indeterminate = selectedCount > 0 && selectedCount < equipmentInputNodes.length;
+    }
+
+    function setEquipmentSelection(ids) {
+        const selected = new Set((ids || []).map(stringId));
+        equipmentInputNodes.forEach(function (input) {
+            input.checked = selected.has(stringId(input.value));
+        });
+        athleteEquipmentIds = selectedEquipmentIds();
+        syncEquipmentSelectAll();
+    }
+
+    function refreshIncompatibleExercises() {
+        if (!daysRoot) return;
+        daysRoot.querySelectorAll("[data-exercise-select]").forEach(function (select) {
+            const filter = select.closest("[data-exercise-picker]")?.querySelector("[data-exercise-body-part-filter]");
+            const selectedItem = exerciseById(select.value, filter && filter.value);
+            if (selectedItem && !isExerciseCompatible(selectedItem)) select.value = "";
+            select.dataset.loaded = "false";
+        });
+    }
+
+    function clampCount(value, fallback) {
+        const parsed = Number(value);
+        if (!Number.isFinite(parsed)) return fallback;
+        return Math.max(0, Math.min(20, Math.round(parsed)));
+    }
+
+    function sessionCount() {
+        return Math.max(1, Math.min(7, Number(sessionsInput && sessionsInput.value) || 1));
+    }
+
+    function prioritySessionIndexes() {
+        if (!priorityToggle || !priorityToggle.checked || !priorityBodyPartInput || !priorityBodyPartInput.value) return [];
+        const sessions = sessionCount();
+        const count = Math.max(0, Number(prioritySessionsInput && prioritySessionsInput.value) || 0);
+        const movements = Math.max(0, Number(priorityMovementsInput && priorityMovementsInput.value) || 0);
+        if (!count || !movements) return [];
+        if (count === 2 && sessions === 4) return [0, 2];
+        if (count === 3 && sessions === 6) return [1, 3, 5];
+
+        const indexes = [];
+        for (let index = 0; index < count; index += 1) {
+            const candidate = Math.min(sessions - 1, Math.floor(((index + 0.5) * sessions) / count));
+            if (!indexes.includes(candidate)) indexes.push(candidate);
+        }
+        for (let candidate = 0; candidate < sessions && indexes.length < Math.min(count, sessions); candidate += 1) {
+            if (!indexes.includes(candidate)) indexes.push(candidate);
+        }
+        return indexes.sort(function (first, second) { return first - second; }).slice(0, Math.min(count, sessions));
+    }
+
+    function previewSessions() {
+        if (!Array.isArray(preview.days)) preview.days = [];
+        while (preview.days.length < sessionCount()) {
+            const dayNumber = preview.days.length + 1;
+            preview.days.push({
+                name: text.sessions + " " + dayNumber,
+                scheduled_weekday: "",
+                estimated_duration_minutes: null,
+                notes: "",
+                items: [],
+            });
+        }
+        return preview.days;
+    }
+
+    function updateAutomaticTitle() {
+        if (!athleteSelect || !titleInput) return;
+        const athlete = athleteCatalog.find(function (item) {
+            return stringId(item.id) === stringId(athleteSelect.value);
+        });
+        titleInput.value = athlete ? athlete.name + " - " + jalaliToday : "";
+    }
+
+    function updateAthleteProfile(preserveAbnormalitySelection) {
+        const contextNode = document.querySelector("[data-athlete-profile-context]");
+        if (!athleteSelect) return;
+        const athlete = athleteCatalog.find(function (item) { return stringId(item.id) === stringId(athleteSelect.value); });
+        const profile = athlete && athlete.profile;
+        if (!preserveAbnormalitySelection && athleteGoalInput) {
+            athleteGoalInput.value = profile && profile.primary_goal ? profile.primary_goal : "";
+        }
+        const title = contextNode && contextNode.querySelector("[data-athlete-profile-title]");
+        const details = contextNode && contextNode.querySelector("[data-athlete-profile-details]");
+        if (preserveAbnormalitySelection) {
+            athleteEquipmentIds = selectedEquipmentIds();
+            syncEquipmentSelectAll();
+        } else {
+            setEquipmentSelection(profile && Array.isArray(profile.equipment_ids) ? profile.equipment_ids : []);
+        }
+        if (contextNode && !profile) {
+            if (title) title.textContent = text.noProfile;
+            if (details) details.textContent = "";
+        } else if (contextNode && profile) {
+            const days = Array.isArray(profile.preferred_days) && profile.preferred_days.length ? profile.preferred_days.join("، ") : text.notRecorded;
+            const equipment = Array.isArray(profile.equipment) && profile.equipment.length ? profile.equipment.join("، ") : text.notRecorded;
+            const experienceMonths = profile.experience_months !== null && profile.experience_months !== undefined
+                ? profile.experience_months
+                : profile.experience_years !== null && profile.experience_years !== undefined
+                    ? profile.experience_years * 12
+                    : null;
+            const experience = experienceMonths === null ? "" : " · " + text.profileExperience + ": " + experienceMonths + " " + text.monthsUnit;
+            const duration = profile.session_duration_minutes ? " · " + text.profileDuration + ": " + profile.session_duration_minutes : "";
+            if (title) title.textContent = text.profileRecorded;
+            if (details) details.textContent = text.profileGoal + ": " + profile.goal + experience + duration + " · " + text.profileDays + ": " + days + " · " + text.profileEquipment + ": " + equipment;
+        }
+        if (preserveAbnormalitySelection) {
+            athleteAbnormalityIds = abnormalityInput
+                ? Array.from(abnormalityInput.selectedOptions).map(function (option) { return option.value; })
+                : [];
+        } else {
+            const selectedAbnormalityIds = athlete && Array.isArray(athlete.abnormality_ids)
+                ? athlete.abnormality_ids.map(String)
+                : [];
+            const selectedSet = new Set(selectedAbnormalityIds);
+            if (abnormalityInput) {
+                Array.from(abnormalityInput.options).forEach(function (option) {
+                    option.selected = selectedSet.has(stringId(option.value));
+                });
+                abnormalityInput.dispatchEvent(new Event("change", {bubbles: true}));
+            } else {
+                athleteAbnormalityIds = selectedAbnormalityIds;
+            }
+        }
+        refreshIncompatibleExercises();
+    }
+
+    function bandForRank(rank) {
+        if (rank === null || rank === undefined) return null;
+        return ["beginner", "novice", "intermediate", "experienced", "very_advanced"][rank] || null;
+    }
+
+    function suggestedRankForExperience(months) {
+        if (months === null || months === undefined) return null;
+        if (months < 5) return 0;
+        if (months < 24) return 1;
+        if (months < 48) return 2;
+        if (months < 72) return 3;
+        return 4;
+    }
+
+    function syncDifficultyHint() {
+        const hintNode = document.querySelector("[data-difficulty-experience-hint]");
+        const warningNode = document.querySelector("[data-difficulty-experience-warning]");
+        if (!difficultyInput || !hintNode || !warningNode) return;
+        const selectedAthleteId = stringId(athleteSelect && athleteSelect.value);
+        const athlete = athleteCatalog.find(function (item) {
+            return stringId(item.id) === selectedAthleteId;
+        });
+        if (!selectedAthleteId) {
+            hintNode.textContent = "";
+            hintNode.hidden = true;
+            warningNode.textContent = "";
+            warningNode.hidden = true;
+            difficultyInput.setAttribute("aria-invalid", "false");
+            return;
+        }
+        const profile = athlete && athlete.profile;
+        const months = profile && profile.experience_months !== null && profile.experience_months !== undefined
+            ? Number(profile.experience_months)
+            : profile && profile.experience_years !== null && profile.experience_years !== undefined
+                ? Number(profile.experience_years) * 12
+                : null;
+        if (!athlete || !athlete.profile) {
+            hintNode.textContent = text.noProfile;
+        } else {
+            const suggestedRank = suggestedRankForExperience(months);
+            const suggestedLevel = suggestedRank === null ? null
+                : difficultyLevels.find(function (level) { return level.rank === suggestedRank; });
+            hintNode.textContent = months === null ? text.noProfile : text.profileExperience + ": " + months + " " + text.monthsUnit
+                + (suggestedLevel ? " — " + text.suggestedLevel + ": " + suggestedLevel.name : "");
+        }
+        hintNode.hidden = false;
+        const selectedLevel = difficultyLevels.find(function (level) {
+            return stringId(level.id) === stringId(difficultyInput.value);
+        }) || null;
+        const selectedBand = selectedLevel ? bandForRank(selectedLevel.rank) : null;
+        const suggestedBand = bandForRank(suggestedRankForExperience(months));
+        const mismatch = Boolean(months !== null && selectedBand && suggestedBand && selectedBand !== suggestedBand);
+        warningNode.textContent = mismatch ? text.difficultyMismatch : "";
+        warningNode.hidden = !mismatch;
+        difficultyInput.setAttribute("aria-invalid", mismatch ? "true" : "false");
+    }
+
+    function bodyPartOptions() {
+        return bodyParts.map(function (item) {
+            return {
+                id: stringId(item.id),
+                label: String(item.label || item.name || ""),
+                parent_id: stringId(item.parent_id),
+            };
+        }).filter(function (option) {
+            return option.id;
+        });
+    }
+
+    function targetEntries(target) {
+        if (!target || typeof target !== "object") return [];
+        if (Array.isArray(target.body_parts)) {
+            return target.body_parts.map(function (entry) {
+                return {
+                    body_part: stringId(entry && (entry.body_part ?? entry.body_part_id)),
+                    count: Math.max(0, Math.min(20, clampCount(entry && (entry.count ?? entry.movement_count ?? entry.movements), 0))),
+                    mode: entry && entry.mode === "auto" ? "auto" : "manual",
+                };
+            }).filter(function (entry) {
+                return entry.body_part;
+            });
+        }
+        if (Array.isArray(target.targets)) {
+            return target.targets.map(function (entry) {
+                return {
+                    body_part: stringId(entry && (entry.body_part ?? entry.body_part_id)),
+                    count: Math.max(0, Math.min(20, clampCount(entry && (entry.count ?? entry.movement_count ?? entry.movements), 0))),
+                    mode: "manual",
+                };
+            }).filter(function (entry) {
+                return entry.body_part;
+            });
+        }
+        return [];
+    }
+
+    function patternEntries(target) {
+        if (!target || !Array.isArray(target.patterns)) return [];
+        return target.patterns.map(function (entry) {
+            return {
+                movement_pattern: stringId(entry && (entry.movement_pattern ?? entry.id)),
+                count: Math.max(0, Math.min(20, clampCount(entry && entry.count, 0))),
+                mode: entry && entry.mode === "auto" ? "auto" : "manual",
+                label: String(entry && entry.label || ""),
+            };
+        }).filter(function (entry) {
+            return entry.movement_pattern;
+        });
+    }
+
+    function orderedBodyPartOptions(target, sessionIndex) {
+        const options = bodyPartOptions();
+        const optionsById = new Map(options.map(function (option) { return [option.id, option]; }));
+        const orderedIds = [];
+        const included = new Set();
+        function addOption(id) {
+            id = stringId(id);
+            if (id && optionsById.has(id) && !included.has(id)) {
+                included.add(id);
+                orderedIds.push(id);
+            }
+        }
+
+        if (prioritySessionIndexes().includes(Number(sessionIndex))) {
+            addOption(priorityBodyPartInput && priorityBodyPartInput.value);
+        }
+        const activePatterns = patternEntries(target).filter(function (entry) {
+            return entry.count > 0;
+        });
+        activePatterns.filter(function (entry) {
+            return !finishingMovementPatternIds.has(entry.movement_pattern);
+        }).forEach(function (entry) {
+            (movementPatternBodyParts[entry.movement_pattern] || []).forEach(addOption);
+        });
+        targetEntries(target).filter(function (entry) {
+            return entry.count > 0;
+        }).forEach(function (entry) {
+            addOption(entry.body_part);
+        });
+        activePatterns.filter(function (entry) {
+            return finishingMovementPatternIds.has(entry.movement_pattern);
+        }).forEach(function (entry) {
+            (movementPatternBodyParts[entry.movement_pattern] || []).forEach(addOption);
+        });
+        options.forEach(function (option) {
+            addOption(option.id);
+        });
+        return orderedIds.map(function (id) { return optionsById.get(id); });
+    }
+
+    function sessionTargetData() {
+        return Array.isArray(sessionTargetState) ? sessionTargetState.map(function (target) {
+            const entries = targetEntries(target);
+            return {
+                name: String(target && target.name || ""),
+                body_parts: entries,
+                patterns: patternEntries(target),
+                agonist_pairs: Array.isArray(target && target.agonist_pairs) ? target.agonist_pairs : [],
+                omitted_agonist_pairs: Array.isArray(target && target.omitted_agonist_pairs) ? target.omitted_agonist_pairs : [],
+                agonist_pair_rotation: target && target.agonist_pair_rotation != null ? target.agonist_pair_rotation : null,
+            };
+        }) : [];
+    }
+
+    function collectSessionTargets() {
+        if (!sessionTargetsList) return sessionTargetData();
+        Array.from(sessionTargetsList.querySelectorAll("[data-session-target]")).forEach(function (card) {
+            const index = Number(card.dataset.sessionTarget);
+            const targets = Array.from(card.querySelectorAll("[data-session-target-row]")).map(function (row) {
+                const typeInput = row.querySelector("[data-session-target-type]");
+                const countInput = row.querySelector("[data-session-target-count]");
+                return {
+                    body_part: stringId(typeInput && typeInput.value),
+                    count: Math.max(0, Math.min(20, clampCount(countInput && countInput.value, 0))),
+                    mode: row.querySelector("[data-session-target-mode]")?.value === "auto" ? "auto" : "manual",
+                };
+            }).filter(function (target) {
+                return target.body_part;
+            });
+            const patterns = Array.from(card.querySelectorAll("[data-session-pattern-row]")).map(function (row) {
+                const countInput = row.querySelector("[data-session-pattern-count]");
+                return {
+                    movement_pattern: stringId(row.dataset.patternId),
+                    count: Math.max(0, Math.min(20, clampCount(countInput && countInput.value, 0))),
+                    mode: row.dataset.patternMode === "auto" ? "auto" : "manual",
+                    label: row.dataset.patternLabel || "",
+                };
+            }).filter(function (pattern) {
+                return pattern.movement_pattern;
+            });
+            const previous = sessionTargetState[index] || {};
+            sessionTargetState[index] = {
+                name: previous.name || "",
+                body_parts: targets,
+                patterns: patterns,
+                agonist_pairs: Array.isArray(previous.agonist_pairs) ? previous.agonist_pairs : [],
+                omitted_agonist_pairs: Array.isArray(previous.omitted_agonist_pairs) ? previous.omitted_agonist_pairs : [],
+                agonist_pair_rotation: previous.agonist_pair_rotation != null ? previous.agonist_pair_rotation : null,
+            };
+        });
+        sessionTargetState = sessionTargetState.slice(0, sessionCount());
+        const data = sessionTargetData();
+        if (sessionTargetsInput) sessionTargetsInput.value = JSON.stringify(data);
+        updateDesignSummary();
+        return data;
+    }
+
+    function normalizedSessionTargets() {
+        const options = bodyPartOptions();
+        const available = new Set(options.map(function (item) { return item.id; }));
+        const saved = sessionTargetState.length
+            ? sessionTargetData()
+            : parseJson(sessionTargetsInput && sessionTargetsInput.value, []);
+
+        return Array.from({length: sessionCount()}, function (_, index) {
+            const current = Array.isArray(saved) && saved[index] && typeof saved[index] === "object"
+                ? saved[index]
+                : {};
+            const currentEntries = targetEntries(current).filter(function (entry) {
+                return available.has(entry.body_part);
+            });
+            const currentPatterns = patternEntries(current);
+            if (currentEntries.length || (Array.isArray(current.patterns) && current.patterns.length)) {
+                return {
+                    name: String(current.name || ""),
+                    body_parts: currentEntries,
+                    patterns: currentPatterns,
+                    agonist_pairs: Array.isArray(current.agonist_pairs) ? current.agonist_pairs : [],
+                    omitted_agonist_pairs: Array.isArray(current.omitted_agonist_pairs) ? current.omitted_agonist_pairs : [],
+                    agonist_pair_rotation: current.agonist_pair_rotation != null ? current.agonist_pair_rotation : null,
+                };
+            }
+            return {
+                name: String(current.name || ""),
+                body_parts: options.length ? [{body_part: options[0].id, count: 1, mode: "auto"}] : [],
+                patterns: [],
+            };
+        });
+    }
+
+    function bodyPartsOverlap(firstId, secondId) {
+        const first = bodyPartOptions().find(function (item) { return item.id === String(firstId); });
+        const second = bodyPartOptions().find(function (item) { return item.id === String(secondId); });
+        return Boolean(first && second && (first.id === second.id || first.parent_id === second.id || second.parent_id === first.id));
+    }
+
+    function refreshSessionTargetCard(card) {
+        if (!card) return;
+        const rows = Array.from(card.querySelectorAll("[data-session-target-row]"));
+        const selected = new Set();
+        let total = 0;
+        rows.forEach(function (row) {
+            const select = row.querySelector("[data-session-target-type]");
+            const count = row.querySelector("[data-session-target-count]");
+            const mode = row.querySelector("[data-session-target-mode]");
+            if (count && mode) {
+                const automatic = mode.value === "auto";
+                count.disabled = automatic;
+                count.placeholder = automatic ? text.automaticCount : "";
+                if (automatic) count.value = "";
+                else if (!count.value) count.value = "1";
+            }
+            if (!select || !select.value) return;
+            if (Array.from(selected).some(function (selectedId) { return bodyPartsOverlap(selectedId, select.value); })) {
+                select.value = "";
+                return;
+            }
+            selected.add(select.value);
+            if (!row.querySelector("[data-session-target-mode]") || row.querySelector("[data-session-target-mode]").value !== "auto") {
+                total += Math.max(0, clampCount(count && count.value, 0));
+            }
+        });
+        rows.forEach(function (row) {
+            const select = row.querySelector("[data-session-target-type]");
+            if (!select) return;
+            Array.from(select.options).forEach(function (option) {
+                option.disabled = Boolean(option.value && Array.from(selected).some(function (selectedId) {
+                    return selectedId !== select.value && bodyPartsOverlap(selectedId, option.value);
+                }));
+            });
+        });
+        const selectedLabel = card.querySelector("[data-session-selected-label]");
+        if (selectedLabel) {
+            const automaticRows = rows.filter(function (row) {
+                return row.querySelector("[data-session-target-mode]")?.value === "auto";
+            }).length;
+            const patternTotal = Array.from(card.querySelectorAll("[data-session-pattern-count]")).reduce(function (sum, input) {
+                return sum + Math.max(0, clampCount(input.value, 0));
+            }, 0);
+            selectedLabel.textContent = selected.size + " " + text.sections + " • " + (total + patternTotal) + " " + text.movements + (automaticRows ? " + " + automaticRows + " " + text.automaticCount : "");
+        }
+        card.querySelectorAll("[data-session-target-remove]").forEach(function (button) {
+            button.disabled = rows.length <= 1;
+        });
+        const addButton = card.querySelector("[data-session-target-add]");
+        if (addButton) {
+            addButton.disabled = !bodyPartOptions().some(function (option) {
+                return !Array.from(selected).some(function (selectedId) {
+                    return bodyPartsOverlap(selectedId, option.id);
+                });
+            });
+        }
+    }
+
+    function targetRowMarkup(options, target) {
+        const selected = target && target.body_part ? stringId(target.body_part) : "";
+        const count = target && target.count !== undefined ? target.count : 1;
+        const mode = target && target.mode === "auto" ? "auto" : "manual";
+        return '<div class="automatic-session-target__row" data-session-target-row>' +
+            '<label><span>' + esc(text.sections) + '</span><select class="admin-input" data-session-target-type aria-label="' + esc(text.sections) + '">' +
+                '<option value="">' + esc(text.selectSection) + '</option>' +
+                options.map(function (option) {
+                    return '<option value="' + esc(option.id) + '"' + (option.id === selected ? ' selected' : '') + '>' + esc(option.label) + '</option>';
+                }).join("") +
+            '</select></label>' +
+            '<label><span>' + esc(text.movementCountMode) + '</span><select class="admin-input" data-session-target-mode aria-label="' + esc(text.movementCountMode) + '">' +
+                '<option value="auto"' + (mode === "auto" ? ' selected' : '') + '>' + esc(text.automaticCount) + '</option>' +
+                '<option value="manual"' + (mode === "manual" ? ' selected' : '') + '>' + esc(text.manualCount) + '</option>' +
+            '</select></label>' +
+            '<label><span>' + esc(text.movements) + '</span><input class="admin-input" type="number" min="1" max="20" inputmode="numeric" dir="ltr" data-session-target-count aria-label="' + esc(text.movements) + '" value="' + (mode === "auto" ? "" : esc(Math.max(1, Math.min(20, clampCount(count, 1)))) ) + '"></label>' +
+            '<button type="button" class="admin-secondary-btn automatic-session-target__remove" data-session-target-remove aria-label="' + esc(text.remove) + '">' + esc(text.remove) + '</button>' +
+            '</div>';
+    }
+
+    function patternRowMarkup(pattern) {
+        return '<label class="automatic-session-target__pattern-row" data-session-pattern-row data-pattern-id="' + esc(pattern.movement_pattern) + '" data-pattern-mode="' + esc(pattern.mode || 'manual') + '" data-pattern-label="' + esc(pattern.label) + '">' +
+            '<span>' + esc(pattern.label || pattern.movement_pattern) + '</span>' +
+            '<input class="admin-input" type="number" min="0" max="20" inputmode="numeric" dir="ltr" data-session-pattern-count aria-label="' + esc(pattern.label || text.movements) + '" value="' + esc(pattern.count) + '">' +
+        '</label>';
+    }
+
+    function renderSessionTargets() {
+        if (!sessionTargetsList) return;
+        const options = bodyPartOptions();
+        sessionTargetState = normalizedSessionTargets();
+        const hasPatternTargets = sessionTargetState.some(function (target) {
+            return patternEntries(target).length > 0;
+        });
+        if (!options.length && !hasPatternTargets) {
+            sessionTargetsList.innerHTML = '<p class="automatic-session-targets__empty">' + esc("{% trans 'هیچ بخش هدفی برای انتخاب وجود ندارد.' %}") + '</p>';
+            sessionTargetState = [];
+            if (sessionTargetsInput) sessionTargetsInput.value = "[]";
+            return;
+        }
+
+        sessionTargetsList.innerHTML = sessionTargetState.map(function (target, index) {
+            return '<article class="automatic-session-target" data-session-target="' + index + '">' +
+                '<div class="automatic-session-target__head">' +
+                    '<div class="automatic-session-target__head-copy"><strong>' + esc(target.name || (text.sessions + ' ' + (index + 1))) + '</strong><small>' + esc("{% trans 'هر جلسه تنظیمات مستقل دارد' %}") + '</small></div>' +
+                    '<span class="automatic-session-target__badge" data-session-selected-label></span>' +
+                '</div>' +
+                (patternEntries(target).length ? '<div class="automatic-session-target__patterns">' + patternEntries(target).map(function (entry) {
+                    return patternRowMarkup(entry);
+                }).join('') + '</div>' : '') +
+                '<div class="automatic-session-target__counts" data-session-target-rows>' +
+                    targetEntries(target).map(function (entry) { return targetRowMarkup(orderedBodyPartOptions(target, index), entry); }).join("") +
+                '</div>' +
+                '<button type="button" class="admin-secondary-btn automatic-session-target__add" data-session-target-add>+ ' + esc("{% trans 'افزودن بخش هدف' %}") + '</button>' +
+            '</article>';
+        }).join("");
+
+        sessionTargetsList.querySelectorAll("[data-session-target]").forEach(function (card) {
+            refreshSessionTargetCard(card);
+        });
+        collectSessionTargets();
+    }
+
+    function exerciseById(value, bodyPartFilter) {
+        const wanted = stringId(value);
+        const catalog = bodyPartFilter === "cardio" ? cardioExercises : exercises;
+        return catalog.find(function (item) { return stringId(item.id) === wanted; }) || null;
+    }
+
+    function exerciseLabel(item) {
+        if (!item) return "";
+        if (item.performance_type_label) return [item.name, item.performance_type_label].filter(Boolean).join(" — ");
+        return [item.name, [item.body_part_parent, item.body_part].filter(Boolean).join(" › "), item.primary_muscle, item.difficulty_level].filter(Boolean).join(" — ");
+    }
+
+    function isExerciseCompatible(item) {
+        const required = (item.equipment_ids || []).map(String);
+        const blocked = (item.excluded_abnormality_ids || []).map(String);
+        const equipmentMatches = equipmentSelectionIsExplicit
+            ? required.every(function (id) { return athleteEquipmentIds.includes(id); })
+            : (!athleteEquipmentIds.length || !required.length || required.every(function (id) {
+                return athleteEquipmentIds.includes(id);
+            }));
+        const restrictionMatches = !blocked.some(function (id) {
+            return athleteAbnormalityIds.includes(id);
+        });
+        return equipmentMatches && restrictionMatches;
+    }
+
+    function bodyPartOptionMarkup(selected, allowCardio) {
+        const selectedId = stringId(selected);
+        const cardioOption = allowCardio
+            ? '<option value="cardio"' + (selectedId === "cardio" ? ' selected' : '') + '>' + esc(text.cardio) + '</option>'
+            : '';
+        return '<option value="">' + esc(text.allBodyParts) + '</option>' + cardioOption + bodyParts.map(function (item) {
+            const itemId = stringId(item.id);
+            return '<option value="' + esc(itemId) + '"' + (itemId === selectedId ? ' selected' : '') + '>' + esc([item.parent, item.name].filter(Boolean).join(' › ')) + '</option>';
+        }).join("");
+    }
+
+    function exerciseOptionMarkup(selected, allowEmpty, emptyLabel, bodyPartFilter) {
+        const selectedId = stringId(selected);
+        let html = allowEmpty
+            ? '<option value="">' + esc(emptyLabel || "") + '</option>'
+            : '<option value="">' + esc(text.selectExercise) + '</option>';
+        const selectedItem = exerciseById(selectedId, bodyPartFilter);
+        const catalog = bodyPartFilter === "cardio"
+            ? cardioExercises.filter(isExerciseCompatible)
+            : exercises.filter(function (item) {
+                const matchesBodyPart = !bodyPartFilter
+                    || stringId(item.body_part_id) === stringId(bodyPartFilter)
+                    || stringId(item.body_part_parent_id) === stringId(bodyPartFilter);
+                return matchesBodyPart && isExerciseCompatible(item);
+            });
+        catalog.forEach(function (item) {
+            const itemId = stringId(item.id);
+            html += '<option value="' + esc(itemId) + '"' + (itemId === selectedId ? ' selected' : '') + '>' + esc(exerciseLabel(item)) + '</option>';
+        });
+        if (selectedId && !selectedItem) {
+            html += '<option value="' + esc(selectedId) + '" selected>' + esc(selectedId) + '</option>';
+        }
+        return html;
+    }
+
+    function hydrateExerciseSelect(select) {
+        if (!select || select.dataset.loaded === "true") return;
+        const selected = stringId(select.value);
+        const allowEmpty = select.dataset.allowEmpty === "true";
+        const emptyLabel = select.dataset.emptyLabel || "";
+        const picker = select.closest("[data-exercise-picker]");
+        const filter = picker ? picker.querySelector("[data-exercise-body-part-filter]") : null;
+        const bodyPartFilter = filter ? filter.value : "";
+        let html = allowEmpty
+            ? '<option value="">' + esc(emptyLabel) + '</option>'
+            : '<option value="">' + esc(text.selectExercise) + '</option>';
+        const catalog = bodyPartFilter === "cardio"
+            ? cardioExercises.filter(isExerciseCompatible)
+            : exercises.filter(function (item) {
+                return (!bodyPartFilter || stringId(item.body_part_id) === stringId(bodyPartFilter)) && isExerciseCompatible(item);
+            });
+        catalog.forEach(function (item) {
+            html += '<option value="' + esc(item.id) + '">' + esc(exerciseLabel(item)) + '</option>';
+        });
+        select.innerHTML = html;
+        select.value = selected;
+        select.dataset.loaded = "true";
+    }
+
+    function exerciseSelectMarkup(selected, allowEmpty, emptyLabel, role, bodyPartFilter) {
+        const filterKey = role + "_body_part_filter";
+        return '<div class="automatic-exercise-picker" data-exercise-picker>' +
+            '<label><span>' + esc(text.bodyPartFilter) + '</span><select class="admin-input" data-exercise-body-part-filter data-key="' + esc(filterKey) + '">' + bodyPartOptionMarkup(bodyPartFilter, role === "exercise") + '</select></label>' +
+            '<select class="admin-input" data-exercise-select data-key="' + esc(role || "exercise") + '" data-loaded="false" data-allow-empty="' + (allowEmpty ? "true" : "false") + '" data-empty-label="' + esc(emptyLabel || "") + '"' + (!allowEmpty ? " required" : "") + '>' +
+                exerciseOptionMarkup(selected, allowEmpty, emptyLabel, bodyPartFilter) +
+            '</select>' +
+            (role === "exercise" ? '<input type="hidden" data-key="exercise_type" value="' + (bodyPartFilter === "cardio" ? "cardio" : "strength") + '">' : '') +
+        '</div>';
+    }
+
+    function correctiveOptions(selected) {
+        const selectedId = stringId(selected);
+        let html = '<option value="">' + esc(text.corrective) + '</option>';
+        let found = false;
+        correctiveCatalog.forEach(function (item) {
+            const itemId = stringId(item.id);
+            const isSelected = itemId === selectedId;
+            found = found || isSelected;
+            html += '<option value="' + esc(itemId) + '"' + (isSelected ? " selected" : "") + '>' + esc(item.name) + '</option>';
+        });
+        if (selectedId && !found) {
+            html += '<option value="' + esc(selectedId) + '" selected>' + esc(selectedId) + '</option>';
+        }
+        return html;
+    }
+
+    function itemValue(item, key, fallbackKey) {
+        if (!item || item[key] === null || item[key] === undefined) {
+            return fallbackKey ? (item && item[fallbackKey] ? item[fallbackKey] : "") : "";
+        }
+        return item[key];
+    }
+
+    function updateDayPagination() {
+        if (!daysRoot) return;
+        const days = Array.from(daysRoot.querySelectorAll(".automatic-day"));
+        activeDayPage = Math.min(activeDayPage, Math.max(0, days.length - 1));
+        days.forEach(function (day, index) {
+            const isHiddenPage = index !== activeDayPage;
+            day.hidden = isHiddenPage;
+            day.querySelectorAll("input, select, textarea, button").forEach(function (control) {
+                if (control.dataset.paginationDisabled === undefined) {
+                    control.dataset.paginationDisabled = control.disabled ? "true" : "false";
+                }
+                control.disabled = isHiddenPage || control.dataset.paginationDisabled === "true";
+            });
+        });
+        if (activeDayPageInput) activeDayPageInput.value = String(activeDayPage);
+        if (!dayPagination) return;
+        if (days.length === 0) {
+            dayPagination.hidden = true;
+            dayPagination.innerHTML = "";
+            return;
+        }
+
+        dayPagination.hidden = false;
+        dayPagination.innerHTML =
+            '<button type="button" class="admin-secondary-btn admin-secondary-btn--small automatic-day-pagination__step" data-day-page-step="-1"' + (activeDayPage === 0 ? " disabled" : "") + '>' + esc(text.previousDay) + '</button>' +
+            '<div class="automatic-day-pagination__pages" role="group" aria-label="' + esc(text.page) + '">' +
+                days.map(function (_, index) {
+                    return '<button type="button" class="automatic-day-pagination__page' + (index === activeDayPage ? " is-active" : "") + '" data-day-page="' + index + '"' + (index === activeDayPage ? ' aria-current="page"' : "") + ' aria-label="' + esc(text.day + " " + (index + 1)) + '">' + (index + 1) + '</button>';
+                }).join("") +
+            '</div>' +
+            '<span class="automatic-day-pagination__status" aria-live="polite">' + esc(text.page) + " " + (activeDayPage + 1) + " " + esc(text.of) + " " + days.length + '</span>' +
+            '<button type="button" class="admin-secondary-btn admin-secondary-btn--small automatic-day-pagination__step" data-day-page-step="1"' + (activeDayPage >= days.length - 1 ? " disabled" : "") + '>' + esc(text.nextDay) + '</button>';
+    }
+
+    function inputMarkup(label, key, value, placeholder) {
+        return '<label><span>' + esc(label) + '</span><input class="admin-input" data-key="' + esc(key) + '" value="' + esc(value) + '" placeholder="' + esc(placeholder || "") + '" dir="auto"></label>';
+    }
+
+    function trainingMethodSelectMarkup(selected, mainExerciseId) {
+        const main = exerciseById(mainExerciseId, "");
+        const repCap = movementRules(main).unilateral;
+        const available = repCap ? trainingMethodOptions.filter(function (option) { return methodSupportsRepCap(option.value); }) : trainingMethodOptions;
+        const current = available.some(function (option) { return option.value === selected; }) ? selected : "normal";
+        return '<label class="automatic-training-method"><span>' + esc(text.trainingMethod) + '</span><select class="admin-input" data-key="training_method">' + available.map(function (option) {
+            return '<option value="' + esc(option.value) + '"' + (option.value === current ? ' selected' : '') + '>' + esc(option.label) + '</option>';
+        }).join("") + '</select></label>';
+    }
+
+    function stableCatalogIndex(values, seed) {
+        if (!values || !values.length) return -1;
+        let hash = 2166136261;
+        String(seed || "automatic").split("").forEach(function (character) {
+            hash ^= character.charCodeAt(0);
+            hash = Math.imul(hash, 16777619);
+        });
+        return (hash >>> 0) % values.length;
+    }
+
+    function normalizePrescriptionDigits(value) {
+        const persianDigits = "۰۱۲۳۴۵۶۷۸۹";
+        const arabicDigits = "٠١٢٣٤٥٦٧٨٩";
+        return String(value || "").replace(/[۰-۹٠-٩]/g, function (digit) {
+            const persianIndex = persianDigits.indexOf(digit);
+            return String(persianIndex >= 0 ? persianIndex : arabicDigits.indexOf(digit));
+        });
+    }
+
+    function repetitionWithinCap(value) {
+        const textValue = normalizePrescriptionDigits(value).toLowerCase();
+        if (!textValue || /ثانیه|دقیقه|seconds?|minutes?|\bsec\b|\bmin\b/.test(textValue)) return true;
+        const numbers = (textValue.match(/\d+/g) || []).map(Number);
+        if (!numbers.length) return false;
+        return /[+<>.]/.test(textValue)
+            ? numbers.reduce(function (total, number) { return total + number; }, 0) <= 15
+            : Math.max.apply(null, numbers) <= 15;
+    }
+
+    function itemHasRepCap(item) {
+        if (!item) return false;
+        return Array.from(item.querySelectorAll("[data-exercise-select]")).some(function (select) {
+            if (!select.value || (select.dataset.key === "exercise" && item.classList.contains("automatic-program-item--cardio"))) return false;
+            return movementRules(exerciseById(select.value, "")).unilateral;
+        });
+    }
+
+    function methodSupportsRepCap(method) {
+        if (method === "21_reps") return false;
+        if (["gvt", "fst_7", "express_circuits", "rest_pause"].includes(method)) return true;
+        const catalog = prescriptionCatalogs[method] || prescriptionCatalogs.normal || {};
+        return (catalog.reps || []).some(repetitionWithinCap);
+    }
+
+    function prescriptionSetRange(value) {
+        const digits = normalizePrescriptionDigits(value);
+        const match = digits.match(/^\s*(\d+)(?:\s*(?:-|–|—|تا|to)\s*(\d+))?/i);
+        if (!match) return null;
+        const minimum = Number(match[1]);
+        const maximum = Number(match[2] || match[1]);
+        return minimum > 0 && maximum >= minimum ? [minimum, maximum] : null;
+    }
+
+    function repetitionOptionsForSet(values, sets, method, enforceCap) {
+        const matchedMethods = ["pyramid", "reverse_pyramid", "low_to_high", "high_to_low"];
+        const range = prescriptionSetRange(sets);
+        const candidates = (values || []).filter(function (value) {
+            return !enforceCap || repetitionWithinCap(value);
+        });
+        if (!matchedMethods.includes(method) || !range) return candidates;
+        return candidates.filter(function (value) {
+            const sequenceLength = normalizePrescriptionDigits(value).match(/\d+/g);
+            return sequenceLength && sequenceLength.length >= range[0] && sequenceLength.length <= range[1];
+        });
+    }
+
+    const methodNotes = {
+        pyramid: "{% trans 'Pyramid: وزنه از سبک به سنگین و سپس دوباره از سنگین به سبک تغییر کند.' %}",
+        reverse_pyramid: "{% trans 'Reverse Pyramid: وزنه از سنگین به سبک و سپس دوباره از سبک به سنگین تغییر کند.' %}",
+        "21_reps": "{% trans '21 Reps: ۷ تکرار دامنه کامل، ۷ تکرار نیمه پایین و ۷ تکرار نیمه بالا.' %}",
+        drop_set: "{% trans 'تکرار تعیین‌شده را انجام دهید، وزنه را سبک کنید و تکرار تعیین‌شده را ادامه دهید.' %}",
+        low_to_high: "{% trans 'Low To High: وزنه از سبک به سنگین افزایش یابد و تکرارها از زیاد به کم باشد.' %}",
+        high_to_low: "{% trans 'High To Low: وزنه از سنگین به سبک کاهش یابد و تکرارها از کم به زیاد باشد.' %}",
+        triset: "{% trans 'Triset: این حرکت را همراه دو حرکت بعدی، پشت سر هم و بدون وقفهٔ طولانی اجرا کنید.' %}",
+        super_set: "{% trans 'Super-Set: این حرکت را همراه حرکت دوم، پشت سر هم اجرا کنید.' %}",
+        gvt: "{% trans 'GVT: وزنه‌ای انتخاب کنید که تکرارهای تعیین‌شده را با فرم صحیح کامل کنید.' %}",
+        fst_7: "{% trans 'FST-7: ۷ ست با ۳۰ ثانیه استراحت بین ست‌ها اجرا شود.' %}",
+        express_circuits: "{% trans 'Express Circuits: حرکت بعدی را با حداقل استراحت آغاز کنید.' %}",
+        super_slow: "{% trans 'حرکت را آهسته، ۵ تا ۱۰ ثانیه در فاز مثبت و ۵ تا ۱۰ ثانیه در فاز منفی اجرا کنید.' %}",
+        negative: "{% trans 'بخش مثبت حرکت با یار کمکی انجام شود و بخش منفی به‌صورت کنترل‌شده ۵ ثانیه طول بکشد.' %}",
+        rest_pause: "{% trans 'پس از ناتوانی، ۱۵ ثانیه استراحت کنید و دوباره تا ناتوانی اجرا کنید؛ این کار را سه بار تکرار کنید.' %}"
+    };
+
+    function setItemField(item, key, value) {
+        const field = item && item.querySelector('[data-key="' + key + '"]');
+        if (field) field.value = value == null ? "" : String(value);
+    }
+
+    function setMethodNote(item, method) {
+        const field = item.querySelector('[data-key="note"]');
+        if (!field) return;
+        const knownNotes = Object.keys(methodNotes).map(function (key) { return methodNotes[key]; });
+        const customNote = String(field.value || "").split(" — ").filter(function (part) {
+            return part && !knownNotes.includes(part);
+        }).join(" — ");
+        field.value = [customNote, methodNotes[method] || ""].filter(Boolean).join(" — ");
+    }
+
+    function setCatalogPrescription(item, method, catalog, keySeed, enforceCap) {
+        if (!catalog) return false;
+        enforceCap = Boolean(enforceCap || itemHasRepCap(item));
+        const compatibleSets = (catalog.sets || []).filter(function (value) {
+            return repetitionOptionsForSet(catalog.reps, value, method, enforceCap).length > 0;
+        });
+        const setOptions = compatibleSets.length ? compatibleSets : (catalog.sets || []);
+        const setIndex = stableCatalogIndex(setOptions, keySeed + ":sets");
+        const sets = setIndex >= 0 ? setOptions[setIndex] : "";
+        const reps = repetitionOptionsForSet(catalog.reps, sets, method, enforceCap);
+        const rest = catalog.rest || [];
+        const values = {
+            sets: sets,
+            reps: reps.length ? reps[stableCatalogIndex(reps, keySeed + ":reps")] : "",
+            rest: rest.length ? rest[stableCatalogIndex(rest, keySeed + ":rest")] : ""
+        };
+        if (!values.sets || !values.reps || !values.rest) return false;
+        ["sets", "reps", "rest"].forEach(function (key) { setItemField(item, key, values[key]); });
+        syncRepetitionBounds(item, values.reps);
+        return true;
+    }
+
+    function chooseSameGroupCompanions(item, method, keySeed) {
+        const mainSelect = item.querySelector('[data-key="exercise"]');
+        const main = exerciseById(mainSelect && mainSelect.value, "");
+        if (!main) return false;
+        const mainRoot = stringId(main.body_part_parent_id || main.body_part_id);
+        const candidates = exercises.filter(function (candidate) {
+            return stringId(candidate.id) !== stringId(main.id)
+                && stringId(candidate.body_part_parent_id || candidate.body_part_id) === mainRoot
+                && isExerciseCompatible(candidate);
+        });
+        const count = method === "triset" ? 2 : 1;
+        if (candidates.length < count) return false;
+        const chosen = [];
+        while (candidates.length && chosen.length < count) {
+            const index = stableCatalogIndex(candidates, keySeed + ":companion:" + chosen.length);
+            chosen.push(candidates.splice(index, 1)[0]);
+        }
+        ["superset_exercise", "third_exercise"].forEach(function (key, index) {
+            const select = item.querySelector('[data-key="' + key + '"]');
+            const partFilter = select && select.closest("[data-exercise-picker]")?.querySelector("[data-exercise-body-part-filter]");
+            const chosenExercise = chosen[index];
+            if (partFilter) partFilter.value = chosenExercise ? stringId(chosenExercise.body_part_id) : "";
+            if (select) {
+                select.dataset.loaded = "false";
+                select.value = "";
+                hydrateExerciseSelect(select);
+                select.value = chosenExercise ? stringId(chosenExercise.id) : "";
+            }
+        });
+        return true;
+    }
+
+    function goalFamily(item) {
+        const value = String(
+            item.dataset.goal
+            || (preview.metadata && preview.metadata.selected_training_goal)
+            || (preview.metadata && preview.metadata.program_goal)
+            || (goalInput && goalInput.value)
+            || ""
+        ).toLowerCase().replace(/[_-]+/g, " ");
+        if (/hypertrophy|muscle gain|muscle growth|حجم/.test(value)) return "hypertrophy";
+        if (/strength|قدرت/.test(value)) return "strength";
+        return "other";
+    }
+
+    function applyMethodPrescription(item, method) {
+        if (!item) return;
+        const warning = item.querySelector("[data-method-fallback]");
+        const keySeed = [preview.metadata && preview.metadata.seed, item.dataset.item, method].join(":");
+        if (warning) { warning.hidden = true; warning.textContent = ""; }
+        const chooseNumber = function (minimum, maximum, label) {
+            const values = [];
+            for (let value = minimum; value <= maximum; value += 1) values.push(value);
+            return values[stableCatalogIndex(values, keySeed + ":" + label)];
+        };
+        let validPrescription = true;
+        if (["pyramid", "reverse_pyramid", "21_reps", "drop_set", "low_to_high", "high_to_low"].includes(method)) {
+            validPrescription = setCatalogPrescription(item, method, prescriptionCatalogs[method], keySeed);
+            if (method === "21_reps" && validPrescription) {
+                setItemField(item, "reps", "7+7+7");
+                syncRepetitionBounds(item, "7+7+7");
+            }
+        } else if (method === "gvt") {
+            const family = goalFamily(item);
+            if (family === "other") {
+                validPrescription = false;
+                if (warning) { warning.hidden = false; warning.textContent = text.gvtUnavailable; }
+            } else {
+                const strength = family === "strength";
+                const percent = strength ? 85 : 60;
+                const repetitions = chooseNumber(strength ? 1 : 10, strength ? 4 : 12, "gvt-reps");
+                const rest = chooseNumber(strength ? 90 : 60, strength ? 160 : 90, "gvt-rest");
+                setItemField(item, "sets", strength ? 8 : 10);
+                setItemField(item, "reps", repetitions);
+                setItemField(item, "rest", rest);
+                setItemField(item, "target_load_percent_1rm", percent);
+                const main = exerciseById(item.querySelector('[data-key="exercise"]')?.value, "");
+                const estimate = Number(main && main.estimated_1rm_kg);
+                const increment = Number(main && main.load_increment_kg) || 0.5;
+                if (Number.isFinite(estimate) && estimate > 0) {
+                    const load = Math.floor((estimate * percent / 100) / increment) * increment;
+                    setItemField(item, "target_load_kg", load > 0 ? load.toFixed(2) : "");
+                } else {
+                    setItemField(item, "target_load_kg", "");
+                }
+            }
+        } else if (method === "fst_7") {
+            setItemField(item, "sets", 7); setItemField(item, "reps", chooseNumber(8, 10, "fst-reps")); setItemField(item, "rest", 30);
+        } else if (method === "express_circuits") {
+            setItemField(item, "sets", 1); setItemField(item, "reps", chooseNumber(10, 15, "express-reps")); setItemField(item, "rest", chooseNumber(15, 30, "express-rest"));
+        } else if (method === "rest_pause") {
+            setItemField(item, "sets", chooseNumber(1, 2, "rest-pause-sets")); setItemField(item, "reps", chooseNumber(8, 10, "rest-pause-reps")); setItemField(item, "rest", chooseNumber(60, 180, "rest-pause-rest"));
+        } else if (method === "triset" || method === "super_set") {
+            validPrescription = chooseSameGroupCompanions(item, method, keySeed);
+            if (!validPrescription && warning) { warning.hidden = false; warning.textContent = text.noCompanionExercise; }
+        } else if (method === "normal") {
+            validPrescription = setCatalogPrescription(item, "normal", prescriptionCatalogs.normal, keySeed);
+        }
+
+        if (["gvt", "fst_7", "express_circuits", "rest_pause"].includes(method)) {
+            syncRepetitionBounds(item, item.querySelector('[data-key="reps"]')?.value || "");
+        }
+        if (validPrescription && ["triset", "super_set"].includes(method)) {
+            ["superset", "third"].forEach(function (prefix) {
+                ["sets", "reps", "rest"].forEach(function (suffix) {
+                    setItemField(item, prefix + "_" + suffix, item.querySelector('[data-key="' + suffix + '"]')?.value || "");
+                });
+            });
+        }
+        if (["super_slow", "negative"].includes(method)) validPrescription = true;
+        if (method === "normal" || methodNotes[method]) setMethodNote(item, method);
+        if (!validPrescription && warning && warning.hidden) {
+            warning.hidden = false;
+            warning.textContent = text.noMethodPrescription;
+        }
+    }
+
+    function syncRepetitionBounds(item, value) {
+        if (!item) return;
+        const normalized = String(value || "")
+            .replace(/[۰-۹]/g, function (digit) { return String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)); })
+            .replace(/[٠-٩]/g, function (digit) { return String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)); });
+        const repetitions = normalized.match(/\d+/g) || [];
+        const minimum = item.querySelector('[data-key="reps_min"]');
+        const maximum = item.querySelector('[data-key="reps_max"]');
+        if (!minimum || !maximum) return;
+        minimum.value = repetitions.length ? String(Math.min.apply(null, repetitions.map(Number))) : "";
+        maximum.value = repetitions.length ? String(Math.max.apply(null, repetitions.map(Number))) : "";
+    }
+
+    function weekdayOptionMarkup(selected) {
+        const current = String(selected || "");
+        return weekdayChoices.map(function (choice) {
+            return '<option value="' + esc(choice[0]) + '"' + (choice[0] === current ? ' selected' : '') + '>' + esc(choice[1]) + '</option>';
+        }).join("");
+    }
+
+    function normalizeMovementName(value) {
+        return String(value || "").toLocaleLowerCase()
+            .replace(/[\u200c\u200d\s\-_/.,()]+/g, "")
+            .replace(/[ي]/g, "ی").replace(/[ك]/g, "ک");
+    }
+
+    function movementRules(exercise) {
+        const name = normalizeMovementName([exercise && exercise.name, exercise && exercise.name_en].join(" "));
+        const unilateral = [
+            "تناوبی", "متناوب", "تکدست", "تکپا", "یکطرفه", "چرخشی", "پهلو", "چپوراست", "جانبی",
+            "راهرفتن", "اسپلیت", "لانگز", "لانج", "بلغاری", "ساید", "unilateral",
+            "alternating", "alternately", "singlearm", "onearm", "singlehand", "onehand",
+            "singleleg", "oneleg", "singlefoot", "onefoot", "onehanded", "lunge", "bulgarian", "side", "lateral", "sidetoside", "walking",
+            "split", "rotational", "rotation"
+        ].some(function (keyword) { return name.includes(normalizeMovementName(keyword)); }) || Boolean(exercise && exercise.rep_cap);
+        const pause = ["مکثدار", "ایستا", "ایزومتریک", "ثابت", "isometric", "pause", "hold"]
+            .some(function (keyword) { return name.includes(normalizeMovementName(keyword)); });
+        const pressure = normalizeMovementName(exercise && exercise.pressure_type);
+        return {unilateral: unilateral, pause: pause, timed: pressure.includes("زمان") || pressure.includes("time")};
+    }
+
+    function refreshMovementRuleHints(itemElement) {
+        if (!itemElement) return;
+        const selected = [];
+        itemElement.querySelectorAll("[data-exercise-select]").forEach(function (select) {
+            if (!select.value) return;
+            if (select.dataset.key === "exercise" && itemElement.classList.contains("automatic-program-item--cardio")) return;
+            const exercise = exercises.find(function (item) { return stringId(item.id) === stringId(select.value); });
+            if (exercise) selected.push({key: select.dataset.key, exercise: exercise, rules: movementRules(exercise)});
+        });
+        const isUnilateral = selected.some(function (item) { return item.rules.unilateral; });
+        const needsPause = selected.some(function (item) { return item.rules.pause; });
+        const noteField = itemElement.querySelector('[data-key="note"]');
+        if (noteField) {
+            let note = String(noteField.value || "");
+            [text.sideRepetitions, text.pauseWarning].forEach(function (guidance) {
+                note = note.replace(guidance, "").replace(guidance.replace(/[.。]$/, ""), "");
+            });
+            note = note.replace(/\s+/g, " ").replace(/\s*(?:—|–|-)+\s*$/, "").trim();
+            const additions = [];
+            if (isUnilateral) additions.push(text.sideRepetitions);
+            if (needsPause) additions.push(text.pauseWarning);
+            noteField.value = [note].concat(additions).filter(Boolean).join(" — ");
+        }
+        const hints = itemElement.querySelector("[data-movement-rule-hints]");
+        if (hints) {
+            hints.innerHTML =
+                (isUnilateral ? '<p class="automatic-movement-rule-hint">' + esc(text.sideRepetitions) + '</p>' : "") +
+                (isUnilateral ? '<p class="automatic-movement-rule-hint">' + esc(text.repCap) + '</p>' : "") +
+                (needsPause ? '<p class="automatic-pause-warning">⚠ ' + esc(text.pauseWarning) + '</p>' : "");
+        }
+
+        const method = itemElement.querySelector('[data-key="training_method"]');
+        if (method) {
+            const enforceRepCap = itemHasRepCap(itemElement);
+            Array.from(method.options).forEach(function (option) {
+                const unavailable = enforceRepCap && !methodSupportsRepCap(option.value);
+                option.disabled = unavailable;
+                option.hidden = unavailable;
+            });
+            if (enforceRepCap && !methodSupportsRepCap(method.value)) {
+                method.value = "normal";
+                applyMethodPrescription(itemElement, "normal");
+            }
+        }
+        const methodName = method ? method.value : "normal";
+        const selectedCatalog = prescriptionCatalogs[methodName] || {};
+        const normalCatalog = prescriptionCatalogs.normal || {};
+        const timeReps = (selectedCatalog.reps || []).filter(function (value) { return String(value).includes("ثانیه"); });
+        const fallbackTimeReps = (normalCatalog.reps || []).filter(function (value) { return String(value).includes("ثانیه"); });
+        const timedReps = timeReps.length ? timeReps : fallbackTimeReps;
+        selected.forEach(function (entry) {
+            if (!entry.rules.timed || !timedReps.length) return;
+            const repsKey = entry.key === "superset_exercise" ? "superset_reps" : entry.key === "third_exercise" ? "third_reps" : "reps";
+            const repsField = itemElement.querySelector('[data-key="' + repsKey + '"]');
+            if (repsField && !String(repsField.value || "").includes("ثانیه")) repsField.value = timedReps[0];
+        });
+    }
+
+    function renderPreview() {
+        if (!daysRoot) return;
+        const days = previewSessions();
+        daysRoot.innerHTML = days.map(function (day, dayIndex) {
+            const items = Array.isArray(day.items) ? day.items : [];
+            return '<article class="admin-program-day automatic-day" data-day="' + dayIndex + '" data-estimated-duration="' + esc(day.estimated_duration_minutes || '') + '">' +
+                '<div class="admin-program-day__head automatic-day__head">' +
+                    '<div class="automatic-day__heading">' +
+                        '<span class="automatic-day__number">' + (dayIndex + 1) + '</span>' +
+                        '<label class="automatic-day__title-field"><span>' + esc(text.dayTitle) + '</span><input class="admin-input automatic-day__name" data-day-name value="' + esc(day.name || (text.sessions + " " + (dayIndex + 1))) + '" required></label>' +
+                        '<label class="automatic-day__weekday"><span>' + esc(text.scheduledWeekday) + '</span><select class="admin-input" data-day-weekday>' + weekdayOptionMarkup(day.scheduled_weekday) + '</select></label>' +
+                        (day.estimated_duration_minutes ? '<span class="automatic-day__count">' + esc(day.estimated_duration_minutes) + ' {% trans 'دقیقه برآورد' %}</span>' : '') +
+                        '<span class="automatic-day__count" data-day-item-count>' + items.length + ' ' + esc(text.movements) + '</span>' +
+                    '</div>' +
+                    '<div class="automatic-day__actions">' +
+                        '<button type="button" class="admin-secondary-btn admin-secondary-btn--small automatic-day__toggle" data-day-toggle aria-expanded="true">' + esc(text.collapseAll) + '</button>' +
+                        '<button type="button" class="admin-secondary-btn admin-secondary-btn--small automatic-day__remove" data-day-remove' + (days.length <= 1 ? " disabled" : "") + '>' + esc(text.removeDay) + '</button>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="automatic-day__body">' +
+                    '<label><span>' + esc(text.dayNotes) + '</span><textarea class="automatic-day__notes" data-day-notes rows="2" placeholder="' + esc(text.dayNotes) + '">' + esc(day.notes || "") + '</textarea></label>' +
+                    '<div class="admin-program-items">' +
+                        items.map(function (item, itemIndex) {
+                            const itemBodyId = "automatic-item-body-" + dayIndex + "-" + itemIndex;
+                            const secondBodyId = "automatic-item-second-" + dayIndex + "-" + itemIndex;
+                            const thirdBodyId = "automatic-item-third-" + dayIndex + "-" + itemIndex;
+                            return '<div class="admin-program-item automatic-program-item' + (item.exercise_type === "cardio" ? " automatic-program-item--cardio" : "") + '" data-item="' + itemIndex + '" data-goal="' + esc(item.goal || "") + '">' +
+                                '<div class="admin-program-item__top">' +
+                                    '<button type="button" class="automatic-program-item__toggle" data-item-toggle aria-expanded="true" aria-controls="' + itemBodyId + '"><span class="automatic-program-item__identity"><strong>' + esc(text.movement) + ' ' + (itemIndex + 1) + '</strong><small>' + esc(text.collapseItem) + '</small></span><span class="automatic-program-item__toggle-icon" aria-hidden="true">⌄</span></button>' +
+                                    '<button type="button" class="admin-secondary-btn admin-secondary-btn--small automatic-program-item__remove" data-item-remove>' + esc(text.remove) + '</button>' +
+                                '</div>' +
+                                '<div class="automatic-program-item__body" id="' + itemBodyId + '"><div class="automatic-program-item__grid">' +
+                                    '<div class="automatic-program-item__main"><span>' + esc(text.movementMain) + '</span>' + exerciseSelectMarkup(item.exercise, false, "", "exercise", item.body_part_filter) + (item.exercise_type === "cardio" ? "" : trainingMethodSelectMarkup(item.training_method || "normal", item.exercise) + '<small class="automatic-training-method__notice" data-method-fallback hidden></small>') + '</div>' +
+                                    '<div class="automatic-selection-reason" data-selection-reason-display' + (item.selection_reason ? '' : ' hidden') + '><strong>' + esc(text.selectionReason) + '</strong><span>' + esc(item.selection_reason || '') + '</span>' + (item.selection_score !== null && item.selection_score !== undefined ? '<small>' + esc(text.compatibilityScore) + ': ' + esc(item.selection_score) + '/100</small>' : '') + '</div>' +
+                                    '<input type="hidden" data-key="selection_reason" value="' + esc(item.selection_reason || '') + '"><input type="hidden" data-key="selection_score" value="' + esc(item.selection_score == null ? '' : item.selection_score) + '">' +
+                                    '<input type="hidden" data-key="generated_exercise" value="' + esc(item.generated_exercise || '') + '"><input type="hidden" data-key="goal" value="' + esc(item.goal || '') + '"><input type="hidden" data-key="reps_min" value="' + esc(item.reps_min == null ? '' : item.reps_min) + '"><input type="hidden" data-key="reps_max" value="' + esc(item.reps_max == null ? '' : item.reps_max) + '"><input type="hidden" data-key="warmup_sets" value="' + esc(JSON.stringify(item.warmup_sets || [])) + '"><input type="hidden" data-key="previous_performance" value="' + esc(JSON.stringify(item.previous_performance || {})) + '"><input type="hidden" data-key="weekly_set_targets" value="' + esc(JSON.stringify(item.weekly_set_targets || {})) + '">' +
+                                    '<div class="automatic-performance-context">' +
+                                        (item.previous_performance && (item.previous_performance.load_kg || item.previous_performance.reps) ? '<small><strong>' + esc(text.lastPerformance) + ':</strong> ' + esc(item.previous_performance.load_kg || '—') + ' kg × ' + esc(item.previous_performance.reps || '—') + ' · ' + esc(item.previous_performance.date || '') + '</small>' : '') +
+                                        (Array.isArray(item.warmup_sets) && item.warmup_sets.length ? '<small><strong>' + esc(text.warmupPrescription) + ':</strong> ' + item.warmup_sets.map(function (set) { return esc(set.percent) + '% ' + esc(set.load_kg) + 'kg × ' + esc(set.reps); }).join(' · ') + '</small>' : '') +
+                                        (item.weekly_set_targets && Object.keys(item.weekly_set_targets).length ? '<small><strong>' + esc(text.weeklyTargets) + ':</strong> ' + Object.keys(item.weekly_set_targets).map(function (week) { return esc(week) + '→' + esc(item.weekly_set_targets[week]); }).join(' · ') + '</small>' : '') +
+                                    '</div>' +
+                                    '<div class="automatic-program-item__config-label">' + esc(text.mainSettings) + '</div>' +
+                                    inputMarkup(text.setsMain, "sets", itemValue(item, "sets"), "{% trans 'مثلاً ۳' %}") +
+                                    inputMarkup(text.repsMain, "reps", itemValue(item, "reps"), "{% trans 'مثلاً ۸ تا ۱۲' %}") +
+                                    inputMarkup(text.restMain, "rest", itemValue(item, "rest"), "{% trans 'مثلاً ۶۰ ثانیه' %}") +
+                                    '<details class="automatic-structured-targets"><summary>' + esc(text.intensityTargets) + '</summary><div class="automatic-structured-targets__grid">' +
+                                        inputMarkup(text.targetLoadKg, "target_load_kg", itemValue(item, "target_load_kg"), "{% trans 'اختیاری' %}") +
+                                        inputMarkup(text.targetPercent, "target_load_percent_1rm", itemValue(item, "target_load_percent_1rm"), "{% trans 'اختیاری' %}") +
+                                        inputMarkup(text.targetRpe, "target_rpe", itemValue(item, "target_rpe"), "0–10") +
+                                        inputMarkup(text.targetRir, "target_rir", itemValue(item, "target_rir"), "0–10") +
+                                        inputMarkup(text.cardioDuration, "cardio_duration_seconds", itemValue(item, "cardio_duration_seconds"), "{% trans 'مثلاً ۱۲۰۰' %}") +
+                                        inputMarkup(text.intervalCount, "cardio_interval_count", itemValue(item, "cardio_interval_count"), "{% trans 'مثلاً ۶' %}") +
+                                        inputMarkup(text.workSeconds, "cardio_work_seconds", itemValue(item, "cardio_work_seconds"), "{% trans 'مثلاً ۶۰' %}") +
+                                        inputMarkup(text.recoverySeconds, "cardio_recovery_seconds", itemValue(item, "cardio_recovery_seconds"), "{% trans 'مثلاً ۹۰' %}") +
+                                        inputMarkup(text.heartRateMin, "target_heart_rate_min", itemValue(item, "target_heart_rate_min"), "{% trans 'فقط با داده معتبر' %}") +
+                                        inputMarkup(text.heartRateMax, "target_heart_rate_max", itemValue(item, "target_heart_rate_max"), "{% trans 'فقط با داده معتبر' %}") +
+                                    '</div></details>' +
+                                    '<section class="automatic-program-movement automatic-program-movement--collapsed"><button type="button" class="automatic-program-movement__toggle" data-movement-toggle aria-expanded="false" aria-controls="' + secondBodyId + '"><span><strong>' + esc(text.movementSecond) + '</strong><small>' + esc(text.secondSettings) + '</small></span><span class="automatic-program-movement__toggle-icon" aria-hidden="true">⌄</span></button><div class="automatic-program-movement__body" id="' + secondBodyId + '" hidden>' + exerciseSelectMarkup(item.superset_exercise, true, text.noSuperset, "superset_exercise", item.superset_body_part_filter) + '<div class="automatic-program-item__config-label">' + esc(text.secondSettings) + '</div>' + inputMarkup(text.setsSecond, "superset_sets", itemValue(item, "superset_sets", "sets"), "{% trans 'اختیاری' %}") + inputMarkup(text.repsSecond, "superset_reps", itemValue(item, "superset_reps", "reps"), "{% trans 'اختیاری' %}") + inputMarkup(text.restSecond, "superset_rest", itemValue(item, "superset_rest", "rest"), "{% trans 'اختیاری' %}") + '</div></section>' +
+                                    '<section class="automatic-program-movement automatic-program-movement--collapsed"><button type="button" class="automatic-program-movement__toggle" data-movement-toggle aria-expanded="false" aria-controls="' + thirdBodyId + '"><span><strong>' + esc(text.movementThird) + '</strong><small>' + esc(text.thirdSettings) + '</small></span><span class="automatic-program-movement__toggle-icon" aria-hidden="true">⌄</span></button><div class="automatic-program-movement__body" id="' + thirdBodyId + '" hidden>' + exerciseSelectMarkup(item.third_exercise, true, text.noThird, "third_exercise", item.third_body_part_filter) + '<div class="automatic-program-item__config-label">' + esc(text.thirdSettings) + '</div>' + inputMarkup(text.setsThird, "third_sets", itemValue(item, "third_sets", "sets"), "{% trans 'اختیاری' %}") + inputMarkup(text.repsThird, "third_reps", itemValue(item, "third_reps", "reps"), "{% trans 'اختیاری' %}") + inputMarkup(text.restThird, "third_rest", itemValue(item, "third_rest", "rest"), "{% trans 'اختیاری' %}") + '</div></section>' +
+                                    inputMarkup(text.note, "note", item.note || "", "{% trans 'نکته یا توضیح حرکت' %}") +
+                                    '<div data-movement-rule-hints aria-live="polite"></div>' +
+                                '</div></div>' +
+                            '</div>';
+                        }).join("") +
+                    '</div>' +
+                    '<button type="button" class="admin-secondary-btn admin-secondary-btn--small automatic-day__add" data-day-add>+ ' + esc(text.addMovement) + '</button>' +
+                '</div>' +
+            '</article>';
+        }).join("");
+
+        daysRoot.querySelectorAll(".automatic-program-item").forEach(refreshMovementRuleHints);
+
+        if (allDaysCollapsed) {
+            daysRoot.querySelectorAll(".automatic-day").forEach(function (day) {
+                setDayCollapsed(day, true);
+            });
+        }
+        updateDayPagination();
+        updatePreviewSummary();
+    }
+
+    function renderCorrectives() {
+        if (!correctiveRoot) return;
+        const correctives = Array.isArray(preview.correctives) ? preview.correctives : [];
+        correctiveRoot.innerHTML =
+            '<div class="automatic-correctives-editor__head">' +
+                '<div class="automatic-correctives-editor__head-copy"><p class="automatic-section-eyebrow">' + esc("{% trans 'در صورت نیاز' %}") + '</p><h2>' + esc("{% trans 'حرکات اصلاحی پیشنهادی' %}") + '</h2><p>' + esc(text.noCorrectives) + '</p></div>' +
+                '<button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-corrective-add>+ ' + esc(text.addCorrective) + '</button>' +
+            '</div>' +
+            (correctives.length
+                ? correctives.map(function (item, index) {
+                    return '<div class="automatic-corrective" data-corrective="' + index + '">' +
+                        '<label><span>' + esc(text.corrective) + '</span><select class="admin-input" data-key="corrective_exercise" required>' + correctiveOptions(item.corrective_exercise) + '</select></label>' +
+                        '<label><span>' + esc(text.phase) + '</span><select class="admin-input" data-key="phase"><option value="warmup"' + (item.phase === "warmup" ? " selected" : "") + '>' + esc(text.warmup) + '</option><option value="cooldown"' + (item.phase === "cooldown" ? " selected" : "") + '>' + esc(text.cooldown) + '</option></select></label>' +
+                        '<label><span>' + esc(text.setsMain) + '</span><input class="admin-input" data-key="sets" value="' + esc(item.sets || "") + '" placeholder="' + esc("{% trans 'اختیاری' %}") + '"></label>' +
+                        '<label><span>' + esc(text.repsOrTime) + '</span><input class="admin-input" data-key="reps" value="' + esc(item.reps || "") + '" placeholder="' + esc("{% trans 'مثلاً ۱۰ تا ۱۲' %}") + '"></label>' +
+                        '<label><span>' + esc(text.note) + '</span><input class="admin-input" data-key="note" value="' + esc(item.note || "") + '" placeholder="' + esc("{% trans 'اختیاری' %}") + '"></label>' +
+                        '<button type="button" class="admin-secondary-btn admin-secondary-btn--small automatic-corrective__remove" data-corrective-remove>' + esc(text.remove) + '</button>' +
+                    '</div>';
+                }).join("")
+                : '<p class="automatic-correctives-editor__empty">' + esc(text.noCorrectives) + '</p>');
+    }
+
+    function renderSupplementEditor() {
+        if (!supplementsRoot) return;
+        if (supplementRuleSelect) {
+            supplementRuleSelect.innerHTML = '<option value="">' + esc("{% trans 'انتخاب مکمل' %}") + '</option>' +
+                supplementCatalog.map(function (item) {
+                    return '<option value="' + esc(item.rule_id) + '">' + esc(item.name) + ' · ' + esc(item.ais_group_label || "") + ' · ' + esc(item.goal_label) + '</option>';
+                }).join("");
+        }
+        supplementsRoot.innerHTML = selectedSupplements.map(function (item, index) {
+            const min = item.dose_min || "0.001";
+            const max = item.dose_max || "999999";
+            const reviewReasons = Array.isArray(item.review_reasons) ? item.review_reasons : [];
+            return '<article class="automatic-supplement-card" data-supplement-row="' + index + '">' +
+                '<header><div><strong>' + esc(item.name) + '</strong><small>' + esc(item.active_ingredient || item.category_label || "") + ' · ' + esc(item.use_family_label || "") + ' · ' + esc(item.ais_group_label || "") + ' · ' + esc(item.goal_label || "") + '</small></div>' +
+                '<button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-supplement-remove>' + esc("{% trans 'حذف' %}") + '</button></header>' +
+                '<p class="automatic-supplement-card__source">' + esc(item.source === "auto" ? text.supplementSourceAuto : text.supplementSourceManual) + '</p>' +
+                (item.rationale ? '<p>' + esc(item.rationale) + '</p>' : '') +
+                (item.safety_notes ? '<p class="supplement-safety-note">' + esc(item.safety_notes) + '</p>' : '') +
+                (item.contraindications ? '<p><strong>' + esc("{% trans 'موارد منع مصرف' %}") + ':</strong> ' + esc(item.contraindications) + '</p>' : '') +
+                (item.drug_interactions ? '<p><strong>' + esc("{% trans 'تداخل دارویی' %}") + ':</strong> ' + esc(item.drug_interactions) + '</p>' : '') +
+                (reviewReasons.length ? '<ul class="supplement-review-needed">' + reviewReasons.map(function (reason) { return '<li>' + esc(reason) + '</li>'; }).join("") + '</ul>' : '') +
+                (item.duration ? '<p><strong>' + esc("{% trans 'مدت مصرف یا زمان بازبینی' %}") + ':</strong> ' + esc(item.duration) + '</p>' : '') +
+                (item.monitoring_notes ? '<p><strong>' + esc("{% trans 'پایش' %}") + ':</strong> ' + esc(item.monitoring_notes) + '</p>' : '') +
+                (item.brand_product && !(item.brand_products || []).some(function (product) { return String(product.id) === String(item.brand_product_id); }) ? '<p class="supplement-review-needed">' + esc("{% trans 'محصول انتخاب‌شده در نسخه قبلی دیگر در فهرست جاری تأییدشده نیست' %}") + ': ' + esc(item.brand_product) + ' · ' + esc("{% trans 'برای ادامه، محصول دیگری انتخاب کنید یا انتخاب را پاک کنید.' %}") + '</p>' : '') +
+                '<div class="supplement-fields-grid">' +
+                '<label><span>' + esc("{% trans 'مقدار' %}") + '</span><input class="admin-input" type="number" min="' + esc(min) + '" max="' + esc(max) + '" step="0.001" value="' + esc(item.dose || "") + '" data-supp-key="dose" required></label>' +
+                '<label><span>' + esc("{% trans 'واحد' %}") + '</span><input class="admin-input" value="' + esc(item.dose_unit_label || item.dose_unit || "") + '" readonly></label>' +
+                '<label><span>' + esc("{% trans 'دفعات مصرف' %}") + '</span><input class="admin-input" maxlength="120" value="' + esc(item.frequency || "") + '" data-supp-key="frequency" required></label>' +
+                '<label><span>' + esc("{% trans 'زمان مصرف' %}") + '</span><input class="admin-input" maxlength="120" value="' + esc(item.timing || "") + '" data-supp-key="timing"></label>' +
+                '</div>' +
+                (item.brand_products && item.brand_products.length ? '<label class="field-group automatic-supplement-brand"><span>' + esc("{% trans 'محصول برند اختیاری' %}") + '</span><select class="admin-input" data-supp-key="brand_product_id"><option value="">' + esc("{% trans 'بدون انتخاب محصول مشخص' %}") + '</option>' + item.brand_products.map(function (product) { return '<option value="' + esc(product.id) + '"' + (String(item.brand_product_id || "") === String(product.id) ? ' selected' : '') + '>' + esc(product.brand + ' · ' + product.name) + (product.product_type_label ? ' · ' + esc(product.product_type_label) : '') + ' · ' + esc(product.registry_month || "") + '</option>'; }).join("") + '</select><small>' + esc("{% trans 'نام محصول در فهرست منبع جاری است؛ این موضوع تأیید بچ محصول یا جایگزین بررسی برچسب نیست.' %}") + '</small></label>' : '') +
+                (item.review_required ? '<label class="field-group"><span>' + esc("{% trans 'یادداشت بازبینی انسانی' %}") + '</span><textarea class="admin-input" rows="2" data-supp-key="review_note" required>' + esc(item.review_note || "") + '</textarea></label>' : '') +
+                '<label class="automatic-supplement-confirm"><input type="checkbox" data-supp-key="confirmed"' + (item.confirmed === true ? " checked" : "") + '><span>' + esc(text.supplementConfirm) + '</span></label>' +
+                '</article>';
+        }).join("") || '<p class="automatic-supplement-empty">' + esc("{% trans 'مکملی به پیش‌نویس اضافه نشده است.' %}") + '</p>';
+    }
+
+    function collectSupplements() {
+        if (!supplementsRoot || !supplementsInput) return;
+        selectedSupplements = Array.from(supplementsRoot.querySelectorAll("[data-supplement-row]")).map(function (row) {
+            const index = Number(row.dataset.supplementRow);
+            const value = Object.assign({}, selectedSupplements[index] || {});
+            row.querySelectorAll("[data-supp-key]").forEach(function (input) {
+                value[input.dataset.suppKey] = input.type === "checkbox" ? input.checked : input.value;
+            });
+            return value;
+        });
+        supplementsInput.value = JSON.stringify(selectedSupplements);
+    }
+
+    if (supplementsRoot) {
+        supplementsRoot.addEventListener("click", function (event) {
+            const remove = event.target.closest("[data-supplement-remove]");
+            if (!remove) return;
+            const row = remove.closest("[data-supplement-row]");
+            const index = Number(row && row.dataset.supplementRow);
+            if (Number.isInteger(index)) selectedSupplements.splice(index, 1);
+            renderSupplementEditor();
+            collectSupplements();
+        });
+        supplementsRoot.addEventListener("input", collectSupplements);
+        supplementsRoot.addEventListener("change", collectSupplements);
+    }
+    if (supplementAddButton && supplementRuleSelect) {
+        supplementAddButton.addEventListener("click", function () {
+            const item = supplementCatalog.find(function (candidate) { return String(candidate.rule_id) === String(supplementRuleSelect.value); });
+            if (!item) return;
+            if (selectedSupplements.some(function (selected) { return Number(selected.supplement_id) === Number(item.supplement_id); })) {
+                setFormStatus("{% trans 'این مکمل از قبل در برنامه وجود دارد.' %}");
+                return;
+            }
+            selectedSupplements.push(Object.assign({}, item, {source: "manual", review_note: "", confirmed: false}));
+            renderSupplementEditor();
+            collectSupplements();
+            supplementRuleSelect.value = "";
+        });
+    }
+    renderSupplementEditor();
+    collectSupplements();
+
+    function collectPreview() {
+        if (!daysRoot || !daysInput) return;
+        preview.days = Array.from(daysRoot.querySelectorAll(".automatic-day")).map(function (day) {
+            return {
+                name: (day.querySelector("[data-day-name]") || {}).value?.trim() || "",
+                scheduled_weekday: (day.querySelector("[data-day-weekday]") || {}).value || "",
+                estimated_duration_minutes: Number(day.dataset.estimatedDuration || 0) || null,
+                notes: (day.querySelector("[data-day-notes]") || {}).value?.trim() || "",
+                items: Array.from(day.querySelectorAll(".automatic-program-item")).map(function (item) {
+                    const value = {};
+                    item.querySelectorAll("[data-key]").forEach(function (element) {
+                        const key = element.dataset.key;
+                        value[key] = ["warmup_sets", "previous_performance", "weekly_set_targets"].includes(key)
+                            ? parseJson(element.value, key === "warmup_sets" ? [] : {})
+                            : element.value;
+                    });
+                    return value;
+                }),
+            };
+        });
+        preview.correctives = correctiveRoot
+            ? Array.from(correctiveRoot.querySelectorAll("[data-corrective]")).map(function (row) {
+                const value = {};
+                row.querySelectorAll("[data-key]").forEach(function (element) {
+                    value[element.dataset.key] = element.value;
+                });
+                return value;
+            })
+            : [];
+        daysInput.value = JSON.stringify(preview.days);
+        if (correctivesInput) correctivesInput.value = JSON.stringify(preview.correctives);
+        collectSupplements();
+        if (generationMetadataInput) generationMetadataInput.value = JSON.stringify(preview.metadata || {});
+        if (generationPreviewTokenInput) generationPreviewTokenInput.value = preview.token || "";
+        updatePreviewSummary();
+    }
+
+    function updatePreviewSummary() {
+        if (!previewSummary) return;
+        const days = Array.isArray(preview.days) ? preview.days : [];
+        const movementCount = days.reduce(function (total, day) {
+            return total + (Array.isArray(day.items) ? day.items.length : 0);
+        }, 0);
+        const correctiveCount = Array.isArray(preview.correctives) ? preview.correctives.length : 0;
+        previewSummary.innerHTML =
+            '<div class="automatic-preview-stat"><span>' + esc(text.previewDays) + '</span><strong>' + days.length + '</strong></div>' +
+            '<div class="automatic-preview-stat"><span>' + esc(text.previewMovements) + '</span><strong>' + movementCount + '</strong></div>' +
+            '<div class="automatic-preview-stat"><span>' + esc(text.previewCorrectives) + '</span><strong>' + correctiveCount + '</strong></div>';
+    }
+
+    function updateDesignSummary() {
+        const summaryNode = document.querySelector("[data-design-summary]");
+        if (!summaryNode) return;
+        if (goalInput && goalInput.value === "cardio") {
+            summaryNode.textContent = sessionCount() + " " + text.sessions + " • " + text.cardio;
+            return;
+        }
+        const targetData = sessionTargetData();
+        const selectedSections = new Set();
+        let plannedMovements = 0;
+        targetData.forEach(function (session) {
+            targetEntries(session).forEach(function (entry) {
+                selectedSections.add(entry.body_part);
+                plannedMovements += entry.count;
+            });
+        });
+        summaryNode.textContent = sessionCount() + " " + text.sessions + " • " + selectedSections.size + " " + text.sections + " • " + plannedMovements + " " + text.movements;
+    }
+
+    function syncCardioGoalMode() {
+        const isCardio = Boolean(goalInput && goalInput.value === "cardio");
+        if (sessionTargetsList) sessionTargetsList.hidden = isCardio;
+        if (cardioTargetNote) cardioTargetNote.hidden = !isCardio;
+        updateDesignSummary();
+    }
+
+    function setDayCollapsed(day, collapsed) {
+        if (!day) return;
+        day.classList.toggle("is-collapsed", collapsed);
+        const toggle = day.querySelector("[data-day-toggle]");
+        if (toggle) {
+            toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+            toggle.textContent = collapsed ? text.expandAll : text.collapseAll;
+        }
+    }
+
+    function setItemCollapsed(item, collapsed) {
+        if (!item) return;
+        item.classList.toggle("is-collapsed", collapsed);
+        const toggle = item.querySelector("[data-item-toggle]");
+        const body = toggle ? document.getElementById(toggle.getAttribute("aria-controls")) : null;
+        if (toggle) toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        if (body) body.hidden = collapsed;
+        const label = toggle && toggle.querySelector("small");
+        if (label) label.textContent = collapsed ? text.expandItem : text.collapseItem;
+    }
+
+    function setMovementCollapsed(movement, collapsed) {
+        if (!movement) return;
+        movement.classList.toggle("is-collapsed", collapsed);
+        const toggle = movement.querySelector("[data-movement-toggle]");
+        const body = toggle ? document.getElementById(toggle.getAttribute("aria-controls")) : null;
+        if (toggle) toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+        if (body) body.hidden = collapsed;
+    }
+
+    function setFormStatus(message, success) {
+        formStatusNodes.forEach(function (node) {
+            node.textContent = message || "";
+            node.classList.toggle("is-visible", Boolean(message));
+            node.classList.toggle("is-success", Boolean(success));
+        });
+    }
+
+    function clearInvalidFields() {
+        document.querySelectorAll(".automatic-program-screen .is-invalid").forEach(function (element) {
+            element.classList.remove("is-invalid");
+            element.removeAttribute("aria-invalid");
+        });
+    }
+
+    function validateBeforeSave() {
+        clearInvalidFields();
+        collectSessionTargets();
+        collectPreview();
+
+        if (!athleteSelect || !athleteSelect.value) {
+            setFormStatus(text.invalidPreview);
+            if (athleteSelect) {
+                athleteSelect.classList.add("is-invalid");
+                athleteSelect.setAttribute("aria-invalid", "true");
+                athleteSelect.focus();
+            }
+            return false;
+        }
+
+        const hasSessionTargets = sessionTargetData().some(function (session) {
+            return targetEntries(session).length || patternEntries(session).length;
+        });
+        if ((!goalInput || goalInput.value !== "cardio") && !hasSessionTargets) {
+            setFormStatus(text.invalidTargets);
+            const firstTarget = sessionTargetsList && sessionTargetsList.querySelector("[data-session-target-type]");
+            if (firstTarget) {
+                firstTarget.classList.add("is-invalid");
+                firstTarget.setAttribute("aria-invalid", "true");
+                firstTarget.focus();
+            }
+            return false;
+        }
+
+        const days = Array.isArray(preview.days) ? preview.days : [];
+        if (!days.length) {
+            setFormStatus(text.invalidPreview);
+            return false;
+        }
+
+        for (const day of days) {
+            if (!Array.isArray(day.items) || !day.items.length) {
+                setFormStatus(text.invalidDay);
+                const emptyDay = Array.from(daysRoot.querySelectorAll(".automatic-day")).find(function (element) {
+                    return element.querySelectorAll(".automatic-program-item").length === 0;
+                });
+                if (emptyDay) {
+                    activeDayPage = Number(emptyDay.dataset.day) || 0;
+                    updateDayPagination();
+                    setDayCollapsed(emptyDay, false);
+                    const addButton = emptyDay.querySelector("[data-day-add]");
+                    if (addButton) addButton.focus();
+                }
+                return false;
+            }
+            for (const item of day.items) {
+                if (!item.exercise) {
+                    setFormStatus(text.invalidExercise);
+                    const index = days.indexOf(day);
+                    const dayElement = daysRoot.querySelector('[data-day="' + index + '"]');
+                    const itemElement = dayElement && dayElement.querySelector(".automatic-program-item select[data-key='exercise']");
+                    if (itemElement) {
+                        activeDayPage = index;
+                        updateDayPagination();
+                        setDayCollapsed(dayElement, false);
+                        itemElement.classList.add("is-invalid");
+                        itemElement.setAttribute("aria-invalid", "true");
+                        hydrateExerciseSelect(itemElement);
+                        itemElement.focus();
+                    }
+                    return false;
+                }
+            }
+        }
+
+        const correctiveRows = correctiveRoot ? correctiveRoot.querySelectorAll("[data-corrective]") : [];
+        for (const row of correctiveRows) {
+            const correctiveSelect = row.querySelector("[data-key='corrective_exercise']");
+            if (correctiveSelect && !correctiveSelect.value) {
+                setFormStatus(text.invalidCorrective);
+                correctiveSelect.classList.add("is-invalid");
+                correctiveSelect.setAttribute("aria-invalid", "true");
+                correctiveSelect.focus();
+                return false;
+            }
+        }
+
+        collectSupplements();
+        const unconfirmedSupplement = (selectedSupplements || []).find(function (item) {
+            return item.confirmed !== true;
+        });
+        if (unconfirmedSupplement) {
+            setFormStatus(text.supplementUnconfirmed);
+            const firstUnconfirmed = supplementsRoot && supplementsRoot.querySelector('[data-supp-key="confirmed"]:not(:checked)');
+            if (firstUnconfirmed) {
+                firstUnconfirmed.classList.add("is-invalid");
+                firstUnconfirmed.setAttribute("aria-invalid", "true");
+                firstUnconfirmed.focus();
+            }
+            return false;
+        }
+
+        if (startDateInput && endDateInput && startDateInput.value && endDateInput.value && endDateInput.value < startDateInput.value) {
+            setFormStatus(text.invalidDate);
+            endDateInput.classList.add("is-invalid");
+            endDateInput.setAttribute("aria-invalid", "true");
+            endDateInput.focus();
+            return false;
+        }
+
+        setFormStatus("");
+        return true;
+    }
+
+    function updateDateConstraint() {
+        if (!startDateInput || !endDateInput) return;
+        function normalizedJalaliDate(value) {
+            const ascii = String(value || "").replace(/[۰-۹٠-٩]/g, function (digit) {
+                const persian = "۰۱۲۳۴۵۶۷۸۹";
+                const arabic = "٠١٢٣٤٥٦٧٨٩";
+                const index = persian.indexOf(digit);
+                return String(index >= 0 ? index : arabic.indexOf(digit));
+            }).trim().replace(/-/g, "/");
+            const match = ascii.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);
+            return match ? match[1] + "/" + match[2].padStart(2, "0") + "/" + match[3].padStart(2, "0") : "";
+        }
+        const start = normalizedJalaliDate(startDateInput.value);
+        const end = normalizedJalaliDate(endDateInput.value);
+        const invalid = Boolean(startDateInput.value && endDateInput.value && (!start || !end || end < start));
+        endDateInput.setCustomValidity(invalid ? text.invalidDate : "");
+        endDateInput.classList.toggle("is-invalid", invalid);
+    }
+
+    if (sessionTargetsList) {
+        sessionTargetsList.addEventListener("change", function (event) {
+            const card = event.target.closest("[data-session-target]");
+            if (!card) return;
+            if (event.target.matches("[data-session-target-type], [data-session-target-mode]")) refreshSessionTargetCard(card);
+            collectSessionTargets();
+        });
+        sessionTargetsList.addEventListener("input", function (event) {
+            if (event.target.matches("[data-session-target-count], [data-session-pattern-count]")) {
+                const card = event.target.closest("[data-session-target]");
+                refreshSessionTargetCard(card);
+                collectSessionTargets();
+            }
+        });
+        sessionTargetsList.addEventListener("click", function (event) {
+            const card = event.target.closest("[data-session-target]");
+            if (!card) return;
+            if (event.target.matches("[data-session-target-add]")) {
+                const sessionIndex = Number(card.dataset.sessionTarget);
+                const session = sessionTargetState[sessionIndex] || {};
+                const options = orderedBodyPartOptions(session, sessionIndex);
+                const used = new Set(Array.from(card.querySelectorAll("[data-session-target-type]")).map(function (select) {
+                    return select.value;
+                }).filter(Boolean));
+                const next = options.find(function (option) {
+                    return !Array.from(used).some(function (usedId) { return bodyPartsOverlap(usedId, option.id); });
+                });
+                if (!next) return;
+                const rowsRoot = card.querySelector("[data-session-target-rows]");
+                rowsRoot.insertAdjacentHTML("beforeend", targetRowMarkup(options, {body_part: next.id, count: 1}));
+                refreshSessionTargetCard(card);
+                collectSessionTargets();
+            } else if (event.target.matches("[data-session-target-remove]")) {
+                const row = event.target.closest("[data-session-target-row]");
+                if (row && card.querySelectorAll("[data-session-target-row]").length > 1) {
+                    row.remove();
+                    refreshSessionTargetCard(card);
+                    collectSessionTargets();
+                }
+            }
+        });
+    }
+
+    [priorityBodyPartInput, prioritySessionsInput, priorityMovementsInput].filter(Boolean).forEach(function (field) {
+        ["input", "change"].forEach(function (eventName) {
+            field.addEventListener(eventName, function () {
+                collectSessionTargets();
+                renderSessionTargets();
+            });
+        });
+    });
+
+    if (sessionsInput) {
+        sessionsInput.addEventListener("input", function () {
+            syncSessionCountWarning();
+            collectSessionTargets();
+            renderSessionTargets();
+        });
+        sessionsInput.addEventListener("change", function () {
+            syncSessionCountWarning();
+            collectSessionTargets();
+            renderSessionTargets();
+        });
+    }
+    if (programTypeInput) {
+        programTypeInput.addEventListener("change", syncSessionCountWarning);
+    }
+    if (difficultyInput) {
+        difficultyInput.addEventListener("change", syncDifficultyHint);
+    }
+    if (templateSelect && templateInitializedInput) {
+        templateSelect.addEventListener("change", function () {
+            templateInitializedInput.value = "";
+        });
+    }
+
+    const athleteClear = document.querySelector("[data-athlete-search-clear]");
+    const athleteReset = document.querySelector("[data-athlete-search-reset]");
+    const athleteStatus = document.querySelector("[data-athlete-search-status]");
+    const athleteSelection = document.querySelector("[data-athlete-selection]");
+    if (athleteSearch && athleteSelect) {
+        const options = Array.from(athleteSelect.options);
+        const athleteOptions = options.filter(function (option) { return option.value; });
+        const normalizeSearch = function (value) {
+            return String(value || "")
+                .replace(/[۰-۹]/g, function (digit) { return String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)); })
+                .replace(/[٠-٩]/g, function (digit) { return String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)); })
+                .replace(/[يى]/g, "ی")
+                .replace(/ك/g, "ک")
+                .trim()
+                .toLocaleLowerCase();
+        };
+        const updateAthleteSelection = function () {
+            const selected = athleteSelect.selectedOptions[0];
+            if (!athleteSelection) return;
+            if (!selected || !selected.value) {
+                athleteSelection.innerHTML = '<span class="automatic-athlete-picker__selected-empty">' + esc(text.noAthlete) + '</span>';
+                return;
+            }
+            const parts = selected.textContent.split("—");
+            const name = esc((parts.shift() || "").trim());
+            const phone = esc(parts.join("—").trim().replace(/\s*·\s*مربی$/, ""));
+            athleteSelection.innerHTML = '<span class="automatic-athlete-picker__selected-mark" aria-hidden="true">✓</span><span><strong>' + name + '</strong><small dir="ltr">' + phone + '</small></span>';
+        };
+        const updateAthleteSearch = function () {
+            const query = normalizeSearch(athleteSearch.value);
+            let visible = 0;
+            options.forEach(function (option) {
+                const isSelected = option.value && option.value === athleteSelect.value;
+                const matches = !query || normalizeSearch(option.textContent).indexOf(query) !== -1;
+                option.hidden = !matches && !isSelected;
+                if (matches && option.value) visible += 1;
+            });
+            if (athleteStatus) {
+                athleteStatus.textContent = query
+                    ? visible + " " + text.athletesFound
+                    : athleteOptions.length + " " + text.athletesAvailable;
+                athleteStatus.classList.toggle("is-empty", Boolean(query && !visible));
+            }
+            if (athleteClear) athleteClear.hidden = !query;
+            if (athleteReset) athleteReset.hidden = !query;
+            athleteSelect.classList.toggle("is-filtered", Boolean(query));
+        };
+        athleteSearch.addEventListener("input", updateAthleteSearch);
+        athleteSelect.addEventListener("change", function () {
+            updateAthleteSelection();
+            updateAthleteSearch();
+            updateAutomaticTitle();
+            updateAthleteProfile(false);
+            syncDifficultyHint();
+            if (adherenceAlert) {
+                const selectedAthleteId = stringId(athleteSelect.value);
+                adherenceAlert.hidden = selectedAthleteId !== stringId(adherenceAlert.dataset.athleteId)
+                    || selectedAthleteId === dismissedAdherenceAthleteId;
+            }
+        });
+        if (athleteClear) athleteClear.addEventListener("click", function () {
+            athleteSearch.value = "";
+            updateAthleteSearch();
+            athleteSearch.focus();
+        });
+        if (athleteReset) athleteReset.addEventListener("click", function () {
+            athleteSearch.value = "";
+            updateAthleteSearch();
+            athleteSelect.focus();
+        });
+        updateAthleteSearch();
+        updateAthleteSelection();
+        updateAutomaticTitle();
+        updateAthleteProfile(true);
+        syncDifficultyHint();
+    }
+    if (!athleteSelect) syncDifficultyHint();
+
+    if (abnormalityInput) {
+        abnormalityInput.addEventListener("change", function () {
+            athleteAbnormalityIds = Array.from(abnormalityInput.selectedOptions).map(function (option) { return option.value; });
+            if (!daysRoot) return;
+            daysRoot.querySelectorAll("[data-exercise-select]").forEach(function (select) {
+                const filter = select.closest("[data-exercise-picker]")?.querySelector("[data-exercise-body-part-filter]");
+                const item = exerciseById(select.value, filter && filter.value);
+                if (item && !isExerciseCompatible(item)) select.value = "";
+                select.dataset.loaded = "false";
+            });
+        });
+    }
+
+    equipmentInputNodes.forEach(function (input) {
+        input.addEventListener("change", function () {
+            athleteEquipmentIds = selectedEquipmentIds();
+            syncEquipmentSelectAll();
+            refreshIncompatibleExercises();
+            collectPreview();
+            updatePreviewSummary();
+        });
+    });
+
+    if (equipmentSelectAll) {
+        equipmentSelectAll.addEventListener("change", function () {
+            equipmentInputNodes.forEach(function (input) {
+                input.checked = equipmentSelectAll.checked;
+            });
+            athleteEquipmentIds = selectedEquipmentIds();
+            syncEquipmentSelectAll();
+            refreshIncompatibleExercises();
+            collectPreview();
+            updatePreviewSummary();
+        });
+    }
+    syncEquipmentSelectAll();
+
+    if (daysRoot) {
+        daysRoot.addEventListener("focusin", function (event) {
+            if (event.target.matches("[data-exercise-select]")) hydrateExerciseSelect(event.target);
+        });
+        daysRoot.addEventListener("change", function (event) {
+            if (event.target.matches('[data-key="training_method"]')) {
+                const itemElement = event.target.closest(".automatic-program-item");
+                applyMethodPrescription(itemElement, event.target.value);
+                refreshMovementRuleHints(itemElement);
+                collectPreview();
+                return;
+            }
+            if (event.target.matches("[data-exercise-body-part-filter]")) {
+                const picker = event.target.closest("[data-exercise-picker]");
+                const select = picker && picker.querySelector("[data-exercise-select]");
+                if (select) {
+                    select.value = "";
+                    select.dataset.loaded = "false";
+                    hydrateExerciseSelect(select);
+                }
+                const itemElement = event.target.closest(".automatic-program-item");
+                if (itemElement && event.target.dataset.key === "exercise_body_part_filter") {
+                    const isCardio = event.target.value === "cardio";
+                    const typeInput = itemElement.querySelector('[data-key="exercise_type"]');
+                    if (typeInput) typeInput.value = isCardio ? "cardio" : "strength";
+                    itemElement.classList.toggle("automatic-program-item--cardio", isCardio);
+                    if (isCardio) {
+                        itemElement.querySelectorAll('[data-key^="superset"], [data-key^="third"]').forEach(function (element) {
+                            element.value = "";
+                        });
+                    }
+                }
+                refreshMovementRuleHints(event.target.closest(".automatic-program-item"));
+                collectPreview();
+                return;
+            }
+            if (event.target.matches("[data-exercise-select]")) {
+                hydrateExerciseSelect(event.target);
+                if (event.target.dataset.key === "exercise") {
+                    const itemElement = event.target.closest(".automatic-program-item");
+                    const reasonInput = itemElement && itemElement.querySelector('[data-key="selection_reason"]');
+                    const scoreInput = itemElement && itemElement.querySelector('[data-key="selection_score"]');
+                    const reasonDisplay = itemElement && itemElement.querySelector("[data-selection-reason-display]");
+                    if (reasonInput) reasonInput.value = "";
+                    if (scoreInput) scoreInput.value = "";
+                    if (reasonDisplay) reasonDisplay.hidden = true;
+                }
+                refreshMovementRuleHints(event.target.closest(".automatic-program-item"));
+                collectPreview();
+            }
+            if (event.target.matches("[data-day-name]")) collectPreview();
+            updatePreviewSummary();
+        });
+        daysRoot.addEventListener("input", function (event) {
+            if (event.target.matches('[data-key="reps"]')) {
+                syncRepetitionBounds(event.target.closest(".automatic-program-item"), event.target.value);
+            }
+            collectPreview();
+        });
+        daysRoot.addEventListener("click", function (event) {
+            const day = event.target.closest(".automatic-day");
+            if (!day) return;
+            const itemToggle = event.target.closest("[data-item-toggle]");
+            if (itemToggle) {
+                const item = itemToggle.closest(".automatic-program-item");
+                setItemCollapsed(item, !item.classList.contains("is-collapsed"));
+                return;
+            }
+            const movementToggle = event.target.closest("[data-movement-toggle]");
+            if (movementToggle) {
+                const movement = movementToggle.closest(".automatic-program-movement");
+                setMovementCollapsed(movement, !movement.classList.contains("is-collapsed"));
+                return;
+            }
+            if (event.target.closest("[data-day-toggle]")) {
+                setDayCollapsed(day, !day.classList.contains("is-collapsed"));
+                return;
+            }
+            if (event.target.closest("[data-day-remove]")) {
+                collectPreview();
+                const index = Number(day.dataset.day);
+                if (preview.days.length > 1) {
+                    preview.days.splice(index, 1);
+                    renderPreview();
+                    collectPreview();
+                }
+                return;
+            }
+            if (event.target.closest("[data-day-add]")) {
+                collectPreview();
+                const index = Number(day.dataset.day);
+                preview.days[index].items.push({
+                    exercise: "",
+                    selection_reason: "",
+                    selection_score: "",
+                    superset_exercise: "",
+                    third_exercise: "",
+                    sets: "",
+                    reps: "",
+                    rest: "",
+                    superset_sets: "",
+                    superset_reps: "",
+                    superset_rest: "",
+                    third_sets: "",
+                    third_reps: "",
+                    third_rest: "",
+                    note: "",
+                });
+                renderPreview();
+                collectPreview();
+                return;
+            }
+            if (event.target.closest("[data-item-remove]")) {
+                collectPreview();
+                const item = event.target.closest(".automatic-program-item");
+                const index = Number(day.dataset.day);
+                const itemIndex = Number(item && item.dataset.item);
+                if (Number.isInteger(itemIndex)) {
+                    preview.days[index].items.splice(itemIndex, 1);
+                    renderPreview();
+                    collectPreview();
+                }
+            }
+        });
+    }
+
+    if (dayPagination) {
+        dayPagination.addEventListener("click", function (event) {
+            const pageButton = event.target.closest("[data-day-page]");
+            const stepButton = event.target.closest("[data-day-page-step]");
+            if (pageButton) {
+                activeDayPage = Number(pageButton.dataset.dayPage);
+            } else if (stepButton) {
+                activeDayPage += Number(stepButton.dataset.dayPageStep);
+            } else {
+                return;
+            }
+            // Keep the JSON payload current while moving between hidden day pages.
+            collectPreview();
+            updateDayPagination();
+            const activeButton = dayPagination.querySelector('[data-day-page="' + activeDayPage + '"]');
+            if (activeButton) activeButton.focus();
+        });
+    }
+
+    if (correctiveRoot) {
+        correctiveRoot.addEventListener("click", function (event) {
+            if (event.target.matches("[data-corrective-add]")) {
+                collectPreview();
+                preview.correctives.push({corrective_exercise: "", phase: "warmup", sets: "", reps: "", note: ""});
+                renderCorrectives();
+                collectPreview();
+                const first = correctiveRoot.querySelector("[data-corrective] select");
+                if (first) first.focus();
+            } else if (event.target.matches("[data-corrective-remove]")) {
+                collectPreview();
+                const row = event.target.closest("[data-corrective]");
+                const index = Number(row && row.dataset.corrective);
+                if (Number.isInteger(index)) {
+                    preview.correctives.splice(index, 1);
+                    renderCorrectives();
+                    collectPreview();
+                }
+            }
+        });
+        correctiveRoot.addEventListener("input", updatePreviewSummary);
+        correctiveRoot.addEventListener("change", updatePreviewSummary);
+    }
+
+    if (previewToggleButton && daysRoot) {
+        previewToggleButton.addEventListener("click", function () {
+            allDaysCollapsed = !allDaysCollapsed;
+            daysRoot.querySelectorAll(".automatic-day").forEach(function (day) {
+                setDayCollapsed(day, allDaysCollapsed);
+            });
+            previewToggleButton.textContent = allDaysCollapsed ? text.expandAll : text.collapseAll;
+        });
+    }
+
+    if (startDateInput) startDateInput.addEventListener("change", updateDateConstraint);
+    if (endDateInput) endDateInput.addEventListener("change", updateDateConstraint);
+    updateDateConstraint();
+
+    if (editor) {
+        editor.addEventListener("submit", function (event) {
+            collectSessionTargets();
+            collectSupplements();
+            const submitter = event.submitter;
+            const action = submitter ? submitter.value : "generate";
+            const sessionError = syncSessionCountWarning();
+            if (sessionError && action !== "notify_adherence") {
+                event.preventDefault();
+                setFormStatus(sessionError);
+                if (sessionsInput) sessionsInput.focus();
+                return;
+            }
+            if (action === "save" && !validateBeforeSave()) {
+                event.preventDefault();
+                return;
+            }
+            collectPreview();
+            /*
+             * Keep the clicked action in the submitted form even when the
+             * submit button is disabled below. Disabled controls are omitted
+             * from the form data set, which would otherwise make the view
+             * fall back to "generate" instead of saving and publishing.
+             */
+            const actionInput = document.createElement("input");
+            actionInput.type = "hidden";
+            actionInput.name = "action";
+            actionInput.value = action;
+            editor.appendChild(actionInput);
+            if (submitter) {
+                submitter.disabled = true;
+                submitter.textContent = submitter.dataset.busyText || text.saving;
+            }
+        });
+    }
+
+    if (goalInput) goalInput.addEventListener("change", syncCardioGoalMode);
+    syncSessionCountWarning();
+    renderSessionTargets();
+    syncCardioGoalMode();
+    renderPreview();
+    renderCorrectives();
+})();
+</script>
+{% endblock %}

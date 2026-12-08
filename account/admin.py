@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.admin import SimpleListFilter
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.forms import ReadOnlyPasswordHashField
 from django.contrib.auth.models import Group
@@ -15,7 +16,11 @@ from django.utils.translation import gettext_lazy as _
 from datetime import timedelta
 
 from account.constants import GLOBAL_NOTIFICATION_CACHE_KEY
-from account.admin_forms import CorrectiveExerciseForm
+from account.admin_forms import (
+    CUISINE_CHOICES,
+    STRUCTURED_EXCLUSION_CHOICES,
+    CorrectiveExerciseForm,
+)
 from account.models import (
     BlockedIP,
     CardioExercise,
@@ -27,7 +32,10 @@ from account.models import (
     CoachApplication,
     CoachRequest,
     CorrectiveExercise,
+    AgeTrainingRule,
+    SomatotypeTrainingRule,
     Exercise,
+    ExerciseMovementFeature,
     ExerciseSuggestion,
     ExerciseBodyPart,
     ExerciseEquipmentType,
@@ -49,6 +57,8 @@ from account.models import (
     WorkoutProgramDay,
     WorkoutProgramExercise,
     WorkoutProgramFeedback,
+    SomatotypeAssessment,
+    NutritionPreferenceProfile,
 )
 from account.otp_security import decrypt_otp_code
 from account.services.notification_service import NotificationService
@@ -605,6 +615,7 @@ class BodyCircumferenceMeasurementAdmin(admin.ModelAdmin):
     list_select_related = ("user",)
     search_fields = ("user__fullname", "user__phone")
     ordering = ("-recorded_at",)
+    readonly_fields = ("trial_number",)
 
     @admin.display(description=_("قد"))
     def height_snapshot(self, obj):
@@ -621,6 +632,7 @@ class CaliperMeasurementAdmin(admin.ModelAdmin):
     list_select_related = ("user",)
     search_fields = ("user__fullname", "user__phone")
     ordering = ("-recorded_at",)
+    readonly_fields = ("trial_number",)
 
 
 @admin.register(ClientMedia)
@@ -976,6 +988,31 @@ class ExerciseAdmin(admin.ModelAdmin):
     list_filter = ("body_part", "movement_type", "difficulty_level", "equipment_type")
     search_fields = ("name", "primary_muscle__name")
     ordering = ("name",)
+    filter_horizontal = ("movement_features",)
+
+
+@admin.register(ExerciseMovementFeature)
+class ExerciseMovementFeatureAdmin(admin.ModelAdmin):
+    list_display = ("name", "name_en", "code", "enforces_repetition_cap", "is_active")
+    list_filter = ("enforces_repetition_cap", "is_active")
+    search_fields = ("name", "name_en", "code")
+    ordering = ("name",)
+
+
+@admin.register(AgeTrainingRule)
+class AgeTrainingRuleAdmin(admin.ModelAdmin):
+    list_display = ("age_group", "age_min", "age_max", "goal", "method", "experience_band", "readiness_band", "rule_version", "is_active")
+    list_filter = ("age_group", "method", "experience_band", "readiness_band", "is_active")
+    search_fields = ("age_group", "goal", "selection_reason", "review_warning")
+    ordering = ("age_min", "age_max", "goal", "method")
+
+
+@admin.register(SomatotypeTrainingRule)
+class SomatotypeTrainingRuleAdmin(admin.ModelAdmin):
+    list_display = ("somatotype", "goal", "method", "experience_band", "rule_version", "is_active")
+    list_filter = ("somatotype", "method", "experience_band", "is_active")
+    search_fields = ("somatotype", "goal", "selection_reason", "review_warning")
+    ordering = ("somatotype", "goal", "method")
 
 
 @admin.register(CorrectiveExercise)
@@ -1028,3 +1065,78 @@ class ExerciseSuggestionAdmin(admin.ModelAdmin):
     search_fields = ("name_fa", "name_en", "requested_by__fullname")
     readonly_fields = ("created_at", "updated_at", "reviewed_at")
     ordering = ("-created_at",)
+
+
+@admin.register(SomatotypeAssessment)
+class SomatotypeAssessmentAdmin(admin.ModelAdmin):
+    list_display = ("user", "measured_on", "status", "endomorphy", "mesomorphy", "ectomorphy", "measurement_source")
+    list_filter = ("status", "measurement_source", "protocol_version", "formula_version")
+    search_fields = ("user__fullname", "user__phone")
+    readonly_fields = ("status", "missing_measurements", "warnings", "endomorphy", "mesomorphy", "ectomorphy", "formula_version", "created_at", "updated_at")
+    ordering = ("-measured_on", "-pk")
+
+
+class NutritionPreferenceArrayFilter(SimpleListFilter):
+    """Filter JSON list fields portably across the project's SQLite/MySQL DBs."""
+
+    field_name = ""
+    options = ()
+
+    def lookups(self, request, model_admin):
+        return self.options
+
+    def queryset(self, request, queryset):
+        selected = self.value()
+        if not selected:
+            return queryset
+        matching_ids = [
+            profile_id
+            for profile_id, values in queryset.values_list("pk", self.field_name)
+            if selected in (values or [])
+        ]
+        return queryset.filter(pk__in=matching_ids)
+
+
+class NutritionStructuredExclusionFilter(NutritionPreferenceArrayFilter):
+    title = _("پرهیز ساختاریافته")
+    parameter_name = "structured_exclusion"
+    field_name = "structured_exclusions"
+    options = STRUCTURED_EXCLUSION_CHOICES
+
+
+class NutritionCuisinePreferenceFilter(NutritionPreferenceArrayFilter):
+    title = _("سلیقهٔ آشپزی")
+    parameter_name = "cuisine_preference"
+    field_name = "cuisine_preferences"
+    options = CUISINE_CHOICES
+
+
+@admin.register(NutritionPreferenceProfile)
+class NutritionPreferenceProfileAdmin(admin.ModelAdmin):
+    list_display = (
+        "user",
+        "goal",
+        "dietary_pattern",
+        "structured_exclusions_display",
+        "cuisine_preferences_display",
+        "updated_at",
+    )
+    list_filter = (
+        "goal",
+        "dietary_pattern",
+        NutritionStructuredExclusionFilter,
+        NutritionCuisinePreferenceFilter,
+    )
+    search_fields = ("user__fullname", "user__phone", "food_preferences", "dietary_exclusions")
+    readonly_fields = ("updated_at",)
+    ordering = ("-updated_at",)
+
+    @admin.display(description=_("پرهیزهای ساختاریافته"), empty_value="—")
+    def structured_exclusions_display(self, obj):
+        labels = dict(STRUCTURED_EXCLUSION_CHOICES)
+        return "، ".join(labels.get(value, value) for value in obj.structured_exclusions_list)
+
+    @admin.display(description=_("سلیقه‌های آشپزی"), empty_value="—")
+    def cuisine_preferences_display(self, obj):
+        labels = dict(CUISINE_CHOICES)
+        return "، ".join(labels.get(value, value) for value in obj.cuisine_preferences_list)

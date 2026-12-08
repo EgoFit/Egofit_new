@@ -1317,6 +1317,19 @@ class ProfileAnalysisService:
         else:
             goal_type = "maintain"
 
+        # Respect the athlete's explicit goal selection when available. The
+        # measurement-derived path remains a suggested default until then.
+        nutrition_preferences = getattr(user, "nutrition_preferences", None)
+        selected_energy_goal = getattr(nutrition_preferences, "energy_goal", "")
+        selected_goal_map = {
+            "loss": "loss",
+            "gain": "gain",
+            "maintain": "maintain",
+        }
+        goal_was_selected = selected_energy_goal in selected_goal_map
+        if goal_was_selected:
+            goal_type = selected_goal_map[selected_energy_goal]
+
         goal_titles = {
             "loss": str(_("کاهش چربی و حفظ تودهٔ بدون چربی")),
             "gain": str(_("افزایش وزن با اولویت تودهٔ بدون چربی")),
@@ -1486,7 +1499,9 @@ class ProfileAnalysisService:
         formula_names = [row["formula_name"] for row in observations if row.get("formula_name")]
         formula_note = formula_names[-1] if formula_names else None
         target_note = str(
-            _("این هدف یک نقطهٔ شروع تخمینی است؛ با ثبت تست‌های بعدی هر ۴ تا ۶ هفته، مسیر و هدف باید بازبینی شود.")
+            _("این هدف بر اساس انتخاب ثبت‌شدهٔ شما و داده‌های موجود برآورد شده است؛ آن را با ثبت تست‌های بعدی هر ۴ تا ۶ هفته بازبینی کنید.")
+            if goal_was_selected
+            else _("این هدف یک پیشنهاد اولیه بر پایهٔ داده‌های موجود است؛ با ثبت تست‌های بعدی هر ۴ تا ۶ هفته، مسیر و هدف باید بازبینی شود.")
         )
         if formula_note:
             target_note = f"{target_note} {str(_('مبنای درصد چربی'))}: {formula_note}."
@@ -1495,6 +1510,7 @@ class ProfileAnalysisService:
             "available": True,
             "goal_type": goal_type,
             "goal_type_label": goal_titles[goal_type],
+            "goal_basis_label": str(_("هدف انتخاب‌شدهٔ ورزشکار") if goal_was_selected else _("پیشنهاد اولیه بر پایهٔ آنالیز")),
             "title": goal_titles[goal_type],
             "description": goal_descriptions[goal_type],
             "timeframe_weeks": timeframe_weeks,

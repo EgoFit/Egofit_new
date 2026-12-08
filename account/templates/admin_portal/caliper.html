@@ -14,7 +14,10 @@
         <h1 class="admin-screen__title">{{ page_title }}</h1>
     </header>
 
-    <p class="admin-screen__note">{% trans 'اندازه‌ها را بر اساس میلی‌متر ثبت کنید.' %}</p>
+    <p class="admin-screen__note">
+        {% trans 'این فیلدها را بر حسب میلی‌متر ثبت کنید. سه‌تیغ خاصره را بدون تأیید محل، سوپرااسپاینال فرض نکنید؛ فیلد پشت ساق نیز محل «پشت ساق میانی» پروتکل را تأیید نمی‌کند.' %}
+        <a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_somatotype' target_user.id %}">{% trans 'فرم اختصاصی Heath–Carter' %}</a>
+    </p>
 
     <form method="post" class="admin-form-grid admin-form-grid--stacked admin-form-grid--cols2">
         {% csrf_token %}
@@ -27,8 +30,7 @@
         {% endif %}
         <div class="field-group admin-form-grid__full"><label for="{{ form.measured_at_jalali.id_for_label }}">{{ form.measured_at_jalali.label }}</label>{{ form.measured_at_jalali }}{{ form.measured_at_jalali.errors }}</div>
         <div class="field-group"><label for="{{ form.measurement_method.id_for_label }}">{{ form.measurement_method.label }}</label>{{ form.measurement_method }}{{ form.measurement_method.errors }}</div>
-        <div class="field-group"><label for="{{ form.protocol_version.id_for_label }}">{{ form.protocol_version.label }}</label>{{ form.protocol_version }}{{ form.protocol_version.errors }}</div>
-        <div class="field-group"><label for="{{ form.trial_number.id_for_label }}">{{ form.trial_number.label }}</label>{{ form.trial_number }}{{ form.trial_number.errors }}</div>
+        <div class="field-group"><label for="{{ form.protocol_version.id_for_label }}">{{ form.protocol_version.label }}</label>{{ form.protocol_version }}{{ form.protocol_version.errors }}{% if form.protocol_version.help_text %}<small>{{ form.protocol_version.help_text }}</small>{% endif %}</div>
         <div class="field-group"><label for="{{ form.chest_armpit_men_mm.id_for_label }}">{{ form.chest_armpit_men_mm.label }}</label>{{ form.chest_armpit_men_mm }}{{ form.chest_armpit_men_mm.errors }}</div>
         <div class="field-group"><label for="{{ form.axilla_mm.id_for_label }}">{{ form.axilla_mm.label }}</label>{{ form.axilla_mm }}{{ form.axilla_mm.errors }}</div>
         <div class="field-group"><label for="{{ form.subscapular_mm.id_for_label }}">{{ form.subscapular_mm.label }}</label>{{ form.subscapular_mm }}{{ form.subscapular_mm.errors }}</div>

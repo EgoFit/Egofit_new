@@ -13,8 +13,11 @@ from django.utils.translation import gettext_lazy as _
 from account.models import (
     BodyCircumferenceMeasurement,
     CaliperMeasurement,
+    CALIPER_PROTOCOL_VERSION,
+    CIRCUMFERENCE_PROTOCOL_VERSION,
     MeasurementMethod,
     MeasurementSource,
+    WeightMeasurementMethod,
 )
 from account.utils import normalize_digits
 
@@ -48,7 +51,7 @@ class MeasurementService:
     @classmethod
     def serialize(cls, record: models.Model) -> dict:
         fields = cls.metric_fields("caliper" if isinstance(record, CaliperMeasurement) else "circumference")
-        return {
+        data = {
             "id": record.pk,
             "measured_at": timezone.localtime(record.measured_at).isoformat(),
             "source": record.measurement_source,
@@ -57,6 +60,9 @@ class MeasurementService:
             "trial_number": record.trial_number,
             "values": {name: str(getattr(record, name)) if getattr(record, name) is not None else None for name in fields},
         }
+        if isinstance(record, BodyCircumferenceMeasurement):
+            data["weight_measurement_method"] = record.weight_measurement_method
+        return data
 
     @staticmethod
     def _parse_measured_at(payload: dict):
@@ -96,6 +102,8 @@ class MeasurementService:
 
         metric_fields = cls.metric_fields(kind)
         allowed_fields = set(metric_fields) | cls.METADATA_FIELDS
+        if kind == "circumference":
+            allowed_fields.add("weight_measurement_method")
         unknown = set(payload) - allowed_fields
         if unknown:
             raise ValidationError({"fields": _("فیلدهای پشتیبانی‌نشده: %(fields)s") % {"fields": ", ".join(sorted(unknown))}})
@@ -127,19 +135,29 @@ class MeasurementService:
         if not 1 <= trial_number <= 99:
             raise ValidationError({"trial_number": _("شماره تکرار باید بین ۱ تا ۹۹ باشد.")})
         protocol_version = str(payload.get("protocol_version") or "").strip()
+        if not protocol_version:
+            protocol_version = (
+                CALIPER_PROTOCOL_VERSION if kind == "caliper" else CIRCUMFERENCE_PROTOCOL_VERSION
+            )
         if len(protocol_version) > 40:
             raise ValidationError({"protocol_version": _("نسخه پروتکل حداکثر ۴۰ نویسه است.")})
 
-        record = model(
-            user=user,
-            measured_at=cls._parse_measured_at(payload),
-            measurement_source=source,
-            measurement_method=method,
-            protocol_version=protocol_version,
-            trial_number=trial_number,
-            measured_by=actor,
-            **values,
-        )
+        measurement_metadata = {
+            "user": user,
+            "measured_at": cls._parse_measured_at(payload),
+            "measurement_source": source,
+            "measurement_method": method,
+            "protocol_version": protocol_version,
+            "trial_number": trial_number,
+            "measured_by": actor,
+        }
+        if kind == "circumference":
+            weight_measurement_method = str(payload.get("weight_measurement_method") or "")
+            if weight_measurement_method and weight_measurement_method not in WeightMeasurementMethod.values:
+                raise ValidationError({"weight_measurement_method": _("روش اندازه‌گیری وزن معتبر نیست.")})
+            measurement_metadata["weight_measurement_method"] = weight_measurement_method
+
+        record = model(**measurement_metadata, **values)
         record.full_clean()
         record.save()
 

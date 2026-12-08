@@ -18,7 +18,15 @@
         {% trans 'مبالغ به تومان هستند و درآمد مربی بر اساس مسئول ثبت‌شدهٔ پرداخت و سهم نویسندهٔ دوره محاسبه می‌شود.' %}
     </p>
 
-    <section class="admin-finance-panel" aria-labelledby="admin-finance-title">
+    <nav class="admin-finance-jump-nav" aria-label="{% trans 'میان‌برهای گزارش مالی' %}">
+        <a href="#admin-finance-title">{% trans 'نمای کلی' %}</a>
+        <a href="#admin-finance-trend-section">{% trans 'روند درآمد' %}</a>
+        <a href="#admin-finance-breakdown">{% trans 'تفکیک درآمد' %}</a>
+        <a href="#admin-finance-coaches-section">{% trans 'درآمد مربیان' %}</a>
+        <a href="#admin-finance-people">{% trans 'آمار کاربران' %}</a>
+    </nav>
+
+    <section class="admin-finance-panel" id="admin-finance-overview" aria-labelledby="admin-finance-title">
         <div class="admin-finance-panel__head">
             <div>
                 <h2 id="admin-finance-title">{% trans 'نمای کلی مالی' %}</h2>
@@ -62,7 +70,7 @@
         </div>
 
         <div class="admin-finance-chart-grid">
-            <article class="admin-finance-chart-card admin-finance-chart-card--wide">
+            <article class="admin-finance-chart-card admin-finance-chart-card--wide" id="admin-finance-trend-section">
                 <div class="admin-finance-chart-card__heading">
                     <div><h3>{% trans 'روند درآمد و تعداد پرداخت‌ها' %}</h3><p>{% trans 'نمایش' %} {{ financial_analytics.filters.granularity_label }} {% trans 'بر اساس تاریخ پرداخت' %}</p></div>
                 </div>
@@ -70,13 +78,13 @@
                     <canvas id="admin-finance-trend" aria-label="{% trans 'نمودار روند درآمد و تعداد پرداخت‌ها' %}" role="img"></canvas>
                 </div>
             </article>
-            <article class="admin-finance-chart-card">
+            <article class="admin-finance-chart-card" id="admin-finance-breakdown">
                 <div class="admin-finance-chart-card__heading"><div><h3>{% trans 'سهم هر بخش از درآمد' %}</h3><p>{% trans 'بر اساس مبلغ پرداخت موفق' %}</p></div></div>
                 <div class="admin-finance-chart-frame admin-finance-chart-frame--donut">
                     <canvas id="admin-finance-categories" aria-label="{% trans 'نمودار سهم درآمد بخش‌ها' %}" role="img"></canvas>
                 </div>
             </article>
-            <article class="admin-finance-chart-card admin-finance-chart-card--wide">
+            <article class="admin-finance-chart-card admin-finance-chart-card--wide" id="admin-finance-coaches-section">
                 <div class="admin-finance-chart-card__heading"><div><h3>{% trans 'مقایسهٔ درآمد مربیان' %}</h3><p>{% trans '۱۰ مربی با بیشترین مبلغ منتسب در بازهٔ انتخابی' %}</p></div></div>
                 <div class="admin-finance-chart-frame admin-finance-chart-frame--coaches">
                     <canvas id="admin-finance-coaches" aria-label="{% trans 'نمودار درآمد مربیان' %}" role="img"></canvas>
@@ -130,7 +138,7 @@
         <p class="admin-finance-footnote">{% trans 'سهم دوره‌ها با توزیع مبلغ واقعی پرداخت‌شده بین نویسندگان دوره‌ها محاسبه شده است. موارد فاقد انتساب مربی در جمع درآمد کل باقی می‌مانند.' %}</p>
     </section>
 
-    <section class="admin-finance-people" aria-labelledby="admin-people-title">
+    <section class="admin-finance-people" id="admin-finance-people" aria-labelledby="admin-people-title">
         <div class="admin-finance-table-card__heading"><div><span class="admin-finance-eyebrow">{% trans 'شاخص‌های تکمیلی' %}</span><h2 id="admin-people-title">{% trans 'آمار کاربران و فعالیت' %}</h2></div></div>
         <section class="admin-stat-grid">
             <article class="admin-stat-card"><span>{% trans 'ورزشکاران' %}</span><strong>{{ total_athletes }}</strong></article>

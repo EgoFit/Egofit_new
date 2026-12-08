@@ -1,0 +1,89 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n %}
+{% load static %}
+
+{% block title %}{% trans 'ارزیابی Heath–Carter' %} | ایگوفیت{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen somatotype-assessment-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <a href="{% url 'register:admin_user_analysis' target_user.id %}" class="admin-back-link" aria-label="{% trans 'بازگشت به آنالیز' %}">→</a>
+        <div>
+            <h1 class="admin-screen__title">{% trans 'ارزیابی Heath–Carter' %}</h1>
+            <p class="admin-screen__lead">{{ target_user.fullname }}</p>
+        </div>
+    </header>
+
+    <article class="admin-panel-card">
+        <p>{% trans 'سه امتیاز جداگانهٔ اندومورفی، مزومورفی و اکتومورفی از یک جلسهٔ اندازه‌گیری استاندارد محاسبه می‌شوند. نتیجه یک توصیف وابسته به زمان است و به‌تنهایی برنامهٔ تمرین یا رژیم غذایی تعیین نمی‌کند.' %}</p>
+        <div class="admin-screen__lead">
+            <strong>{% trans 'محل و روش‌های مورد نیاز' %}</strong>
+            <ul>
+                <li>{% trans 'قد ایستاده با قدسنج؛ وزن با ترازو یا دستگاه آنالیز ترکیب بدن. قد و وزن را با همان واحد نمایش‌داده‌شده در فرم وارد کنید.' %}</li>
+                <li>{% trans 'در سمت راست بدن: پشت بازو، چین عمودی در نیمهٔ پشت بازو؛ زیرکتف، چین مورب رو به پایین و بیرون از زاویهٔ پایینی کتف؛ با کالیپر پوستی (میلی‌متر)' %}</li>
+                <li>{% trans 'در سمت راست: سوپرااسپاینال، ۵ تا ۷ سانتی‌متر بالاتر از خار خاصرهٔ قدامی‌فوقانی روی خط به‌سوی چین زیربغلی قدامی، با چین مورب ۴۵ درجه رو به پایین و داخل؛ پشت ساق میانی، چین عمودی در سطح داخلی ساق و در بیشترین دور ساق. کالیپر پوستی (میلی‌متر)' %}</li>
+                <li>{% trans 'پهنای بین اپی‌کندیل‌های استخوان بازو در حالی که شانه و آرنج ۹۰ درجه خم‌اند؛ پهنای بین اپی‌کندیل‌های ران در حالت نشسته و زانوی ۹۰ درجه خم. هر دو با کولیس پهنای استخوان (سانتی‌متر)' %}</li>
+                <li>{% trans 'در سمت راست: دور بازو با شانه ۹۰ و آرنج ۴۵ درجه خم و بازو منقبض، در بیشترین محیط؛ بیشترین دور ساق در حالت ایستاده. هر دو با متر نواری (سانتی‌متر)' %}</li>
+            </ul>
+            <p>{% trans 'اندازه‌گیر آموزش‌دیده باید محل‌ها را علامت‌گذاری و یک بار دیگر کل توالی را تکرار کند؛ میانگین دو ثبت را وارد کنید. اگر مهارت اندازه‌گیر کمتر است، سه بار بگیرید و میانه را وارد کنید.' %}</p>
+            <p class="somatotype-source-help">{% trans 'برای پرکردن خودکار، تاریخ یک اندازه‌گیری ذخیره‌شده را انتخاب کنید. مقادیر موجود همان تاریخ در فیلدهای متناظر می‌نشینند؛ اگر فقط یکی از فرم‌ها در آن تاریخ داده داشته باشد، بقیه را کامل کنید. سه‌تیغ خاصرهٔ فرم قدیمی طبق نگاشت درخواستی به چین پوستی سوپرااسپاینال متصل است.' %}</p>
+        </div>
+        {% if instance %}<form method="post" class="admin-form-grid admin-form-grid--stacked admin-form-grid--cols2 somatotype-assessment-form" data-somatotype-form data-autofill-on-load="{{ auto_fill_on_load|yesno:'true,false' }}">
+            {% csrf_token %}
+            {{ form.protocol_version }}
+            {% if form.non_field_errors %}<div class="admin-form-errors admin-form-grid__full">{{ form.non_field_errors }}</div>{% endif %}
+            {% for field in form %}
+                {% if not field.is_hidden %}
+                    <div class="field-group {% if field.name == 'protocol_confirmed' %}admin-checkbox-field{% endif %} {% if field.name == 'protocol_confirmed' %}admin-form-grid__full{% endif %}" data-somatotype-field="{{ field.name }}">
+                        <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                        {{ field }}
+                        {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
+                        <small class="somatotype-source-indicator" data-source-indicator hidden></small>
+                        {{ field.errors }}
+                    </div>
+                {% endif %}
+            {% endfor %}
+            <div class="admin-form-actions admin-form-grid__full">
+                <button type="submit" class="admin-primary-btn">{% if instance %}{% trans 'به‌روزرسانی ارزیابی' %}{% else %}{% trans 'ذخیرهٔ ارزیابی' %}{% endif %}</button>
+                <a class="admin-secondary-btn" href="{% url 'register:admin_user_analysis' target_user.id %}">{% trans 'بازگشت به آنالیز' %}</a>
+            </div>
+        </form>
+        {{ measurement_prefill_data|json_script:'somatotype-measurement-prefill' }}
+        {% else %}<aside class="admin-user-intake__history-notice"><p>{% trans 'افزودن ارزیابی در روند یکپارچهٔ ثبت اطلاعات انجام می‌شود.' %}</p><a class="admin-primary-btn admin-primary-btn--small" href="{% url 'register:admin_user_hub' target_user.id %}?intake_step=3#admin-user-intake">{% trans 'رفتن به مرحله سوماتوتیپ' %}</a></aside>{% endif %}
+    </article>
+
+    <article class="admin-panel-card">
+        <h2 class="admin-panel-card__title">{% trans 'تاریخچهٔ ارزیابی‌ها' %}</h2>
+        <div class="admin-result-list admin-result-list--grid">
+            {% for assessment in assessments %}
+                <section class="admin-result-card">
+                    <strong>{{ assessment.measured_on|date:'Y/m/d' }}</strong>
+                    <span>{{ assessment.get_status_display }} · {{ assessment.get_measurement_source_display }} · {{ assessment.formula_version }}</span>
+                    <span>{% trans 'روش‌ها' %}: {{ assessment.get_stature_method_display }} · {{ assessment.get_weight_method_display }} · {{ assessment.get_tape_method_display }} · {{ assessment.get_skinfold_method_display }} · {{ assessment.get_breadth_method_display }}</span>
+                    {% if assessment.is_complete %}
+                        <div class="analysis-somatotype somatotype-history-summary">
+                            <div class="analysis-result-grid">
+                                <article class="analysis-result-tile analysis-result-tile--endomorphy"><span class="analysis-result-tile__label">{% trans 'اندومورفی' %}</span><strong class="analysis-result-tile__value">{{ assessment.endomorphy }}</strong></article>
+                                <article class="analysis-result-tile analysis-result-tile--mesomorphy"><span class="analysis-result-tile__label">{% trans 'مزومورفی' %}</span><strong class="analysis-result-tile__value">{{ assessment.mesomorphy }}</strong></article>
+                                <article class="analysis-result-tile analysis-result-tile--ectomorphy"><span class="analysis-result-tile__label">{% trans 'اکتومورفی' %}</span><strong class="analysis-result-tile__value">{{ assessment.ectomorphy }}</strong></article>
+                            </div>
+                        </div>
+                    {% else %}
+                        <p>{% trans 'امتیاز محاسبه نشده است.' %}</p>
+                        {% if assessment.missing_measurement_labels %}<p>{% trans 'اندازه‌های لازم:' %} {{ assessment.missing_measurement_labels|join:'، ' }}</p>{% endif %}
+                    {% endif %}
+                    {% if assessment.warnings %}<p>{% for warning in assessment.warnings %}{{ warning.message }}{% if not forloop.last %}؛ {% endif %}{% endfor %}</p>{% endif %}
+                    <a href="{% url 'register:admin_somatotype_edit' target_user.id assessment.pk %}">{% trans 'ویرایش ارزیابی' %}</a>
+                </section>
+            {% empty %}
+                <p class="admin-empty admin-empty--center">{% trans 'هنوز ارزیابی‌ای ثبت نشده است.' %}</p>
+            {% endfor %}
+        </div>
+    </article>
+</section>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="{% static 'js/somatotype-assessment.js' %}" defer></script>
+{% endblock %}

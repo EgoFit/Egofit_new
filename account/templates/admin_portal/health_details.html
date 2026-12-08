@@ -13,7 +13,7 @@
     </header>
     <p class="admin-screen__lead">{{ target_user.fullname }} — {% trans 'ثبت سوابق سلامت و پیگیری روحیات روزانه' %}</p>
 
-    <section class="admin-form-panel">
+    {% if is_edit %}<section class="admin-form-panel">
         <div class="admin-program-card__head">
             <div>
                 <h2>{% if is_edit %}{% trans 'ویرایش سابقه سلامت' %}{% else %}{% trans 'افزودن سابقه سلامت' %}{% endif %}</h2>
@@ -52,7 +52,12 @@
             {% endfor %}
             <button type="submit" class="admin-primary-btn">{% if is_edit %}{% trans 'به‌روزرسانی سابقه' %}{% else %}{% trans 'ثبت سابقه' %}{% endif %}</button>
         </form>
-    </section>
+    </section>{% else %}
+        <aside class="admin-form-panel admin-health-intake-link" role="note">
+            <strong>{% trans 'فرم افزودن سابقه سلامت در روند ثبت اطلاعات قرار دارد.' %}</strong>
+            <a class="admin-primary-btn admin-primary-btn--small" href="{% url 'register:admin_user_hub' target_user.id %}?intake_step=5#admin-user-intake">{% trans 'افزودن سابقه سلامت' %}</a>
+        </aside>
+    {% endif %}
 
     <section class="admin-form-panel">
         <div class="admin-program-card__head"><div><h2>{% trans 'سوابق ثبت‌شده سلامت' %}</h2><p>{% trans 'اطلاعات قابل ویرایش و حذف هستند.' %}</p></div></div>
@@ -69,6 +74,14 @@
                         {% endif %}
                         <small>{% if record.body_region %}{{ record.get_body_region_display }}{% if record.affected_side %} · {{ record.get_affected_side_display }}{% endif %}{% endif %}{% if record.severity is not None %} · {% trans 'شدت' %}: {{ record.severity }}/10{% endif %}{% if record.status %} · {{ record.get_status_display }}{% endif %}{% if record.onset_date %} · {% trans 'شروع' %}: {{ record.onset_date|to_jalali }}{% endif %}{% if record.resolved_date %} · {% trans 'برطرف‌شدن' %}: {{ record.resolved_date|to_jalali }}{% endif %}</small>
                         {% if record.training_restriction %}<p><strong>{% trans 'محدودیت تمرینی' %}:</strong> {{ record.training_restriction_notes }}</p>{% endif %}
+                        {% for recording in record.audio_recordings.all %}
+                            <div class="admin-health-record__audio">
+                                <span>{% trans 'توضیح صوتی' %} · {{ recording.created_at|date:'Y/m/d H:i' }}</span>
+                                <audio controls preload="none" aria-label="{% trans 'پخش توضیح صوتی سابقه سلامت' %}">
+                                    <source src="{% url 'register:admin_health_audio' target_user.id recording.pk %}" type="{{ recording.content_type|default:'audio/webm' }}">
+                                </audio>
+                            </div>
+                        {% endfor %}
                     </div>
                     <div class="admin-result-card__actions">
                         <a href="{% url 'register:admin_health_edit' target_user.id record.pk %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'ویرایش' %}</a>

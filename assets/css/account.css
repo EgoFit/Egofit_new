@@ -2393,6 +2393,14 @@
     gap: 14px;
 }
 
+.profile-composition__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
 .profile-composition__eyebrow {
     display: block;
     margin-bottom: 4px;
@@ -2432,7 +2440,7 @@
 
 .profile-composition__grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
     gap: 14px;
 }
 
@@ -3274,6 +3282,25 @@
 }
 
 .workout-program-card__extra p {
+    margin: 4px 0 0;
+}
+
+.workout-program-supplements h3 {
+    margin: 0;
+}
+
+.workout-program-supplement {
+    padding: 12px 14px;
+    border: 1px solid var(--account-border, rgba(229, 231, 235, 0.95));
+    border-radius: 12px;
+    background: var(--account-surface, #fff);
+}
+
+.workout-program-supplement h4 {
+    margin: 0 0 6px;
+}
+
+.workout-program-supplement p {
     margin: 4px 0 0;
 }
 
@@ -5523,4 +5550,222 @@
 .dark .account-app .workout-program-screen .workout-performance-form input[type="number"]:hover,
 .dark .account-app .workout-program-screen .workout-performance-form input[type="number"]:focus {
     border: 1px solid #fff;
+}
+
+.workout-session-timer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    margin: 18px 0;
+    padding: 20px 22px;
+    border: 1px solid rgba(99, 102, 241, 0.18);
+    border-radius: 22px;
+    background: radial-gradient(circle at 10% 0%, rgba(129, 140, 248, 0.17), transparent 42%),
+        linear-gradient(120deg, #f8fafc, #eef2ff 65%, #f5f3ff);
+    box-shadow: 0 14px 35px rgba(30, 41, 59, 0.08);
+}
+
+.workout-session-timer__display {
+    display: grid;
+    gap: 3px;
+}
+
+.workout-session-timer__display > span {
+    color: #475569;
+    font-size: 0.85rem;
+    font-weight: 700;
+}
+
+.workout-session-timer__display output {
+    color: #312e81;
+    font-size: clamp(2rem, 5vw, 2.8rem);
+    font-variant-numeric: tabular-nums;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    line-height: 1.15;
+}
+
+.workout-session-timer__display small {
+    color: #64748b;
+}
+
+.workout-session-timer__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+}
+
+.workout-session-timer__actions button {
+    min-width: 92px;
+    padding: 10px 16px;
+    border: 1px solid rgba(79, 70, 229, 0.2);
+    border-radius: 12px;
+    background: #fff;
+    color: #3730a3;
+    font: inherit;
+    font-weight: 750;
+    cursor: pointer;
+}
+
+.workout-session-timer__actions button:first-child:not(:disabled) {
+    border-color: transparent;
+    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    color: #fff;
+}
+
+.workout-session-timer__actions button:last-child:not(:disabled) {
+    border-color: transparent;
+    background: linear-gradient(135deg, #0f766e, #059669);
+    color: #fff;
+}
+
+.workout-session-timer__actions button:disabled {
+    opacity: 0.48;
+    cursor: not-allowed;
+}
+
+.workout-session-notes {
+    display: grid;
+    gap: 7px;
+    padding: 16px;
+    border: 1px solid rgba(14, 116, 144, 0.22);
+    border-radius: 16px;
+    background: #f0fdfa;
+}
+
+.workout-session-notes > span,
+.workout-session-previous-note > strong {
+    color: #0f4c5c;
+    font-weight: 800;
+}
+
+.workout-session-notes > small {
+    color: #46636b;
+    line-height: 1.8;
+}
+
+.workout-session-notes textarea {
+    min-height: 112px;
+    padding: 12px 14px;
+    border: 1px solid #99c9c9;
+    border-radius: 12px;
+    background: #fff;
+    color: #0f172a;
+    font: inherit;
+    line-height: 1.8;
+    resize: vertical;
+}
+
+.workout-session-previous-note {
+    margin: 0 0 14px;
+    padding: 14px 16px;
+    border-inline-start: 4px solid #0e7490;
+    border-radius: 12px;
+    background: #ecfeff;
+}
+
+.workout-session-previous-note p {
+    margin: 6px 0 2px;
+    color: #334155;
+    line-height: 1.8;
+}
+
+.workout-session-previous-note small {
+    color: #64748b;
+}
+
+.workout-offline-queue:not(:empty) {
+    display: grid;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.workout-offline-support {
+    margin: 10px 0 16px;
+    padding: 10px 13px;
+    border: 1px solid #bae6fd;
+    border-radius: 11px;
+    background: #f0f9ff;
+    color: #075985;
+    font-size: 0.88rem;
+}
+
+.workout-offline-support:empty {
+    display: none;
+}
+
+.workout-offline-support.is-unavailable {
+    border-color: #fed7aa;
+    background: #fff7ed;
+    color: #9a3412;
+}
+
+.workout-offline-queue__item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 9px;
+    padding: 11px 13px;
+    border: 1px solid #bfdbfe;
+    border-radius: 12px;
+    background: #eff6ff;
+    color: #1e3a8a;
+}
+
+.workout-offline-queue__item.is-error {
+    border-color: #fca5a5;
+    background: #fff1f2;
+    color: #9f1239;
+}
+
+.workout-offline-queue__item button {
+    padding: 7px 10px;
+    border: 1px solid currentColor;
+    border-radius: 9px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.dark .workout-session-timer {
+    border-color: rgba(129, 140, 248, 0.35);
+    background: radial-gradient(circle at 10% 0%, rgba(129, 140, 248, 0.18), transparent 42%),
+        linear-gradient(120deg, #111827, #1e1b4b 65%, #312e4b);
+}
+
+.dark .workout-session-timer__display > span,
+.dark .workout-session-timer__display small {
+    color: #cbd5e1;
+}
+
+.dark .workout-session-timer__display output {
+    color: #c7d2fe;
+}
+
+.dark .workout-session-timer__actions button:not(:disabled) {
+    background-color: #1e293b;
+    color: #e0e7ff;
+}
+
+.dark .workout-session-notes,
+.dark .workout-session-previous-note {
+    border-color: #155e75;
+    background: #102a31;
+}
+
+.dark .workout-session-notes > span,
+.dark .workout-session-notes > small,
+.dark .workout-session-previous-note > strong,
+.dark .workout-session-previous-note p,
+.dark .workout-session-previous-note small {
+    color: #cbd5e1;
+}
+
+.dark .workout-session-notes textarea {
+    border-color: #475569;
+    background: #0f172a;
+    color: #f8fafc;
 }

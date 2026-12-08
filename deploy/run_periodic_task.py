@@ -33,6 +33,7 @@ TASK_MODULES = {
     "account.cleanup_expired_otps": "account.tasks.otp_tasks",
     "account.send_due_mood_reminders": "account.tasks.mood_reminder_tasks",
     "account.scan_athlete_health_trends": "account.tasks.health_alert_tasks",
+    "account.sync_informed_sport_registry": "account.tasks.supplement_registry_tasks",
 }
 
 

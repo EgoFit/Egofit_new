@@ -13,9 +13,9 @@
 
 {% block extra_css %}
     <link rel="stylesheet" href="{% static 'css/account.css' %}">
-    {% if is_coach_only %}<link rel="stylesheet" href="{% static 'css/admin-portal.css' %}">{% endif %}
     <link rel="stylesheet" href="{% static 'css/dashboard-polish.css' %}">
     <link rel="stylesheet" href="{% static 'css/account-mobile.css' %}">
+    <link rel="stylesheet" href="{% static 'css/nutrition.css' %}">
 {% endblock %}
 
 {% block content %}
@@ -54,14 +54,10 @@
         </header>
     {% endif %}
 
-    <div class="account-app__layout{% if is_coach_only %} account-app__layout--coach{% endif %} {% if hide_account_chrome %}account-app__layout--compact{% endif %}">
+    <div class="account-app__layout {% if hide_account_chrome %}account-app__layout--compact{% endif %}">
         {% if not hide_account_chrome %}
-            <aside class="{% if is_coach_only %}admin-app__sidebar{% else %}account-app__sidebar{% endif %}">
-                {% if is_coach_only %}
-                    {% include 'admin_portal/includes/sidebar_nav.html' with active_section=active_section|default:'coach_dashboard' %}
-                {% else %}
-                    {% include 'includes/account_sidebar.html' with active_section=active_section|default:'dashboard' %}
-                {% endif %}
+            <aside class="account-app__sidebar">
+                {% include 'includes/account_sidebar.html' with active_section=active_section|default:'dashboard' %}
             </aside>
         {% endif %}
 
@@ -81,11 +77,7 @@
     </div>
 
     {% if not hide_account_chrome %}
-        {% if is_coach_only %}
-            {% include 'admin_portal/includes/bottom_nav.html' with active_section=active_section|default:'coach_dashboard' %}
-        {% else %}
-            {% include 'includes/account_bottom_nav.html' with active_section=active_section|default:'dashboard' %}
-        {% endif %}
+        {% include 'includes/account_bottom_nav.html' with active_section=active_section|default:'dashboard' %}
     {% endif %}
 </main>
 {% endblock %}

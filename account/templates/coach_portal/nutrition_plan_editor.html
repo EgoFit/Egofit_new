@@ -1,0 +1,274 @@
+{% extends 'coach_portal/_shell.html' %}
+{% load i18n %}
+{% load static %}
+
+{% block title %}{% blocktrans with name=target_user.fullname %}برنامه تغذیه {{ name }} | ایگوفیت{% endblocktrans %}{% endblock %}
+
+{% block coach_content %}
+<section class="nutrition-plan-editor" data-nutrition-plan-editor>
+    <header class="nutrition-plan-editor__header">
+        <a href="{% url 'register:coach_athlete_hub' target_user.id %}" class="admin-back-link" aria-label="{% trans 'بازگشت' %}">→</a>
+        <div>
+            <span class="nutrition-kicker">{% trans 'برنامه اختصاصی' %}</span>
+            <h1>{% trans 'برنامه تغذیه دستی' %}</h1>
+            <p>{{ target_user.fullname }}</p>
+        </div>
+        <div class="nutrition-plan-editor__targets">
+            <span>{% trans 'کالری هدف' %}: <strong>{{ targets.calories_kcal|default:'—' }}</strong></span>
+            <span>{% trans 'پروتئین هدف' %}: <strong>{% if targets.protein_min_g %}{{ targets.protein_min_g }}–{{ targets.protein_max_g }}{% else %}—{% endif %}</strong></span>
+            {% if targets.calories_basis %}<small>{{ targets.calories_basis }}</small>{% endif %}
+        </div>
+    </header>
+
+    {% if published_plan %}
+        <p class="nutrition-plan-editor__published">
+            {% trans 'برنامه منتشرشده فعلی' %}: <strong>{{ published_plan.title }}</strong>
+            {% if published_plan.ketogenic_protocol %} · {{ published_plan.get_ketogenic_protocol_display }}{% endif %}
+            {% if published_plan.fasting_protocol %} · {{ published_plan.get_fasting_protocol_display }} ({{ published_plan.eating_window_start|time:'H:i' }}–{{ published_plan.eating_window_end|time:'H:i' }}){% endif %}
+            {% if published_plan.published_at %}<small>({{ published_plan.published_at|date:'Y/m/d H:i' }})</small>{% endif %}
+        </p>
+    {% endif %}
+
+    {% if athlete_fasting_preference %}
+        <p class="nutrition-plan-picker__note" data-athlete-fasting-preference>
+            <strong>{% trans 'ترجیح ثبت‌شدهٔ ورزشکار' %}:</strong>
+            {{ athlete_fasting_preference.protocol_label }}
+            {% if athlete_fasting_preference.window_start and athlete_fasting_preference.window_end %}
+                · <span dir="ltr">{{ athlete_fasting_preference.window_start }}–{{ athlete_fasting_preference.window_end }}</span>
+            {% endif %}
+            {% trans 'این ترجیح به‌تنهایی تأیید مربی محسوب نمی‌شود؛ برنامهٔ منتشرشده، در صورت وجود، زمان‌بندی اجرایی است.' %}
+        </p>
+    {% endif %}
+
+    <form method="post" class="nutrition-plan-form" data-plan-form>
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save" data-plan-action>
+        <section class="nutrition-card">
+            <div class="nutrition-grid-2">
+                <div class="field-group">
+                    <label for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
+                    {{ form.title }}{{ form.title.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.ketogenic_protocol.id_for_label }}">{{ form.ketogenic_protocol.label }}</label>
+                    {{ form.ketogenic_protocol }}{{ form.ketogenic_protocol.errors }}
+                    <small>{% trans 'این انتخاب پروتکل مربی است؛ هدف ماکرو یا دوز مکمل به‌طور خودکار تولید نمی‌شود.' %}</small>
+                </div>
+            </div>
+            <div class="nutrition-grid-3">
+                <div class="field-group">
+                    <label for="{{ form.fasting_protocol.id_for_label }}">{{ form.fasting_protocol.label }}</label>
+                    {{ form.fasting_protocol }}{{ form.fasting_protocol.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.eating_window_start.id_for_label }}">{{ form.eating_window_start.label }}</label>
+                    {{ form.eating_window_start }}{{ form.eating_window_start.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.eating_window_end.id_for_label }}">{{ form.eating_window_end.label }}</label>
+                    {{ form.eating_window_end }}{{ form.eating_window_end.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.workout_time.id_for_label }}">{{ form.workout_time.label }}</label>
+                    {{ form.workout_time }}{{ form.workout_time.errors }}
+                </div>
+            </div>
+            <p class="nutrition-plan-picker__note">{% trans 'با انتخاب فستینگ، پنجرهٔ تأییدشده را ثبت کنید و برای هر وعده ساعت بگذارید. زمان وعده‌ها باید داخل پنجره باشد. مکمل‌ها به‌صورت خودکار برای ساعات فست پیشنهاد نمی‌شوند.' %}</p>
+            <div class="nutrition-grid-2">
+                <div class="nutrition-grid-2">
+                    <div class="field-group">
+                        <label for="{{ form.valid_from.id_for_label }}">{{ form.valid_from.label }}</label>
+                        {{ form.valid_from }}{{ form.valid_from.errors }}
+                    </div>
+                    <div class="field-group">
+                        <label for="{{ form.valid_to.id_for_label }}">{{ form.valid_to.label }}</label>
+                        {{ form.valid_to }}{{ form.valid_to.errors }}
+                    </div>
+                </div>
+            </div>
+            <div class="nutrition-grid-2">
+                <div class="field-group">
+                    <label for="{{ form.athlete_note.id_for_label }}">{{ form.athlete_note.label }}</label>
+                    {{ form.athlete_note }}{{ form.athlete_note.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.internal_note.id_for_label }}">{{ form.internal_note.label }}</label>
+                    {{ form.internal_note }}{{ form.internal_note.errors }}
+                </div>
+            </div>
+        </section>
+
+        <section class="nutrition-card">
+            <header class="nutrition-card__head">
+                <span class="nutrition-card__step">＋</span>
+                <div><h2>{% trans 'ردیف‌های غذایی' %}</h2><p>{% trans 'از کتابخانه اضافه کنید یا دستی وارد کنید.' %}</p></div>
+            </header>
+            <div class="nutrition-plan-picker">
+                {% if library_foods_are_pattern_filtered %}<p class="nutrition-plan-picker__note">{% trans 'فهرست غذا فقط موارد فعال، بازبینی‌شده و سازگار با الگوی غذایی ورزشکار را نشان می‌دهد.' %}</p>{% endif %}
+                <select data-food-picker aria-label="{% trans 'انتخاب از کتابخانه' %}">
+                    <option value="">{% trans 'انتخاب غذا از کتابخانه…' %}</option>
+                    {% for food in library_foods %}
+                        <option value="{{ food.pk }}"
+                                data-name="{{ food.name }}"
+                                data-amount="{{ food.serving_description }}"
+                                data-calories="{{ food.calories_kcal }}"
+                                data-protein="{{ food.protein_g }}"
+                                data-carbs="{{ food.carbs_g }}"
+                                data-fiber="{{ food.fiber_g }}"
+                                data-sugar-alcohols="{{ food.sugar_alcohols_g|default_if_none:'' }}"
+                                data-fat="{{ food.fat_g }}"
+                                data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% else %}lunch{% endif %}">
+                            {{ food.name }}{% if food.serving_description %} — {{ food.serving_description }}{% endif %}
+                        </option>
+                    {% endfor %}
+                </select>
+                <button type="button" class="nutrition-btn nutrition-btn--ghost" data-add-from-library>{% trans 'افزودن از کتابخانه' %}</button>
+                <button type="button" class="nutrition-btn nutrition-btn--ghost" data-add-row>{% trans 'ردیف خالی' %}</button>
+            </div>
+            {% if vegan_example_foods %}
+            <div class="nutrition-plan-vegan-starter">
+                <h3>{% trans 'مواد نمونهٔ وگان برای مربی' %}</h3>
+                <p>{% trans 'انتخاب چندگانه، ردیف‌های اولیه را از غذاهای فعال و بازبینی‌شدهٔ کتابخانه می‌سازد. این مجموعه برنامهٔ کامل یا تجویز غذایی نیست؛ مقدارها، زمان وعده و جمع درشت‌مغذی‌ها را پیش از انتشار بازبینی کنید.' %}</p>
+                <div class="nutrition-plan-picker">
+                    <select data-vegan-food-picker multiple size="5" aria-label="{% trans 'انتخاب مواد وگان برای پیش‌نویس' %}">
+                        {% for food in vegan_example_foods %}
+                            <option value="{{ food.pk }}" data-name="{{ food.name }}" data-amount="{{ food.serving_description }}" data-calories="{{ food.calories_kcal }}" data-protein="{{ food.protein_g }}" data-carbs="{{ food.carbs_g }}" data-fiber="{{ food.fiber_g }}" data-sugar-alcohols="{{ food.sugar_alcohols_g|default_if_none:'' }}" data-fat="{{ food.fat_g }}" data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% else %}lunch{% endif %}">{{ food.name }}{% if food.serving_description %} — {{ food.serving_description }}{% endif %}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="button" class="nutrition-btn nutrition-btn--ghost" data-add-vegan-foods>{% trans 'افزودن موارد انتخاب‌شده' %}</button>
+                </div>
+            </div>
+            {% endif %}
+            {% if mediterranean_example_foods %}
+            <div class="nutrition-plan-vegan-starter nutrition-plan-mediterranean-starter" data-mediterranean-starter>
+                <h3>{% trans 'مواد نمونهٔ مدیترانه‌ای برای مربی' %}</h3>
+                <p>{% trans 'این فهرست از غذاهای فعال و بازبینی‌شدهٔ کتابخانه ساخته می‌شود و فقط پیش‌نویس اولیه است؛ مقدار، زمان وعده و جمع درشت‌مغذی‌ها را پیش از انتشار بررسی کنید.' %}</p>
+                <label class="sr-only" for="mediterranean-food-picker">{% trans 'انتخاب مواد مدیترانه‌ای برای پیش‌نویس' %}</label>
+                <div class="nutrition-plan-picker">
+                    <select id="mediterranean-food-picker" data-mediterranean-food-picker multiple size="5">
+                        {% for food in mediterranean_example_foods %}
+                            <option value="{{ food.pk }}" data-name="{{ food.name }}" data-amount="{{ food.serving_description }}" data-calories="{{ food.calories_kcal }}" data-protein="{{ food.protein_g }}" data-carbs="{{ food.carbs_g }}" data-fiber="{{ food.fiber_g }}" data-sugar-alcohols="{{ food.sugar_alcohols_g|default_if_none:'' }}" data-fat="{{ food.fat_g }}" data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% else %}lunch{% endif %}">{{ food.name }}{% if food.serving_description %} — {{ food.serving_description }}{% endif %}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="button" class="nutrition-btn nutrition-btn--ghost" data-add-mediterranean-foods>{% trans 'افزودن موارد انتخاب‌شده' %}</button>
+                </div>
+            </div>
+            {% endif %}
+
+            <div class="nutrition-plan-table-wrap">
+                <table class="nutrition-plan-table">
+                    <thead>
+                        <tr>
+                            <th>{% trans 'غذا' %}</th>
+                            <th>{% trans 'مقدار' %}</th>
+                            <th>{% trans 'وعده' %}</th>
+                            <th>{% trans 'ساعت' %}</th>
+                            <th>{% trans 'کالری' %}</th>
+                            <th>{% trans 'پروتئین' %}</th>
+                            <th>{% trans 'کربو' %}</th>
+                            <th>{% trans 'فیبر' %}</th>
+                            <th>{% trans 'الکل قندی' %}</th>
+                            <th>{% trans 'کربوهیدرات خالص' %}</th>
+                            <th>{% trans 'چربی' %}</th>
+                            <th>{% trans 'یادداشت' %}</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody data-plan-rows>
+                        {% for item in items %}
+                        <tr class="nutrition-plan-row">
+                            <td>
+                                <input type="hidden" name="item_food_id" value="{{ item.food_id|default:'' }}">
+                                <input type="text" name="item_name" value="{{ item.name_snapshot }}" required>
+                            </td>
+                            <td><input type="text" name="item_amount" value="{{ item.amount_text }}"></td>
+                            <td>
+                                <select name="item_meal">
+                                    {% for value, label in meal_choices %}
+                                        <option value="{{ value }}" {% if item.meal == value %}selected{% endif %}>{{ label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </td>
+                            <td><input type="time" name="item_meal_time" value="{% if item.meal_time %}{{ item.meal_time|time:'H:i' }}{% endif %}" dir="ltr"></td>
+                            <td><input type="number" name="item_calories" step="0.1" min="0" value="{{ item.calories_kcal }}" data-macro="calories"></td>
+                            <td><input type="number" name="item_protein" step="0.1" min="0" value="{{ item.protein_g }}" data-macro="protein"></td>
+                            <td><input type="number" name="item_carbs" step="0.1" min="0" value="{{ item.carbs_g }}" data-macro="carbs"></td>
+                            <td><input type="number" name="item_fiber" step="0.1" min="0" value="{{ item.fiber_g|default_if_none:'' }}" data-macro="fiber"></td>
+                            <td><input type="number" name="item_sugar_alcohols" step="0.01" min="0" value="{{ item.sugar_alcohols_g|default_if_none:'' }}" data-macro="sugar-alcohols"></td>
+                            <td data-row-net-carbs>—</td>
+                            <td><input type="number" name="item_fat" step="0.1" min="0" value="{{ item.fat_g }}" data-macro="fat"></td>
+                            <td><input type="text" name="item_note" value="{{ item.note }}"></td>
+                            <td><button type="button" class="nutrition-row-remove" data-remove-row aria-label="{% trans 'حذف' %}">×</button></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            <th colspan="4">{% trans 'جمع کل' %}</th>
+                            <th data-total-calories>0</th>
+                            <th data-total-protein>0</th>
+                            <th data-total-carbs>0</th>
+                            <th data-total-fiber>—</th>
+                            <th data-total-sugar-alcohols>—</th>
+                            <th data-total-net-carbs>—</th>
+                            <th data-total-fat>0</th>
+                            <th colspan="2"></th>
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            <p class="nutrition-plan-compare" data-plan-compare data-target-calories="{{ targets.calories_kcal|default:'' }}" data-match-label="{% trans 'مطابق کالری هدف' %}"></p>
+        </section>
+
+        <div class="nutrition-savebar">
+            <span class="nutrition-savebar__status">
+                {% if draft %}{% trans 'پیش‌نویس' %}: {{ draft.updated_at|date:'Y/m/d H:i' }}{% else %}{% trans 'پیش‌نویس جدید' %}{% endif %}
+            </span>
+            <div class="nutrition-savebar__actions">
+                <button type="submit" class="nutrition-btn nutrition-btn--ghost" data-action="save">{% trans 'ذخیرهٔ پیش‌نویس' %}</button>
+                <button type="submit" class="nutrition-btn nutrition-btn--primary" data-action="publish">{% trans 'انتشار برای ورزشکار' %}</button>
+                {% if published_plan %}
+                    <button type="submit" class="nutrition-btn nutrition-btn--danger" data-action="archive">{% trans 'بایگانی برنامه منتشرشده' %}</button>
+                {% endif %}
+            </div>
+        </div>
+    </form>
+
+    {% if published_plan and published_plan.internal_note %}
+        <details class="nutrition-plan-internal">
+            <summary>{% trans 'یادداشت داخلی برنامه منتشرشده (فقط مربی/ادمین)' %}</summary>
+            <p>{{ published_plan.internal_note|linebreaksbr }}</p>
+        </details>
+    {% endif %}
+</section>
+
+<template data-plan-row-template>
+    <tr class="nutrition-plan-row">
+        <td>
+            <input type="hidden" name="item_food_id" value="">
+            <input type="text" name="item_name" value="" required>
+        </td>
+        <td><input type="text" name="item_amount" value=""></td>
+        <td>
+            <select name="item_meal">
+                {% for value, label in meal_choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+        </td>
+        <td><input type="time" name="item_meal_time" value="" dir="ltr"></td>
+        <td><input type="number" name="item_calories" step="0.1" min="0" value="0" data-macro="calories"></td>
+        <td><input type="number" name="item_protein" step="0.1" min="0" value="0" data-macro="protein"></td>
+        <td><input type="number" name="item_carbs" step="0.1" min="0" value="0" data-macro="carbs"></td>
+        <td><input type="number" name="item_fiber" step="0.1" min="0" value="" data-macro="fiber"></td>
+        <td><input type="number" name="item_sugar_alcohols" step="0.01" min="0" value="" data-macro="sugar-alcohols"></td>
+        <td data-row-net-carbs>—</td>
+        <td><input type="number" name="item_fat" step="0.1" min="0" value="0" data-macro="fat"></td>
+        <td><input type="text" name="item_note" value=""></td>
+        <td><button type="button" class="nutrition-row-remove" data-remove-row aria-label="{% trans 'حذف' %}">×</button></td>
+    </tr>
+</template>
+{% endblock %}
+
+{% block coach_page_js %}
+    {{ block.super }}
+    <script src="{% static 'js/nutrition-plan-editor.js' %}"></script>
+{% endblock %}

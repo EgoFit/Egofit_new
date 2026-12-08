@@ -59,16 +59,26 @@ def send_health_alert_push(alert_id: int) -> int:
     athlete = alert.athlete
     athlete_name = " ".join(part for part in (athlete.first_name, athlete.last_name) if part).strip()
     athlete_name = athlete_name or athlete.fullname
-    changes_text = "، ".join(
-        f"{item['label']} از {item['before']} به {item['after']} {item['unit']}"
-        for item in alert.changes
-    )
+    if alert.source == "trend":
+        title = "تغییر وضعیت شاگرد نیازمند بررسی است"
+        changes_text = "، ".join(
+            f"{item['label']} از {item['before']} به {item['after']} {item['unit']}"
+            for item in alert.changes
+        )
+        url = f"/accounts/admin/users/{athlete.pk}/analysis/"
+    else:
+        title = "نتیجه آزمون سلامت روان شاگرد نیازمند بررسی است"
+        change = alert.changes[0] if alert.changes else {}
+        changes_text = f"{change.get('label', '')} — نمره {change.get('score', 0)} از {change.get('max_score', 0)} ({change.get('band_label', '')})"
+        if change.get("critical"):
+            changes_text += " — پاسخ سؤال حساس نیازمند پیگیری فوری"
+        url = f"/accounts/admin/users/{athlete.pk}/health/#psych-tests"
     body = f"{athlete_name} | تماس: {athlete.phone} | {changes_text}"[:500]
     payload = json.dumps(
         {
-            "title": "تغییر وضعیت شاگرد نیازمند بررسی است",
+            "title": title,
             "body": body,
-            "url": f"/accounts/admin/users/{athlete.pk}/analysis/",
+            "url": url,
             "tag": f"egofit-health-alert-{alert.pk}",
         },
         ensure_ascii=False,

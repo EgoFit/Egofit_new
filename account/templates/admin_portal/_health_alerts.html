@@ -23,16 +23,45 @@
                     <time datetime="{{ alert.created_at|date:'c' }}">{{ alert.observed_date|date:'Y/m/d' }}</time>
                 </header>
                 <div class="admin-health-alert__changes">
-                    {% for change in alert.changes %}
-                        <div class="admin-health-alert__change">
-                            <span>{{ change.label }}</span>
-                            <strong>{% trans 'از' %} {{ change.before }} {% trans 'به' %} {{ change.after }} {{ change.unit }}</strong>
-                            <small>{% trans 'از' %} {{ change.before_date }} {% trans 'تا' %} {{ change.after_date }} · {{ change.direction }} {{ change.delta|cut:'-' }}</small>
-                            <small>{% trans 'نمونه‌ها' %}: {{ change.sample_counts.baseline }} {% trans 'در دوره پایه' %}، {{ change.sample_counts.current }} {% trans 'در دوره اخیر' %} · {% trans 'اطمینان' %}: {{ change.confidence }}</small>
-                        </div>
-                    {% endfor %}
+                    {% if alert.source == 'trend' %}
+                        {% for change in alert.changes %}
+                            <div class="admin-health-alert__change">
+                                <span>{{ change.label }}</span>
+                                <strong>{% trans 'از' %} {{ change.before }} {% trans 'به' %} {{ change.after }} {{ change.unit }}</strong>
+                                <small>{% trans 'از' %} {{ change.before_date }} {% trans 'تا' %} {{ change.after_date }} · {{ change.direction }} {{ change.delta|cut:'-' }}</small>
+                                <small>{% trans 'نمونه‌ها' %}: {{ change.sample_counts.baseline }} {% trans 'در دوره پایه' %}، {{ change.sample_counts.current }} {% trans 'در دوره اخیر' %} · {% trans 'اطمینان' %}: {{ change.confidence }}</small>
+                            </div>
+                        {% endfor %}
+                    {% else %}
+                        {% for change in alert.changes %}
+                            <div class="admin-health-alert__change admin-health-alert__change--psych" data-testid="psych-test-result">
+                                <span>{% trans 'نتیجهٔ آزمون سلامت روان' %}</span>
+                                <div class="admin-health-alert__psych-heading">
+                                    <strong>{{ change.label }}</strong>
+                                    <small>{% trans 'ثبت‌شده در' %} {{ alert.observed_date|date:'Y/m/d' }}</small>
+                                </div>
+                                <div class="admin-health-alert__psych-score">
+                                    <span>{% trans 'امتیاز آزمون' %}</span>
+                                    <strong dir="ltr">{{ change.score }} / {{ change.max_score }}</strong>
+                                </div>
+                                <div class="admin-health-alert__psych-status">
+                                    <span class="admin-health-alert__psych-band">{{ change.band_label }}</span>
+                                    {% if alert.source == 'asrs' %}
+                                        <span class="admin-health-alert__psych-screen {% if change.screen_positive %}is-positive{% else %}is-negative{% endif %}">
+                                            {% if change.screen_positive %}{% trans 'غربالگری مثبت' %}{% else %}{% trans 'غربالگری منفی' %}{% endif %}
+                                        </span>
+                                    {% endif %}
+                                    {% if change.critical %}<span class="admin-health-alert__psych-critical">{% trans 'پاسخ نیازمند پیگیری فوری' %}</span>{% endif %}
+                                </div>
+                            </div>
+                        {% endfor %}
+                    {% endif %}
                 </div>
-                <p class="admin-health-alert__note">{% trans 'این روندها بر پایه داده‌های ثبت‌شده برای پیگیری مربی هستند و تشخیص پزشکی یا پیش‌بینی آسیب محسوب نمی‌شوند.' %} {% if alert.changes.0.follow_up_recommended %}{% trans 'پیشنهاد: مربی با ورزشکار پیگیری کند.' %}{% endif %}</p>
+                {% if alert.source == 'trend' %}
+                    <p class="admin-health-alert__note">{% trans 'این روندها بر پایه داده‌های ثبت‌شده برای پیگیری مربی هستند و تشخیص پزشکی یا پیش‌بینی آسیب محسوب نمی‌شوند.' %} {% if alert.changes.0.follow_up_recommended %}{% trans 'پیشنهاد: مربی با ورزشکار پیگیری کند.' %}{% endif %}</p>
+                {% else %}
+                    <p class="admin-health-alert__note">{% trans 'این نتیجه بر اساس پاسخ‌های ثبت‌شده در آزمون محاسبه شده و ابزار غربالگری است؛ تشخیص پزشکی محسوب نمی‌شود.' %}</p>
+                {% endif %}
                 <div class="admin-result-card__actions">
                     <a href="{% url 'register:admin_user_hub' alert.athlete_id %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'پرونده شاگرد' %}</a>
                     <a href="{% url 'register:admin_user_analysis' alert.athlete_id %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'مشاهده آنالیز' %}</a>

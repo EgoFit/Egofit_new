@@ -101,6 +101,9 @@ class NotificationService:
     def get_notifications_count(self, user) -> int:
         return NotificationSelector.get_notifications_count(user)
 
+    def is_profile_notification_dismissed(self, user, notification_key: str) -> bool:
+        return NotificationSelector.is_profile_notification_dismissed(user, notification_key)
+
     def dismiss_profile_notification(self, user, notification_key: str) -> bool:
         return NotificationSelector.dismiss_profile_notification(user, notification_key)
 

@@ -132,6 +132,68 @@ class AccountAccessTests(TestCase):
         self.assertContains(response, "پروفایل")
         self.assertContains(response, "profile-settings-hub")
 
+    def test_profile_dashboard_keeps_metrics_and_moves_mood_widgets_to_mood_page(self):
+        self.client.force_login(self.user)
+
+        with patch("account.profile.views.mood_service.get_entry_bundle") as mood_entry_bundle, patch(
+            "account.profile.views.mood_reminder_service.get_page_context"
+        ) as mood_reminder_context:
+            response = self.client.get(reverse("register:profile"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "اطلاعات بدنی و فردی")
+        self.assertContains(response, "برای ویرایش هر مورد، کارت آن را انتخاب کنید.")
+        self.assertNotContains(response, "ارزیابی امروزتان را ثبت کنید")
+        self.assertNotContains(response, "یادآور ثبت وضعیت روزانه")
+        mood_entry_bundle.assert_not_called()
+        mood_reminder_context.assert_not_called()
+
+        mood_response = self.client.get(reverse("register:profile_mood"))
+
+        self.assertEqual(mood_response.status_code, 200)
+        self.assertContains(mood_response, "روحیات و خلق‌وخو")
+        self.assertContains(mood_response, "data-mood-reminder")
+        self.assertContains(mood_response, "mood-form")
+
+    def test_profile_dashboard_renders_summary_counts_and_latest_paid_order(self):
+        course = self._create_series(title="dashboard-course", free=True)
+        UserCourse.objects.create(user=self.user, series=course)
+        order = Order.objects.create(
+            user=self.user,
+            course=course,
+            subtotal_price=100000,
+            total_price=80000,
+            is_paid=True,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("register:profile"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "dashboard-overview")
+        self.assertContains(response, "پرداخت‌های موفق")
+        self.assertContains(response, "dashboard-course-card__action")
+        self.assertContains(response, order.order_number)
+        self.assertContains(response, "dashboard-payment-card__amount")
+        self.assertContains(response, reverse("cart:order_detail", args=[order.id]))
+
+    def test_profile_dashboard_does_not_show_another_users_payment(self):
+        other_user = User.objects.create(phone="09124444444", fullname="other_dashboard_user")
+        other_order = Order.objects.create(
+            user=other_user,
+            order_number="OTHER-DASHBOARD-001",
+            subtotal_price=100000,
+            total_price=80000,
+            is_paid=True,
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(reverse("register:profile"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, other_order.order_number)
+        self.assertContains(response, "هنوز پرداخت موفقی ثبت نشده است.")
+
     def test_profile_dashboard_direct_trailing_slash_url_renders(self):
         self.client.force_login(self.user)
 

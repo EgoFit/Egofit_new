@@ -1,0 +1,21 @@
+{% load i18n %}
+<nav class="coach-nav" aria-label="{% trans 'ناوبری پنل مربی' %}">
+    <p class="coach-nav__eyebrow">{% trans 'مدیریت مربی' %}</p>
+    <ul class="coach-nav__list">
+        <li><a href="{% url 'register:coach_dashboard' %}" class="coach-nav__item {% if active_section == 'coach_dashboard' %}is-active{% endif %}">{% trans 'داشبورد مربی' %}</a></li>
+        <li><a href="{% url 'register:coach_athlete_search' %}" class="coach-nav__item {% if active_section == 'search' %}is-active{% endif %}">{% trans 'شاگردان من' %}</a></li>
+        <li><a href="{% url 'register:coach_training_recommendations' %}" class="coach-nav__item {% if active_section == 'recommendations' %}is-active{% endif %}">{% trans 'بازبینی پیشرفت تمرین' %}</a></li>
+        {% if request.user.can_access_automatic_programming %}
+            <li><a href="{% url 'register:coach_automatic_programming' %}" class="coach-nav__item {% if active_section == 'automatic' %}is-active{% endif %}">{% trans 'برنامه‌ریزی خودکار' %}</a></li>
+            <li><a href="{% url 'register:coach_program_templates' %}" class="coach-nav__item {% if active_section == 'library' %}is-active{% endif %}">{% trans 'قالب‌های برنامه' %}</a></li>
+        {% endif %}
+        <li><a href="{% url 'register:coach_profile_analysis' %}" class="coach-nav__item {% if active_section == 'coach_analysis' %}is-active{% endif %}">{% trans 'آنالیز بدنی من' %}</a></li>
+        <li><a href="{% url 'register:coach_profile' %}" class="coach-nav__item {% if active_section == 'coach_profile' %}is-active{% endif %}">{% trans 'پروفایل مربی' %}</a></li>
+        <li><a href="{% url 'register:coach_exercise_suggestions' %}" class="coach-nav__item {% if active_section == 'coach_suggestions' %}is-active{% endif %}">{% trans 'پیشنهاد حرکت' %}</a></li>
+        <li><a href="{% url 'register:coach_blog' %}" class="coach-nav__item {% if active_section == 'coach_blog' %}is-active{% endif %}">{% trans 'بلاگ من' %}</a></li>
+    </ul>
+    <footer class="coach-nav__footer">
+        <a href="{% url 'register:coach_password_change' %}" class="coach-nav__item {% if active_section == 'settings' %}is-active{% endif %}">{% trans 'تغییر رمز عبور' %}</a>
+        <a href="{% url 'register:logout' %}" class="coach-nav__item">{% trans 'خروج' %}</a>
+    </footer>
+</nav>

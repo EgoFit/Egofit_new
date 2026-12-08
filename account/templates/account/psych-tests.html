@@ -1,0 +1,153 @@
+{% extends 'account/_shell.html' %}
+{% load i18n %}
+{% load static %}
+{% load my_tags %}
+
+{% block title %}{% trans 'آزمون‌های سلامت روان | ایگوفیت' %}{% endblock %}
+
+{% block extra_css %}
+    {{ block.super }}
+    <link rel="stylesheet" href="{% static 'css/psych-tests.css' %}">
+{% endblock %}
+
+{% block account_content %}
+<section class="psych-screen psych-dashboard" data-testid="psych-dashboard">
+    <header class="psych-hero psych-dashboard__hero">
+        <span class="psych-hero__icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.091 3.091ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456Z"/></svg>
+        </span>
+        <div class="psych-hero__text">
+            <p class="psych-hero__eyebrow">{% trans 'غربالگری معتبر و محرمانه' %}</p>
+            <h2>{% trans 'آزمون‌های سلامت روان' %}</h2>
+            <p>{% trans 'پاسخ‌ها فقط برای پیگیری شما استفاده می‌شود؛ در صورت نیاز، مربی شما با اطلاع شما در جریان قرار می‌گیرد.' %}</p>
+        </div>
+        <div class="psych-dashboard__hero-badge">
+            <strong>{{ psych_tests|length }}</strong>
+            <span>{% trans 'آزمون در دسترس' %}</span>
+        </div>
+    </header>
+
+    <div class="psych-dashboard__stats" aria-label="{% trans 'ویژگی‌های آزمون‌ها' %}">
+        <article class="psych-dashboard__stat">
+            <span class="psych-dashboard__stat-icon psych-dashboard__stat-icon--blue" aria-hidden="true">◉</span>
+            <div><strong>{{ psych_tests|length }}</strong><span>{% trans 'آزمون خودارزیابی' %}</span></div>
+        </article>
+        <article class="psych-dashboard__stat">
+            <span class="psych-dashboard__stat-icon psych-dashboard__stat-icon--green" aria-hidden="true">✓</span>
+            <div><strong>{% trans 'محاسبهٔ خودکار' %}</strong><span>{% trans 'نتیجه بلافاصله پس از پاسخ‌گویی' %}</span></div>
+        </article>
+        <article class="psych-dashboard__stat">
+            <span class="psych-dashboard__stat-icon psych-dashboard__stat-icon--violet" aria-hidden="true">↗</span>
+            <div><strong>{% trans 'روند شخصی' %}</strong><span>{% trans 'مشاهدهٔ نتیجه‌ها در تاریخچه' %}</span></div>
+        </article>
+    </div>
+
+    {% if psych_suggestions %}
+        <section class="psych-suggestions psych-dashboard__suggestions" aria-labelledby="psych-suggestions-title">
+            <div class="psych-dashboard__section-heading">
+                <div><span>{% trans 'بر اساس ثبت خلق‌وخو' %}</span><h3 id="psych-suggestions-title">{% trans 'پیشنهاد برای شما' %}</h3></div>
+                <span class="psych-dashboard__section-mark" aria-hidden="true">✦</span>
+            </div>
+            <div class="psych-suggestions__list">
+                {% for suggestion in psych_suggestions %}
+                    <article class="psych-suggestion">
+                        <div class="psych-suggestion__text">
+                            <strong>{{ suggestion.short_title }}</strong>
+                            <span>{{ suggestion.reason }}</span>
+                        </div>
+                        <div class="psych-suggestion__actions">
+                            <a href="{% url 'register:profile_psych_test_take' suggestion.key %}" class="cta-primary">{% trans 'شروع آزمون' %}</a>
+                            <form method="post" action="{% url 'register:profile_psych_test_dismiss' suggestion.key %}">
+                                {% csrf_token %}
+                                <button type="submit" class="psych-ghost-btn">{% trans 'فعلاً نه' %}</button>
+                            </form>
+                        </div>
+                    </article>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+
+    <section class="psych-test-grid psych-dashboard__tests" aria-labelledby="psych-test-grid-title">
+        <div class="mood-section-heading psych-dashboard__section-heading">
+            <div>
+                <span>{% trans 'برای هر زمان که خواستید' %}</span>
+                <h3 id="psych-test-grid-title">{% trans 'آزمون‌های موجود' %}</h3>
+                <p>{% trans 'آزمون‌های استاندارد و کوتاه؛ هر کدام چند دقیقه زمان می‌برد.' %}</p>
+            </div>
+            <span class="psych-dashboard__section-mark" aria-hidden="true">{{ psych_tests|length }}</span>
+        </div>
+        <div class="psych-test-grid__cards">
+            {% for test in psych_tests %}
+                <article class="psych-test-card psych-test-card--{{ test.key }} {% if test.latest_result.is_concerning %}is-concerning{% endif %}" data-testid="psych-test-card-{{ test.key }}">
+                    <header class="psych-test-card__head">
+                        <span class="psych-test-card__icon" aria-hidden="true">{% if test.key == 'phq9' %}◒{% elif test.key == 'gad7' %}⌁{% elif test.key == 'pss10' %}⌁{% else %}◉{% endif %}</span>
+                        <div class="psych-test-card__heading">
+                            <span class="psych-test-card__code" dir="ltr">{{ test.short_title }}</span>
+                            <h4>{{ test.title }}</h4>
+                        </div>
+                    </header>
+                    <p class="psych-test-card__desc">{{ test.description }}</p>
+                    <div class="psych-test-card__details"><span>{{ test.question_count }} {% trans 'سؤال' %}</span><span aria-hidden="true">·</span><span>≈ {{ test.duration_minutes }} {% trans 'دقیقه' %}</span></div>
+                    {% if test.latest_result %}
+                        <div class="psych-test-card__result {% if test.latest_result.is_concerning %}is-concerning{% endif %}">
+                            <div class="psych-test-card__result-top"><span>{% trans 'آخرین نتیجه' %}</span><small>{{ test.latest_result.taken_at|to_jalali }}</small></div>
+                            <div class="psych-test-card__result-bottom">
+                                <strong class="psych-result-badge {% if test.latest_result.is_concerning %}is-concerning{% endif %}">{% if test.band_kind == 'screen' %}{% if test.latest_result.screen_positive %}{% trans 'غربالگری مثبت' %}{% else %}{% trans 'غربالگری منفی' %}{% endif %}{% else %}{{ test.latest_result.band_label }}{% endif %}</strong>
+                                <span class="psych-result-score" dir="ltr">{{ test.latest_result.total_score }} <small>/ {{ test.latest_result.max_score }}</small></span>
+                            </div>
+                        </div>
+                        {% if test.latest_result.critical_flag %}
+                            <p class="psych-crisis-note">{% trans 'اگر افکار آسیب به خود دارید، لطفاً فوراً با اورژانس اجتماعی (۱۲۳) یا یک متخصص سلامت روان تماس بگیرید؛ این آزمون جایگزین مشاوره نیست.' %}</p>
+                        {% endif %}
+                    {% else %}
+                        <p class="psych-test-card__empty">{% trans 'هنوز این آزمون را انجام نداده‌اید.' %}</p>
+                    {% endif %}
+                    <a href="{% url 'register:profile_psych_test_take' test.key %}" class="cta-primary psych-test-card__cta"><span>{% trans 'انجام آزمون' %}</span><span aria-hidden="true">←</span></a>
+                </article>
+            {% endfor %}
+        </div>
+        <p class="psych-disclaimer">{% trans 'این آزمون‌ها ابزار غربالگری هستند، نه تشخیص پزشکی؛ نتیجهٔ آن‌ها را در کنار مشاورهٔ متخصص بررسی کنید.' %}</p>
+    </section>
+
+    <section class="psych-history-card psych-dashboard__history" aria-labelledby="psych-history-title" data-testid="psych-history">
+        <div class="mood-section-heading psych-dashboard__section-heading">
+            <div>
+                <span>{% trans 'پیگیری در طول زمان' %}</span>
+                <h3 id="psych-history-title">{% trans 'تاریخچه نتایج' %}</h3>
+                <p>{% trans 'نتایج آزمون‌های شما به‌ترتیب زمان ثبت می‌شود.' %}</p>
+            </div>
+            <span class="psych-dashboard__history-count">{{ psych_history|length }} {% trans 'نتیجه' %}</span>
+        </div>
+        {% if psych_history %}
+            <div class="mood-history-table-wrap" tabindex="0" role="region" aria-label="{% trans 'تاریخچه نتایج آزمون‌ها' %}">
+                <table class="mood-history-table psych-history-table">
+                    <thead>
+                        <tr>
+                            <th>{% trans 'آزمون' %}</th>
+                            <th>{% trans 'نمره' %}</th>
+                            <th>{% trans 'وضعیت' %}</th>
+                            <th>{% trans 'تاریخ' %}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for result in psych_history %}
+                            <tr class="{% if result.is_concerning %}is-concerning{% endif %}">
+                                <td>{{ result.get_test_key_display }}</td>
+                                <td dir="ltr">{{ result.total_score }} / {{ result.max_score }}</td>
+                                <td>
+                                    {{ result.band_label }}
+                                    {% if result.critical_flag %}<span class="psych-critical-chip" title="{% trans 'پاسخ نیازمند پیگیری فوری' %}">{% trans 'پیگیری فوری' %}</span>{% endif %}
+                                </td>
+                                <td dir="ltr">{{ result.taken_at|to_jalali }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="mood-empty psych-dashboard__empty" data-testid="psych-history-empty"><span aria-hidden="true">◷</span><strong>{% trans 'هنوز نتیجه‌ای ثبت نشده است' %}</strong><p>{% trans 'پس از انجام اولین آزمون، نتیجهٔ شما در این بخش نمایش داده می‌شود.' %}</p></div>
+        {% endif %}
+    </section>
+</section>
+{% endblock %}

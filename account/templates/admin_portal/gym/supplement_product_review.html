@@ -1,0 +1,35 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n static %}
+
+{% block title %}{{ page_title }} | ایگوفیت{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <a class="admin-back-link" href="{% url 'register:admin_supplement_list' %}" aria-label="{% trans 'بازگشت' %}">→</a>
+        <h1 class="admin-screen__title">{{ page_title }}</h1>
+    </header>
+    <section class="admin-form-panel supplement-product-source">
+        <h2>{{ product.brand.name }} · <span dir="ltr">{{ product.name_en }}</span></h2>
+        <p>{% trans 'وضعیت منبع' %}: {{ product.get_registry_status_display }}{% if product.registry_month %} · {{ product.registry_month }}{% endif %}</p>
+        <p class="admin-form-tip">{% trans 'فهرست عمومی فقط نام محصول را نشان می‌دهد؛ نوع کاربرد و مادهٔ مؤثره را مدیر باید بازبینی کند. این ثبت، گواهی یا تأیید هر بچ محصول محسوب نمی‌شود.' %}</p>
+    </section>
+    <form method="post" class="admin-form-panel supplement-edit-form" data-supplement-translate data-translate-url="{{ translate_url }}">
+        {% csrf_token %}
+        {% if form.non_field_errors %}<div class="admin-form-errors">{{ form.non_field_errors }}</div>{% endif %}
+        <div class="field-group">
+            <label for="id_name_fa">{{ form.name_fa.label }}</label>
+            {{ form.name_fa }}
+            <button class="admin-secondary-btn admin-secondary-btn--small" type="button" data-translate-button data-source-name="__registry_name_en" data-source-value="{{ product.name_en }}" data-target-name="name_fa">{% trans 'ترجمه نام با Google Translate' %}</button>
+            <small data-translate-status aria-live="polite"></small>
+            {% if form.name_fa.errors %}<small class="field-error">{{ form.name_fa.errors }}</small>{% endif %}
+        </div>
+        <div class="field-group"><label for="{{ form.product_type.id_for_label }}">{{ form.product_type.label }}</label>{{ form.product_type }}{% if form.product_type.errors %}<small class="field-error">{{ form.product_type.errors }}</small>{% endif %}</div>
+        <fieldset class="field-group supplement-linked-ingredients"><legend>{{ form.supplements.label }}</legend>{{ form.supplements }}{% if form.supplements.help_text %}<small>{{ form.supplements.help_text }}</small>{% endif %}{% if form.supplements.errors %}<small class="field-error">{{ form.supplements.errors }}</small>{% endif %}</fieldset>
+        <div class="field-group admin-checkbox-field"><label for="{{ form.approve.id_for_label }}">{{ form.approve }} {{ form.approve.label }}</label>{% if form.approve.errors %}<small class="field-error">{{ form.approve.errors }}</small>{% endif %}</div>
+        <div class="supplement-form-actions"><button class="admin-primary-btn" type="submit">{% trans 'ذخیره بازبینی' %}</button><a class="admin-secondary-btn" href="{% url 'register:admin_supplement_list' %}">{% trans 'انصراف' %}</a></div>
+    </form>
+</section>
+{% endblock %}
+
+{% block extra_js %}<script src="{% static 'js/admin-supplement.js' %}" defer></script>{% endblock %}

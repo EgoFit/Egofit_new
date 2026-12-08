@@ -18,6 +18,8 @@
     <link rel="stylesheet" href="{% static 'css/admin-portal.css' %}">
     <link rel="stylesheet" href="{% static 'css/dashboard-polish.css' %}">
     <link rel="stylesheet" href="{% static 'css/account-mobile.css' %}">
+    <link rel="stylesheet" href="{% static 'css/nutrition.css' %}">
+    <link rel="stylesheet" href="{% static 'css/admin-portal-theme.css' %}">
 {% endblock %}
 
 {% block content %}
@@ -31,18 +33,18 @@
                     </span>
                     <span class="dashboard-glass-header__brand-copy">
                         <span>{% trans 'ایگوفیت' %}</span>
-                        <strong>{% if is_coach_only %}{% trans 'پنل مربی' %}{% else %}{% trans 'پنل ادمین' %}{% endif %}</strong>
+                        <strong>{% trans 'پنل ادمین' %}</strong>
                     </span>
                 </a>
 
                 <div class="dashboard-glass-header__title">
-                    <span>{% if is_coach_only %}{% trans 'مدیریت شاگردان' %}{% else %}{% trans 'مدیریت کاربران' %}{% endif %}</span>
+                    <span>{% trans 'مدیریت کاربران' %}</span>
                     {% trans 'کاربر انتخاب‌شده' as default_target_user_name %}
                     <h1>{% if target_user %}{{ target_user.fullname|default:default_target_user_name }}{% elif portal_page_title %}{{ portal_page_title }}{% else %}{% trans 'جستجو و مدیریت' %}{% endif %}</h1>
                 </div>
 
                 <div class="dashboard-glass-header__actions">
-                    <a href="{% url 'register:admin_search' %}" class="dashboard-glass-header__action">{% if is_coach_only %}{% trans 'شاگردان' %}{% else %}{% trans 'جستجو' %}{% endif %}</a>
+                    <a href="{% url 'register:admin_search' %}" class="dashboard-glass-header__action">{% trans 'جستجو' %}</a>
                     <a href="{% url 'register:admin_password_change' %}" class="dashboard-glass-header__action">{% trans 'رمز عبور' %}</a>
                     {% include 'includes/theme_toggle.html' %}
                     <a href="{% url 'register:logout' %}" class="dashboard-glass-header__icon-action" aria-label="{% trans 'خروج از پنل' %}" title="{% trans 'خروج از پنل' %}">
@@ -55,13 +57,13 @@
                 </div>
             </div>
         </header>
-        {% include 'admin_portal/includes/bottom_nav.html' with active_section=active_section|default:'search' target_user=target_user %}
+        {% include 'admin_portal/includes/bottom_nav.html' with active_section=active_section|default:'search' target_user=target_user is_coach_only=False %}
     {% endif %}
 
     <div class="admin-app__layout {% if hide_admin_chrome %}admin-app__layout--compact{% endif %}">
         {% if not hide_admin_chrome %}
             <aside class="admin-app__sidebar">
-                {% include 'admin_portal/includes/sidebar_nav.html' with active_section=active_section|default:'search' target_user=target_user %}
+                {% include 'admin_portal/includes/sidebar_nav.html' with active_section=active_section|default:'search' target_user=target_user is_coach_only=False %}
             </aside>
         {% endif %}
 

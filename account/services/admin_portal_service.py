@@ -13,7 +13,9 @@ from account.admin_forms import AdminBulkCoachAssignForm
 from account.models import (
     BirthdaySmsLog,
     BodyCircumferenceMeasurement,
+    CALIPER_PROTOCOL_VERSION,
     CaliperMeasurement,
+    CIRCUMFERENCE_PROTOCOL_VERSION,
     MeasurementMethod,
     MeasurementSource,
     ClientDocument,
@@ -209,8 +211,12 @@ class AdminPortalService:
         instance.measured_at = self._measurement_datetime(form)
         instance.measurement_source = source
         instance.measured_by = actor
+        if not instance.protocol_version:
+            instance.protocol_version = CIRCUMFERENCE_PROTOCOL_VERSION
         if not instance.measurement_method:
             instance.measurement_method = MeasurementMethod.TAPE
+        if not instance.trial_number:
+            instance.trial_number = 1
         instance.save()
         previous = (
             BodyCircumferenceMeasurement.objects.filter(user=user)
@@ -244,8 +250,12 @@ class AdminPortalService:
         instance.measured_at = self._measurement_datetime(form)
         instance.measurement_source = source
         instance.measured_by = actor
+        if not instance.protocol_version:
+            instance.protocol_version = CALIPER_PROTOCOL_VERSION
         if not instance.measurement_method:
             instance.measurement_method = MeasurementMethod.SKINFOLD_CALIPER
+        if not instance.trial_number:
+            instance.trial_number = 1
         instance.save()
         return instance
 
@@ -417,9 +427,11 @@ class AdminPortalService:
 
     # Fields copied 1:1 from a CoachRequest into a BodyCircumferenceMeasurement.
     COACH_REQUEST_MEASUREMENT_FIELDS = (
-        "height_cm", "weight_kg", "wrist_cm", "forearm_cm", "arm_rest_cm", "arm_flexed_cm",
-        "chest_cm", "shoulders_cm", "waist_cm", "abdomen_cm", "hips_cm", "thigh_cm", "calf_cm",
-        "thigh_left_cm", "calf_left_cm",
+        "height_cm", "weight_kg", "wrist_cm", "wrist_left_cm", "forearm_cm", "forearm_left_cm",
+        "arm_rest_cm", "arm_rest_left_cm", "arm_flexed_cm", "arm_flexed_left_cm",
+        "chest_cm", "shoulders_cm", "waist_cm", "abdomen_cm", "hips_cm", "sit_height_cm",
+        "shoulder_width_cm", "hip_width_cm", "elbow_width_cm", "knee_width_cm", "thigh_cm",
+        "calf_cm", "thigh_left_cm", "calf_left_cm",
     )
 
     def push_coach_request_to_measurements(self, coach_request) -> BodyCircumferenceMeasurement | None:

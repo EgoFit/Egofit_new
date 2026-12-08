@@ -1,0 +1,40 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n %}
+
+{% block title %}{% trans 'قواعد تمرینی تیپ‌های بدنی | ایگوفیت' %}{% endblock %}
+{% block admin_content %}
+<section class="admin-screen admin-library-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <div>
+            <h1 class="admin-screen__title">{% trans 'قواعد تمرینی تیپ‌های بدنی' %}</h1>
+            <p>{% trans 'این قاعده‌ها فقط وقتی اعمال می‌شوند که آخرین ارزیابی Heath–Carter کامل باشد. ست، تکرار، استراحت، سقف جلسه و هفتهٔ تخلیه از این جدول خوانده می‌شود و قاعدهٔ سنی همچنان آخر اعمال می‌شود.' %}</p>
+        </div>
+        <a class="admin-primary-btn" href="{% url 'register:admin_somatotype_training_rule_add' %}">+ {% trans 'افزودن قاعده' %}</a>
+    </header>
+    <div class="admin-result-list">
+        {% for rule in rules %}
+        <article class="admin-result-card">
+            <div class="admin-result-card__body">
+                <strong>{{ rule.get_somatotype_display }} · {% trans 'نسخه' %} {{ rule.rule_version }}</strong>
+                <span>{{ rule.get_experience_band_display }} · {% if rule.method %}{{ rule.get_method_display }}{% else %}{% trans 'همهٔ روش‌ها' %}{% endif %}</span>
+                <span>{{ rule.goal|default:_('همهٔ هدف‌ها') }}</span>
+                <span>{{ rule.sets_min }}–{{ rule.sets_max }} {% trans 'ست' %} · {{ rule.reps_min }}–{{ rule.reps_max }} {% trans 'تکرار' %} · {{ rule.rest_seconds_min }}–{{ rule.rest_seconds_max }} {% trans 'ثانیه استراحت' %}</span>
+                <span>{% trans 'سقف جلسه' %}: {{ rule.session_duration_max_minutes|default:'—' }} {% trans 'دقیقه' %} · {% trans 'هفتهٔ تخلیه' %}: {{ rule.deload_cycle_weeks|default:'—' }}</span>
+                <span>{% trans 'فرکانس پیشنهادی' %}: {{ rule.recommended_sessions_min|default:'—' }}–{{ rule.recommended_sessions_max|default:'—' }} · {% trans 'کاردیو' %}: {{ rule.recommended_cardio_sessions|default:'—' }} · {% trans 'ترکیبی' %}: {{ rule.compound_ratio|default:'—' }}٪</span>
+                <span>{% trans 'تکنیک پیشرفته' %}: {% if rule.allow_advanced_methods %}{% trans 'مجاز' %}{% else %}{% trans 'غیرمجاز' %}{% endif %}</span>
+                {% if rule.selection_reason %}<small>{{ rule.selection_reason }}</small>{% endif %}
+                {% if rule.review_warning %}<small>{% trans 'هشدار بازبینی:' %} {{ rule.review_warning }}</small>{% endif %}
+                <div class="admin-result-card__actions">
+                    <a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_somatotype_training_rule_edit' rule.pk %}">{% trans 'ویرایش' %}</a>
+                    <form method="post" action="{% url 'register:admin_somatotype_training_rule_delete' rule.pk %}" onsubmit="return confirm('{% trans "قاعده حذف شود؟" %}');">
+                        {% csrf_token %}<button class="admin-library-delete-btn" type="submit">{% trans 'حذف' %}</button>
+                    </form>
+                </div>
+            </div>
+        </article>
+        {% empty %}
+        <article class="admin-empty admin-empty--center"><strong>{% trans 'قاعده‌ای ثبت نشده است.' %}</strong></article>
+        {% endfor %}
+    </div>
+</section>
+{% endblock %}

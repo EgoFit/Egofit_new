@@ -1,0 +1,17 @@
+{% load i18n %}
+<nav class="coach-bottom-nav" aria-label="{% trans 'ناوبری موبایل پنل مربی' %}">
+    <a href="{% url 'register:coach_dashboard' %}" class="coach-bottom-nav__item {% if active_section == 'coach_dashboard' %}is-active{% endif %}"><span aria-hidden="true">⌂</span><span>{% trans 'خانه' %}</span></a>
+    <a href="{% url 'register:coach_athlete_search' %}" class="coach-bottom-nav__item {% if active_section == 'search' or active_section == 'records' %}is-active{% endif %}"><span aria-hidden="true">♙</span><span>{% trans 'شاگردان' %}</span></a>
+    <a href="{% url 'register:coach_training_recommendations' %}" class="coach-bottom-nav__item {% if active_section == 'recommendations' %}is-active{% endif %}"><span aria-hidden="true">↗</span><span>{% trans 'پیشرفت' %}</span></a>
+    <details class="coach-bottom-nav__more">
+        <summary class="coach-bottom-nav__item"><span aria-hidden="true">•••</span><span>{% trans 'بیشتر' %}</span></summary>
+        <div class="coach-bottom-nav__menu">
+            {% if request.user.can_access_automatic_programming %}<a href="{% url 'register:coach_automatic_programming' %}">{% trans 'برنامه‌ریزی خودکار' %}</a>{% endif %}
+            <a href="{% url 'register:coach_profile' %}">{% trans 'پروفایل مربی' %}</a>
+            <a href="{% url 'register:coach_exercise_suggestions' %}">{% trans 'پیشنهاد حرکت' %}</a>
+            <a href="{% url 'register:coach_blog' %}">{% trans 'بلاگ من' %}</a>
+            <a href="{% url 'register:coach_password_change' %}">{% trans 'تغییر رمز عبور' %}</a>
+            {% if request.user.is_admin %}<a href="{% url 'register:admin_search' %}">{% trans 'پنل ادمین' %}</a>{% endif %}
+        </div>
+    </details>
+</nav>

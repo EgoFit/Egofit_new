@@ -1,0 +1,38 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n %}
+
+{% block title %}{% trans 'قواعد تمرینی گروه‌های سنی | ایگوفیت' %}{% endblock %}
+{% block admin_content %}
+<section class="admin-screen admin-library-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <div>
+            <h1 class="admin-screen__title">{% trans 'قواعد تمرینی گروه‌های سنی' %}</h1>
+            <p>{% trans 'قاعده‌ها بر اساس سن، هدف، روش، سابقه و آمادگی انتخاب می‌شوند. سن زیر ۱۸ و ۶۵ سال به بالا از این جدول استفاده می‌کند.' %}</p>
+        </div>
+        <a class="admin-primary-btn" href="{% url 'register:admin_age_training_rule_add' %}">+ {% trans 'افزودن قاعده' %}</a>
+    </header>
+    <div class="admin-result-list">
+        {% for rule in rules %}
+        <article class="admin-result-card">
+            <div class="admin-result-card__body">
+                <strong>{{ rule.age_group }} · {{ rule.age_min|default_if_none:'…' }}–{{ rule.age_max|default_if_none:'…' }} {% trans 'سال' %}</strong>
+                <span>{% trans 'نسخه' %} {{ rule.rule_version }} · {{ rule.get_experience_band_display }} · {{ rule.get_readiness_band_display }}</span>
+                <span>{{ rule.goal|default:_('همهٔ هدف‌ها') }} · {% if rule.method %}{{ rule.get_method_display }}{% else %}{% trans 'همهٔ روش‌ها' %}{% endif %}</span>
+                <span>{{ rule.sets_min }}–{{ rule.sets_max }} {% trans 'ست' %} · {{ rule.reps_min }}–{{ rule.reps_max }} {% trans 'تکرار' %} · {{ rule.rest_seconds_min }}–{{ rule.rest_seconds_max }} {% trans 'ثانیه استراحت' %}</span>
+                <span>RPE {{ rule.target_rpe|default:'—' }} · RIR {{ rule.target_rir|default:'—' }}</span>
+                {% if rule.selection_reason %}<small>{{ rule.selection_reason }}</small>{% endif %}
+                {% if rule.review_warning %}<small>{% trans 'هشدار بازبینی:' %} {{ rule.review_warning }}</small>{% endif %}
+                <div class="admin-result-card__actions">
+                    <a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_age_training_rule_edit' rule.pk %}">{% trans 'ویرایش' %}</a>
+                    <form method="post" action="{% url 'register:admin_age_training_rule_delete' rule.pk %}" onsubmit="return confirm('{% trans "قاعده حذف شود؟" %}');">
+                        {% csrf_token %}<button class="admin-library-delete-btn" type="submit">{% trans 'حذف' %}</button>
+                    </form>
+                </div>
+            </div>
+        </article>
+        {% empty %}
+        <article class="admin-empty admin-empty--center"><strong>{% trans 'قاعده‌ای ثبت نشده است.' %}</strong></article>
+        {% endfor %}
+    </div>
+</section>
+{% endblock %}

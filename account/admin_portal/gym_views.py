@@ -5,13 +5,14 @@ import hashlib
 import jdatetime
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib import messages
 from django.core import signing
 from django.core.exceptions import ValidationError
 from django.core.signing import BadSignature, SignatureExpired
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.http import Http404
 from django.core.paginator import Paginator
 from django.db.models import Case, Count, IntegerField, Q, Value, When
@@ -30,11 +31,18 @@ from account.admin_forms import (
     CorrectiveExerciseForm,
     ExerciseForm,
     ExerciseBodyPartForm,
+    ExerciseMovementFeatureForm,
+    AgeTrainingRuleForm,
+    SomatotypeTrainingRuleForm,
     LibrarySearchForm,
     MuscleForm,
     MuscleVolumeLandmarkForm,
     JalaliWorkoutProgramForm,
     ProgramTemplateForm,
+    NutritionFoodItemForm,
+    SupplementCatalogItemForm,
+    SupplementBrandProductReviewForm,
+    SupplementRecommendationRuleForm,
     WorkoutProgramForm,
     WorkoutProgramPayloadForm,
     build_lookup_form,
@@ -42,9 +50,12 @@ from account.admin_forms import (
 from account.admin_portal.views import AdminPageMixin, AdminUserMixin, StaffPageMixin, StaffUserMixin
 from account.portal_mixins import coach_roster_queryset, is_coach_only
 from account.access_control import has_coach_capability
+from account.domain.exercise_goals import canonical_goal_key
 from account.models import (
     CardioExercise,
     CorrectiveExercise,
+    AgeTrainingRule,
+    SomatotypeTrainingRule,
     Exercise,
     ExerciseAbnormalityType,
     ExerciseBodyPart,
@@ -54,6 +65,7 @@ from account.models import (
     ExerciseGoal,
     ExerciseJointType,
     ExerciseMovementType,
+    ExerciseMovementFeature,
     ExercisePowerType,
     ExercisePressureType,
     ExerciseRepetitionType,
@@ -61,14 +73,22 @@ from account.models import (
     ExerciseSetType,
     ExerciseSportType,
     ExerciseStrengthEstimate,
+    HealthRecordAudio,
     ExerciseTrainingMethod,
     Muscle,
     MuscleVolumeLandmark,
+    NutritionFoodItem,
+    NutritionPreferenceProfile,
     ProgramTemplate,
     AthleteTrainingProfile,
     TrainingAdjustmentRecommendation,
     UserHealthRecord,
+    SupplementCatalogItem,
+    SupplementBrandProduct,
+    SupplementRegistrySync,
+    SupplementRecommendationRule,
     WorkoutProgram,
+    WorkoutProgramSupplement,
     WorkoutProgramFeedback,
     User,
 )
@@ -81,6 +101,10 @@ from account.services.training_recommendation_review_service import TrainingReco
 from account.services.program_template_service import ProgramTemplateService
 from account.services.training_adherence_service import TrainingAdherenceService
 from account.services.notification_service import NotificationService
+from account.services.supplement_service import SupplementRecommendationService
+from account.services.somatotype_service import program_somatotype_metadata
+from account.services.nutrition_food_import_service import NutritionFoodImportService, NutritionProviderError
+from account.services.supplement_registry_service import SupplementRegistrySyncService, SupplementRegistryError
 
 gym_library_service = GymLibraryService()
 gym_program_service = GymProgramService()
@@ -156,6 +180,468 @@ class GymLibraryView(LibraryPageMixin, TemplateView):
         context = super().get_context_data(**kwargs)
         context.update(gym_library_service.get_dashboard_context())
         return context
+
+
+class SupplementLibraryListView(LibraryPageMixin, TemplateView):
+    template_name = "admin_portal/gym/supplement_library.html"
+    active_section = "library"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        query = (self.request.GET.get("q") or "").strip()[:120]
+        goal = (self.request.GET.get("goal") or "").strip()
+        status = (self.request.GET.get("status") or "").strip()
+        ais_group = (self.request.GET.get("ais_group") or "").strip()
+        use_family = (self.request.GET.get("use_family") or "").strip()
+        product_status = (self.request.GET.get("product_status") or "").strip()
+        items = SupplementCatalogItem.objects.prefetch_related(
+            "recommendation_rules", "brand_products__brand"
+        ).annotate(
+            verified_product_count=Count(
+                "brand_products",
+                filter=Q(brand_products__registry_status=SupplementBrandProduct.RegistryStatus.VERIFIED),
+                distinct=True,
+            )
+        ).order_by("name", "pk")
+        if query:
+            items = items.filter(
+                Q(name__icontains=query) | Q(name_en__icontains=query) | Q(active_ingredient__icontains=query)
+            )
+        if goal in SupplementRecommendationRule.Goal.values:
+            items = items.filter(recommendation_rules__goal=goal).distinct()
+        if status == "active":
+            items = items.filter(is_active=True)
+        elif status == "inactive":
+            items = items.filter(is_active=False)
+        if ais_group in SupplementCatalogItem.AISGroup.values:
+            items = items.filter(ais_group=ais_group)
+        if use_family in SupplementCatalogItem.UseFamily.values:
+            items = items.filter(use_family=use_family)
+        if product_status in SupplementBrandProduct.RegistryStatus.values:
+            items = items.filter(brand_products__registry_status=product_status).distinct()
+        used_counts = dict(
+            WorkoutProgramSupplement.objects.values("supplement_id")
+            .annotate(total=Count("program_id", distinct=True))
+            .values_list("supplement_id", "total")
+        )
+        for item in items:
+            item.used_in_programs = used_counts.get(item.pk, 0)
+        context["items"] = items
+        context["query"] = query
+        context["selected_goal"] = goal
+        context["selected_status"] = status
+        context["selected_ais_group"] = ais_group
+        context["selected_use_family"] = use_family
+        context["selected_product_status"] = product_status
+        context["goal_options"] = SupplementRecommendationRule.Goal.choices
+        context["ais_group_options"] = SupplementCatalogItem.AISGroup.choices
+        context["use_family_options"] = SupplementCatalogItem.UseFamily.choices
+        context["product_status_options"] = SupplementBrandProduct.RegistryStatus.choices
+        context["active_count"] = SupplementCatalogItem.objects.filter(is_active=True).count()
+        pending_products = SupplementBrandProduct.objects.filter(
+            registry_status=SupplementBrandProduct.RegistryStatus.PENDING
+        ).select_related("brand").order_by("brand__name", "name_en")
+        context["pending_products"] = Paginator(pending_products, 30).get_page(
+            self.request.GET.get("pending_page")
+        )
+        context["latest_registry_sync"] = SupplementRegistrySync.objects.order_by("-started_at", "-pk").first()
+        context["verified_product_count"] = SupplementBrandProduct.objects.filter(
+            registry_status=SupplementBrandProduct.RegistryStatus.VERIFIED
+        ).count()
+        context["page_title"] = _("کتابخانه مکمل")
+        return context
+
+
+class SupplementCatalogFormView(LibraryPageMixin, View):
+    template_name = "admin_portal/gym/supplement_form.html"
+    active_section = "library"
+
+    def get(self, request, pk=None):
+        item = get_object_or_404(SupplementCatalogItem, pk=pk) if pk else None
+        return render(request, self.template_name, self._context(SupplementCatalogItemForm(instance=item), item))
+
+    def post(self, request, pk=None):
+        item = get_object_or_404(SupplementCatalogItem, pk=pk) if pk else None
+        form = SupplementCatalogItemForm(request.POST, instance=item)
+        if form.is_valid():
+            saved = form.save(commit=False)
+            if saved.is_reviewed:
+                saved.reviewed_by = request.user
+                saved.reviewed_at = timezone.now()
+            else:
+                saved.reviewed_by = None
+                saved.reviewed_at = None
+            saved.save()
+            messages.success(request, _("اطلاعات مکمل ذخیره شد."))
+            return redirect("register:admin_supplement_list")
+        return render(request, self.template_name, self._context(form, item))
+
+    @staticmethod
+    def _context(form, item):
+        return {
+            "form": form,
+            "item": item,
+            "identity_fields": [form[name] for name in (
+                "name", "name_en", "active_ingredient", "category", "use_family",
+                "ais_group", "form", "dietary_compatibility", "ketogenic_compatibility",
+                "serving_description", "net_carbs_g_per_serving",
+            )],
+            "evidence_fields": [form[name] for name in (
+                "evidence_level", "evidence_summary", "evidence_sources",
+            )],
+            "safety_fields": [form[name] for name in (
+                "safety_notes", "contraindications", "drug_interactions", "product_verification",
+            )],
+            "status_fields": [form[name] for name in ("is_active", "is_reviewed")],
+            "brand_products": item.brand_products.select_related("brand").order_by("brand__name", "name_en") if item else (),
+            "translate_url": reverse("register:admin_supplement_translate"),
+            "active_section": "library",
+            "page_title": _("ویرایش مکمل") if item else _("افزودن مکمل"),
+        }
+
+
+class SupplementCatalogDeactivateView(LibraryPageMixin, View):
+    def post(self, request, pk):
+        item = get_object_or_404(SupplementCatalogItem, pk=pk)
+        used_in_programs = WorkoutProgramSupplement.objects.filter(
+            supplement=item
+        ).values("program_id").distinct().count()
+        item.is_active = False
+        item.recommendation_rules.update(is_active=False, is_auto_suggested=False)
+        item.save(update_fields=["is_active", "updated_at"])
+        if used_in_programs:
+            messages.success(
+                request,
+                _("مکمل غیرفعال شد. این مورد در %(count)s برنامهٔ ذخیره‌شده استفاده شده است؛ نسخه‌های قبلی و سوابق تجویز بدون تغییر باقی می‌مانند.")
+                % {"count": used_in_programs},
+            )
+        else:
+            messages.success(request, _("مکمل غیرفعال شد؛ سوابق برنامه‌های قبلی حفظ شدند."))
+        return redirect("register:admin_supplement_list")
+
+
+class SupplementRuleListView(LibraryPageMixin, TemplateView):
+    template_name = "admin_portal/gym/supplement_rules.html"
+    active_section = "library"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        item = get_object_or_404(SupplementCatalogItem, pk=self.kwargs["supplement_id"])
+        context.update({
+            "item": item,
+            "rules": item.recommendation_rules.all(),
+            "active_section": "library",
+            "page_title": _("قواعد مصرف: %(name)s") % {"name": item.name},
+        })
+        return context
+
+
+class SupplementRuleFormView(LibraryPageMixin, View):
+    template_name = "admin_portal/gym/supplement_rule_form.html"
+    active_section = "library"
+
+    def get(self, request, supplement_id, pk=None):
+        item = get_object_or_404(SupplementCatalogItem, pk=supplement_id)
+        rule = get_object_or_404(SupplementRecommendationRule, pk=pk, supplement=item) if pk else None
+        form = SupplementRecommendationRuleForm(instance=rule, supplement=item)
+        return render(request, self._context(form, item, rule))
+
+    def post(self, request, supplement_id, pk=None):
+        item = get_object_or_404(SupplementCatalogItem, pk=supplement_id)
+        rule = get_object_or_404(SupplementRecommendationRule, pk=pk, supplement=item) if pk else None
+        form = SupplementRecommendationRuleForm(request.POST, instance=rule, supplement=item)
+        if form.is_valid():
+            saved = form.save(commit=False)
+            saved.supplement = item
+            saved.full_clean()
+            saved.save()
+            messages.success(request, _("قاعده مصرف مکمل ذخیره شد."))
+            return redirect("register:admin_supplement_rules", supplement_id=item.pk)
+        return render(request, self.template_name, self._context(form, item, rule))
+
+    @staticmethod
+    def _context(form, item, rule):
+        return {
+            "form": form,
+            "item": item,
+            "rule": rule,
+            "active_section": "library",
+            "page_title": _("ویرایش قاعده") if rule else _("افزودن قاعده"),
+        }
+
+
+class SupplementRuleDeactivateView(LibraryPageMixin, View):
+    def post(self, request, supplement_id, pk):
+        item = get_object_or_404(SupplementCatalogItem, pk=supplement_id)
+        rule = get_object_or_404(SupplementRecommendationRule, pk=pk, supplement=item)
+        rule.is_active = False
+        rule.is_auto_suggested = False
+        rule.save(update_fields=["is_active", "is_auto_suggested", "updated_at"])
+        messages.success(request, _("قاعده غیرفعال شد؛ نسخه‌های قبلی برنامه حفظ شدند."))
+        return redirect("register:admin_supplement_rules", supplement_id=item.pk)
+
+
+class SupplementRegistrySyncView(LibraryPageMixin, View):
+    def post(self, request):
+        try:
+            result = SupplementRegistrySyncService.sync()
+        except SupplementRegistryError as exc:
+            messages.error(request, str(exc))
+        else:
+            messages.success(
+                request,
+                _("فهرست %(month)s دریافت شد: %(products)s محصول، %(new)s محصول جدید و %(stale)s محصول خارج‌شده از فهرست.")
+                % {
+                    "month": result["source_month"],
+                    "products": result["product_count"],
+                    "new": result["new_product_count"],
+                    "stale": result["stale_product_count"],
+                },
+            )
+        return redirect("register:admin_supplement_list")
+
+
+class SupplementBrandProductReviewView(LibraryPageMixin, View):
+    template_name = "admin_portal/gym/supplement_product_review.html"
+
+    def get(self, request, pk):
+        product = get_object_or_404(SupplementBrandProduct.objects.select_related("brand"), pk=pk)
+        return render(request, self.template_name, self._context(SupplementBrandProductReviewForm(instance=product), product))
+
+    def post(self, request, pk):
+        product = get_object_or_404(SupplementBrandProduct.objects.select_related("brand"), pk=pk)
+        form = SupplementBrandProductReviewForm(request.POST, instance=product)
+        if form.is_valid():
+            saved = form.save(commit=False)
+            if form.cleaned_data.get("approve"):
+                saved.registry_status = SupplementBrandProduct.RegistryStatus.VERIFIED
+                saved.reviewed_by = request.user
+                saved.reviewed_at = timezone.now()
+            elif saved.registry_status != SupplementBrandProduct.RegistryStatus.STALE:
+                saved.registry_status = SupplementBrandProduct.RegistryStatus.PENDING
+                saved.reviewed_by = None
+                saved.reviewed_at = None
+            saved.save()
+            form.save_m2m()
+            messages.success(request, _("بازبینی محصول برند ذخیره شد."))
+            return redirect("register:admin_supplement_list")
+        return render(request, self.template_name, self._context(form, product))
+
+    @staticmethod
+    def _context(form, product):
+        return {
+            "form": form,
+            "product": product,
+            "active_section": "library",
+            "translate_url": reverse("register:admin_supplement_translate"),
+            "page_title": _("بازبینی محصول برند"),
+        }
+
+
+class SupplementTranslateView(LibraryPageMixin, View):
+    def post(self, request):
+        try:
+            translation = NutritionFoodImportService.translate_to_persian(request.POST.get("text", ""))
+        except NutritionProviderError as exc:
+            return JsonResponse({"ok": False, "message": str(exc)}, status=exc.status_code)
+        return JsonResponse({"ok": True, "translation": translation})
+
+
+class NutritionFoodLibraryListView(LibraryPageMixin, TemplateView):
+    template_name = "admin_portal/gym/nutrition_food_library.html"
+    active_section = "library"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        query = (self.request.GET.get("q") or "").strip()[:120]
+        status = (self.request.GET.get("status") or "").strip()
+        source = (self.request.GET.get("source") or "").strip()
+        source_status = (self.request.GET.get("source_status") or "").strip()
+        category = (self.request.GET.get("category") or "").strip()
+        pattern = (self.request.GET.get("pattern") or "").strip()
+        items = NutritionFoodItem.objects.order_by("name", "pk")
+        if query:
+            items = items.filter(Q(name__icontains=query) | Q(name_en__icontains=query))
+        if status == "active":
+            items = items.filter(is_active=True)
+        elif status == "inactive":
+            items = items.filter(is_active=False)
+        elif status == "unreviewed":
+            items = items.filter(is_reviewed=False)
+        if source in {"seed", "admin", "import"}:
+            items = items.filter(source=source)
+        elif source in {"usda", "api_ninjas"}:
+            items = items.filter(external_source=source)
+        category_values = {value for value, _label in NutritionFoodItem.Category.choices}
+        if category in category_values:
+            items = items.filter(category=category)
+        if source_status == "missing":
+            items = items.filter(Q(evidence_sources="") | Q(evidence_sources__isnull=True))
+        pattern_choices = tuple(
+            (value, label)
+            for value, label in NutritionPreferenceProfile.Pattern.choices
+            if value not in {
+                NutritionPreferenceProfile.Pattern.NO_PREFERENCE,
+                NutritionPreferenceProfile.Pattern.OTHER,
+            }
+        )
+        pattern_values = {value for value, _label in pattern_choices}
+        if pattern in pattern_values:
+            items = [item for item in items if pattern in (item.dietary_patterns or [])]
+        pagination_query = self.request.GET.copy()
+        pagination_query.pop("page", None)
+        page_obj = Paginator(items, 24).get_page(self.request.GET.get("page"))
+        for item in page_obj.object_list:
+            micronutrients = item.micronutrients or {}
+            item.micronutrient_summary = [
+                {"label": label, "value": micronutrients[key]}
+                for key, label in NutritionFoodItem.MICRONUTRIENT_FIELDS.items()
+                if micronutrients.get(key) not in (None, "")
+            ]
+        context.update({
+            "items": page_obj.object_list,
+            "page_obj": page_obj,
+            "pagination_query": pagination_query.urlencode(),
+            "query": query,
+            "selected_status": status,
+            "selected_source": source,
+            "selected_source_status": source_status,
+            "selected_category": category,
+            "selected_pattern": pattern,
+            "categories": NutritionFoodItem.Category.choices,
+            "pattern_choices": pattern_choices,
+            "active_count": NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).count(),
+            "total_count": NutritionFoodItem.objects.count(),
+            "page_title": _("کتابخانه غذا"),
+        })
+        return context
+
+
+class NutritionFoodFormView(LibraryPageMixin, View):
+    template_name = "admin_portal/gym/nutrition_food_form.html"
+    active_section = "library"
+
+    def get(self, request, pk=None):
+        item = get_object_or_404(NutritionFoodItem, pk=pk) if pk else None
+        return render(request, self.template_name, self._context(NutritionFoodItemForm(instance=item), item))
+
+    def post(self, request, pk=None):
+        item = get_object_or_404(NutritionFoodItem, pk=pk) if pk else None
+        form = NutritionFoodItemForm(request.POST, instance=item)
+        if form.is_valid():
+            import_payload = None
+            if form.cleaned_data.get("import_token"):
+                if item:
+                    form.add_error(None, _("واردسازی منبع بیرونی فقط هنگام افزودن غذای جدید انجام می‌شود."))
+                else:
+                    try:
+                        import_payload = NutritionFoodImportService.validate_import_token(form.cleaned_data["import_token"])
+                    except NutritionProviderError as exc:
+                        form.add_error(None, str(exc))
+            if import_payload:
+                duplicate_query = NutritionFoodItem.objects.filter(
+                    external_source=import_payload["external_source"],
+                    external_record_id=import_payload["external_record_id"],
+                )
+                if item:
+                    duplicate_query = duplicate_query.exclude(pk=item.pk)
+                if duplicate_query.exists():
+                    form.add_error(None, _("این رکورد منبع قبلاً به کتابخانه افزوده شده است."))
+            if form.errors:
+                return render(request, self.template_name, self._context(form, item))
+
+            saved = form.save(commit=False)
+            if import_payload:
+                saved.source = NutritionFoodItem.Source.IMPORT
+                saved.external_source = import_payload["external_source"]
+                saved.external_record_id = import_payload["external_record_id"]
+                saved.external_data_type = import_payload.get("external_data_type", "")
+                saved.source_imported_at = timezone.now()
+                saved.evidence_sources = (
+                    "USDA FoodData Central · FDC " + str(saved.external_record_id)
+                    if saved.external_source == "usda"
+                    else "API Ninjas · " + str(saved.external_record_id)
+                )
+                if not saved.micronutrients:
+                    saved.micronutrients = import_payload.get("micronutrients") or {}
+                saved.serving_grams = 100
+                saved.serving_description = "100 g"
+                saved.is_active = False
+                saved.is_reviewed = False
+            if saved.is_reviewed:
+                saved.reviewed_by = request.user
+                saved.reviewed_at = timezone.now()
+            else:
+                saved.reviewed_by = None
+                saved.reviewed_at = None
+            if saved.created_by_id is None:
+                saved.created_by = request.user
+            try:
+                with transaction.atomic():
+                    saved.save()
+            except IntegrityError:
+                form.add_error(None, _("این غذا یا رکورد منبع قبلاً ثبت شده است."))
+                return render(request, self.template_name, self._context(form, item))
+            messages.success(request, _("غذای کتابخانه ذخیره شد."))
+            return redirect("register:admin_nutrition_food_list")
+        return render(request, self.template_name, self._context(form, item))
+
+    @staticmethod
+    def _context(form, item):
+        return {
+            "form": form,
+            "item": item,
+            "identity_fields": [form[name] for name in ("name", "name_en", "category", "serving_description", "serving_grams", "note", "evidence_sources")],
+            "macro_fields": [form[name] for name in (
+                "calories_kcal", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_alcohols_g",
+            )],
+            "micronutrient_fields": [form[name] for name in NutritionFoodItem.MICRONUTRIENT_FIELDS],
+            "tag_fields": [form[name] for name in ("meal_slots", "dietary_patterns", "goal_tags", "exclusion_tags", "cuisine_tags", "somatotype_tags")],
+            "status_fields": [form[name] for name in ("is_active", "is_reviewed")],
+            "usda_configured": bool((getattr(settings, "USDA_FDC_API_KEY", "") or "").strip()),
+            "api_ninjas_import_enabled": bool(getattr(settings, "API_NINJAS_IMPORT_ENABLED", False)),
+            "active_section": "library",
+            "page_title": _("ویرایش غذا") if item else _("افزودن غذا"),
+        }
+
+
+class NutritionFoodProviderLookupView(LibraryPageMixin, View):
+    def post(self, request):
+        try:
+            results = NutritionFoodImportService.search(
+                request.POST.get("provider", ""),
+                request.POST.get("query", ""),
+            )
+        except NutritionProviderError as exc:
+            return JsonResponse({"ok": False, "message": str(exc)}, status=exc.status_code)
+        return JsonResponse({"ok": True, "results": results})
+
+
+class NutritionFoodProviderPreviewView(LibraryPageMixin, View):
+    def post(self, request):
+        try:
+            result = NutritionFoodImportService.preview(request.POST.get("token", ""))
+        except NutritionProviderError as exc:
+            return JsonResponse({"ok": False, "message": str(exc)}, status=exc.status_code)
+        return JsonResponse({"ok": True, "food": result})
+
+
+class NutritionFoodTranslateView(LibraryPageMixin, View):
+    def post(self, request):
+        try:
+            translated = NutritionFoodImportService.translate_to_persian(request.POST.get("text", ""))
+        except NutritionProviderError as exc:
+            return JsonResponse({"ok": False, "message": str(exc)}, status=exc.status_code)
+        return JsonResponse({"ok": True, "translation": translated})
+
+
+class NutritionFoodDeactivateView(LibraryPageMixin, View):
+    def post(self, request, pk):
+        item = get_object_or_404(NutritionFoodItem, pk=pk)
+        item.is_active = False
+        item.save(update_fields=["is_active", "updated_at"])
+        messages.success(request, _("غذا غیرفعال شد؛ برنامه‌های ذخیره‌شده بدون تغییر باقی می‌مانند."))
+        return redirect("register:admin_nutrition_food_list")
 
 
 class MuscleVolumeLandmarkListView(LibraryPageMixin, TemplateView):
@@ -261,6 +747,137 @@ class MuscleVolumeLandmarkDeleteView(LibraryPageMixin, View):
         return redirect("register:admin_muscle_volume_landmarks")
 
 
+class AgeTrainingRuleListView(LibraryPageMixin, TemplateView):
+    template_name = "admin_portal/gym/age_training_rules.html"
+    active_section = "library"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["rules"] = AgeTrainingRule.objects.order_by("age_min", "age_max", "goal", "method", "pk")
+        return context
+
+
+class AgeTrainingRuleFormView(LibraryPageMixin, View):
+    template_name = "admin_portal/gym/age_training_rule_form.html"
+    active_section = "library"
+
+    def get(self, request, pk=None):
+        item = get_object_or_404(AgeTrainingRule, pk=pk) if pk else None
+        return render(request, self.template_name, self._context(AgeTrainingRuleForm(instance=item), item))
+
+    def post(self, request, pk=None):
+        item = get_object_or_404(AgeTrainingRule, pk=pk) if pk else None
+        form = AgeTrainingRuleForm(request.POST, instance=item)
+        if form.is_valid():
+            form.save()
+            messages.success(request, _("قاعدهٔ گروه سنی ذخیره شد."))
+            return redirect("register:admin_age_training_rules")
+        return render(request, self.template_name, self._context(form, item))
+
+    def _context(self, form, item):
+        return {
+            "form": form,
+            "item": item,
+            "active_section": self.active_section,
+            "page_title": _("ویرایش قاعدهٔ گروه سنی") if item else _("افزودن قاعدهٔ گروه سنی"),
+        }
+
+
+class AgeTrainingRuleDeleteView(LibraryPageMixin, View):
+    def post(self, request, pk):
+        get_object_or_404(AgeTrainingRule, pk=pk).delete()
+        messages.success(request, _("قاعدهٔ گروه سنی حذف شد."))
+        return redirect("register:admin_age_training_rules")
+
+
+class SomatotypeTrainingRuleListView(LibraryPageMixin, TemplateView):
+    template_name = "admin_portal/gym/somatotype_training_rules.html"
+    active_section = "library"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["rules"] = SomatotypeTrainingRule.objects.order_by(
+            "somatotype", "goal", "method", "experience_band", "pk"
+        )
+        return context
+
+
+class SomatotypeTrainingRuleFormView(LibraryPageMixin, View):
+    template_name = "admin_portal/gym/somatotype_training_rule_form.html"
+    active_section = "library"
+
+    def get(self, request, pk=None):
+        item = get_object_or_404(SomatotypeTrainingRule, pk=pk) if pk else None
+        return render(request, self.template_name, self._context(SomatotypeTrainingRuleForm(instance=item), item))
+
+    def post(self, request, pk=None):
+        item = get_object_or_404(SomatotypeTrainingRule, pk=pk) if pk else None
+        form = SomatotypeTrainingRuleForm(request.POST, instance=item)
+        if form.is_valid():
+            form.save()
+            messages.success(request, _("قاعدهٔ تیپ بدنی ذخیره شد."))
+            return redirect("register:admin_somatotype_training_rules")
+        return render(request, self.template_name, self._context(form, item))
+
+    def _context(self, form, item):
+        return {
+            "form": form,
+            "item": item,
+            "active_section": self.active_section,
+            "page_title": _("ویرایش قاعدهٔ تیپ بدنی") if item else _("افزودن قاعدهٔ تیپ بدنی"),
+        }
+
+
+class SomatotypeTrainingRuleDeleteView(LibraryPageMixin, View):
+    def post(self, request, pk):
+        get_object_or_404(SomatotypeTrainingRule, pk=pk).delete()
+        messages.success(request, _("قاعدهٔ تیپ بدنی حذف شد."))
+        return redirect("register:admin_somatotype_training_rules")
+
+
+class MovementFeatureListView(LibraryPageMixin, TemplateView):
+    template_name = "admin_portal/gym/movement_features.html"
+    active_section = "library"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["features"] = ExerciseMovementFeature.objects.order_by("name", "pk")
+        return context
+
+
+class MovementFeatureFormView(LibraryPageMixin, View):
+    template_name = "admin_portal/gym/movement_feature_form.html"
+    active_section = "library"
+
+    def get(self, request, pk=None):
+        item = get_object_or_404(ExerciseMovementFeature, pk=pk) if pk else None
+        return render(request, self.template_name, self._context(ExerciseMovementFeatureForm(instance=item), item))
+
+    def post(self, request, pk=None):
+        item = get_object_or_404(ExerciseMovementFeature, pk=pk) if pk else None
+        form = ExerciseMovementFeatureForm(request.POST, instance=item)
+        if form.is_valid():
+            form.save()
+            messages.success(request, _("ویژگی حرکتی ذخیره شد."))
+            return redirect("register:admin_movement_features")
+        return render(request, self.template_name, self._context(form, item))
+
+    def _context(self, form, item):
+        return {
+            "form": form,
+            "item": item,
+            "active_section": self.active_section,
+            "page_title": _("ویرایش ویژگی حرکتی") if item else _("افزودن ویژگی حرکتی"),
+        }
+
+
+class MovementFeatureDeleteView(LibraryPageMixin, View):
+    def post(self, request, pk):
+        get_object_or_404(ExerciseMovementFeature, pk=pk).delete()
+        messages.success(request, _("ویژگی حرکتی حذف شد."))
+        return redirect("register:admin_movement_features")
+
+
 class ProgramTemplateListView(StaffPageMixin, TemplateView):
     admin_permission_required = "manage_training_programs"
     coach_capability_required = "coach_use_automatic_programming"
@@ -270,7 +887,8 @@ class ProgramTemplateListView(StaffPageMixin, TemplateView):
 
     def dispatch(self, request, *args, **kwargs):
         if is_coach_only(request.user) and not has_coach_capability(request.user, "coach_use_automatic_programming"):
-            return redirect("register:admin_search")
+            destination = "coach_dashboard" if getattr(request, "portal_access_mode", None) == "coach" else "admin_search"
+            return redirect(f"register:{destination}")
         return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
@@ -288,7 +906,8 @@ class ProgramTemplateFormView(StaffPageMixin, View):
 
     def dispatch(self, request, *args, **kwargs):
         if is_coach_only(request.user) and not has_coach_capability(request.user, "coach_use_automatic_programming"):
-            return redirect("register:admin_search")
+            destination = "coach_dashboard" if getattr(request, "portal_access_mode", None) == "coach" else "admin_search"
+            return redirect(f"register:{destination}")
         return super().dispatch(request, *args, **kwargs)
 
     def _instance(self, request, pk):
@@ -485,13 +1104,14 @@ class AutomaticProgrammingView(StaffPageMixin, View):
     active_section = "automatic"
     admin_permission_required = "manage_training_programs"
     coach_capability_required = "coach_use_automatic_programming"
-    allow_coach_fallback = True
+    allow_coach_fallback = False
 
     def dispatch(self, request, *args, **kwargs):
         if request.user.is_authenticated and is_coach_only(request.user) and not has_coach_capability(
             request.user, "coach_use_automatic_programming"
         ):
-            return redirect("register:admin_search")
+            destination = "coach_dashboard" if getattr(request, "portal_access_mode", None) == "coach" else "admin_search"
+            return redirect(f"register:{destination}")
         return super().dispatch(request, *args, **kwargs)
 
     @staticmethod
@@ -720,6 +1340,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                         request.POST.get("correctives_json"),
                         request.POST.get("generation_metadata_json"),
                         request.POST.get("generation_preview_token"),
+                        request.POST.get("supplements_json"),
                     )
                     return render(request, self.template_name, self._context(form, preview))
                 payload_form = WorkoutProgramPayloadForm(request.POST)
@@ -737,6 +1358,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                         request.POST.get("correctives_json"),
                         request.POST.get("generation_metadata_json"),
                         request.POST.get("generation_preview_token"),
+                        request.POST.get("supplements_json"),
                     )
                     generation_metadata = preview_data.get("metadata") or {}
                     if generation_metadata.get("algorithm_version"):
@@ -771,6 +1393,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                                 prescribed_by=request.user,
                                 days_payload=payload_form.cleaned_data["days_json"],
                                 correctives_payload=payload_form.cleaned_data.get("correctives_json") or [],
+                                supplements_payload=payload_form.cleaned_data.get("supplements_json"),
                                 generation_metadata=generation_metadata or None,
                             )
                             linked_count = TrainingRecommendationReviewService.mark_applied(
@@ -804,6 +1427,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                         request.POST.get("correctives_json"),
                         request.POST.get("generation_metadata_json"),
                         request.POST.get("generation_preview_token"),
+                        request.POST.get("supplements_json"),
                     )
             elif action == "notify_adherence":
                 preview = self._decode(
@@ -811,6 +1435,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                     request.POST.get("correctives_json"),
                     request.POST.get("generation_metadata_json"),
                     request.POST.get("generation_preview_token"),
+                    request.POST.get("supplements_json"),
                 )
                 adherence = TrainingAdherenceService.snapshot(athlete) if athlete else {}
                 message = (request.POST.get("adherence_notification_message") or "").strip()
@@ -878,6 +1503,17 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                         seed=form.cleaned_data.get("seed"),
                         template=form.cleaned_data.get("template"),
                         equipment_ids=selected_equipment_ids,
+                    )
+                    supplement_result = SupplementRecommendationService.suggestions_for_athlete(
+                        athlete=form.cleaned_data["user"],
+                        goals=(selected_training_goal, form.cleaned_data.get("goal")),
+                    )
+                    preview["supplement_suggestions"] = supplement_result["items"]
+                    preview["supplement_warnings"] = supplement_result["warnings"]
+                    preview["selected_supplements"] = supplement_result["items"]
+                    preview.setdefault("metadata", {}).setdefault(
+                        "somatotype",
+                        program_somatotype_metadata(form.cleaned_data["user"]),
                     )
                 except ValidationError as exc:
                     form.add_error(None, exc)
@@ -997,6 +1633,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
             "movement_counts": cleaned_data.get("muscle_counts_json") or {},
             "session_targets": cleaned_data.get("session_muscle_targets_json") or [],
             "profile": profile_data,
+            "somatotype": program_somatotype_metadata(athlete),
             "readiness": readiness,
             "adherence": adherence,
             "muscle_fatigue": muscle_fatigue,
@@ -1038,19 +1675,21 @@ class AutomaticProgrammingView(StaffPageMixin, View):
         return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
     @staticmethod
-    def _decode(days_json, correctives_json, generation_metadata_json=None, preview_token=None):
+    def _decode(days_json, correctives_json, generation_metadata_json=None, preview_token=None, supplements_json=None):
         try:
             days = json.loads(days_json or "[]")
             correctives = json.loads(correctives_json or "[]")
             metadata = json.loads(generation_metadata_json or "{}")
+            supplements = json.loads(supplements_json or "[]")
             return {
                 "days": days if isinstance(days, list) else [],
                 "correctives": correctives if isinstance(correctives, list) else [],
+                "selected_supplements": supplements if isinstance(supplements, list) else [],
                 "metadata": metadata if isinstance(metadata, dict) else {},
                 "token": str(preview_token or ""),
             }
         except (TypeError, ValueError):
-            return {"days": [], "correctives": [], "metadata": {}, "token": ""}
+            return {"days": [], "correctives": [], "selected_supplements": [], "metadata": {}, "token": ""}
 
     def _context(self, form, preview=None, *, adherence_notification_sent=False):
         athletes = list(form.fields["user"].queryset)
@@ -1070,6 +1709,20 @@ class AutomaticProgrammingView(StaffPageMixin, View):
         ).distinct():
             athlete_abnormalities.setdefault(athlete_id, []).append(abnormality_id)
         selected_athlete = form.cleaned_data.get("user") if getattr(form, "is_bound", False) and form.is_valid() else None
+        selected_health_audio = []
+        if selected_athlete:
+            audio_queryset = HealthRecordAudio.objects.filter(
+                health_record__user=selected_athlete
+            ).select_related("health_record", "uploaded_by")
+            if getattr(self.request, "portal_access_mode", None) == "coach":
+                audio_queryset = audio_queryset.filter(
+                    health_record__status=UserHealthRecord.Status.ACTIVE,
+                    health_record__category__in=(
+                        UserHealthRecord.CategoryChoices.INJURY,
+                        UserHealthRecord.CategoryChoices.ABNORMALITY,
+                    ),
+                )
+            selected_health_audio = list(audio_queryset[:20])
         selected_profile = (
             AthleteTrainingProfile.objects.filter(user=selected_athlete)
             .prefetch_related("available_equipment")
@@ -1085,9 +1738,27 @@ class AutomaticProgrammingView(StaffPageMixin, View):
             else None
         )
         selected_adherence = TrainingAdherenceService.snapshot(selected_athlete) if selected_athlete else None
+        selected_somatotype = (
+            selected_athlete.somatotype_assessments.first()
+            if selected_athlete
+            else None
+        )
+        selected_somatotype_metadata = program_somatotype_metadata(selected_athlete) if selected_athlete else None
         preview_data = preview if isinstance(preview, dict) else {
-            "days": [], "correctives": [], "metadata": {}, "token": ""
+            "days": [], "correctives": [], "selected_supplements": [], "metadata": {}, "token": ""
         }
+        if selected_athlete:
+            if "supplement_suggestions" not in preview_data:
+                suggestion_result = SupplementRecommendationService.suggestions_for_athlete(
+                    athlete=selected_athlete,
+                    goals=(form.cleaned_data.get("athlete_goal"), form.cleaned_data.get("goal"))
+                    if getattr(form, "is_bound", False) and form.is_valid() else (),
+                )
+                preview_data["supplement_suggestions"] = suggestion_result["items"]
+                preview_data.setdefault("supplement_warnings", suggestion_result["warnings"])
+                if "selected_supplements" not in preview_data:
+                    preview_data["selected_supplements"] = suggestion_result["items"]
+        supplement_catalog = SupplementRecommendationService.catalog_rules_for_athlete(selected_athlete) if selected_athlete else []
         preview_adherence = (preview_data.get("metadata") or {}).get("adherence") or {}
         low_adherence = bool(
             (selected_adherence and selected_adherence.get("available")
@@ -1158,11 +1829,36 @@ class AutomaticProgrammingView(StaffPageMixin, View):
         ]
         corrective_catalog = []
         if preview_data.get("days") or preview_data.get("correctives"):
+            exercise_rows = list(Exercise.objects.select_related(
+                "body_part", "body_part__parent", "primary_muscle", "difficulty_level", "equipment_type", "pressure_type"
+            ).only(
+                "pk",
+                "name",
+                "name_en",
+                "pressure_type_id",
+                "pressure_type__name",
+                "primary_muscle_id",
+                "primary_muscle__name",
+                "difficulty_level_id",
+                "difficulty_level__name",
+                "body_part_id",
+                "body_part__name",
+                "body_part__parent__name",
+                "equipment_type_id",
+                "equipment_type__name",
+                "equipment_type__name_en",
+                "equipment_type__load_increment_kg",
+                "importance_factor",
+            ).prefetch_related(
+                "required_equipment_types", "movement_features", "excluded_abnormalities", "discouraged_abnormalities"
+            ).all())
+            rep_cap_exercise_ids = AutomaticProgramService._movement_rep_cap_ids(exercise_rows)
             exercise_catalog = [
                 {
                     "id": item.pk,
                     "name": item.name,
                     "name_en": item.name_en,
+                    "rep_cap": item.pk in rep_cap_exercise_ids,
                     "pressure_type": item.pressure_type.name if item.pressure_type_id else "",
                     "primary_muscle": item.primary_muscle.name if item.primary_muscle else "",
                     "difficulty_level": item.difficulty_level.name if item.difficulty_level else "",
@@ -1189,27 +1885,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                     "load_increment_kg": str(item.equipment_type.load_increment_kg or "") if item.equipment_type_id else "",
                     "importance_factor": item.importance_factor,
                 }
-                for item in Exercise.objects.select_related(
-                    "body_part", "body_part__parent", "primary_muscle", "difficulty_level", "equipment_type", "pressure_type"
-                ).only(
-                    "pk",
-                    "name",
-                    "name_en",
-                    "pressure_type_id",
-                    "pressure_type__name",
-                    "primary_muscle_id",
-                    "primary_muscle__name",
-                    "difficulty_level_id",
-                    "difficulty_level__name",
-                    "body_part_id",
-                    "body_part__name",
-                    "body_part__parent__name",
-                    "equipment_type_id",
-                    "equipment_type__name",
-                    "equipment_type__name_en",
-                    "equipment_type__load_increment_kg",
-                    "importance_factor",
-                ).prefetch_related("required_equipment_types", "excluded_abnormalities", "discouraged_abnormalities").all()
+                for item in exercise_rows
             ]
             cardio_catalog = [
                 {
@@ -1271,10 +1947,13 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                         if athlete.pk in training_profiles
                         else None
                     ),
+                    "somatotype": program_somatotype_metadata(athlete),
                 }
                 for athlete in athletes
             ],
             "selected_profile": selected_profile,
+            "selected_somatotype": selected_somatotype,
+            "selected_somatotype_metadata": selected_somatotype_metadata,
             "selected_profile_experience_months": selected_profile_experience_months,
             "difficulty_catalog": [
                 {
@@ -1285,6 +1964,8 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                 for item in ExerciseDifficultyLevel.objects.only("pk", "name", "name_en", "sort_order").order_by("sort_order", "pk")
             ],
             "selected_athlete": selected_athlete,
+            "selected_health_audio": selected_health_audio,
+            "supplement_catalog": supplement_catalog,
             "selected_adherence": selected_adherence,
             "adherence_warning_threshold": TrainingAdherenceService.LOW_ADHERENCE_PERCENT,
             "adherence_notification_sent": adherence_notification_sent,
@@ -1325,6 +2006,7 @@ class AdminProgramMixin(StaffUserMixin):
     active_section = "records"
     admin_permission_required = "manage_training_programs"
     coach_capability_required = "coach_manage_programs"
+    allow_coach_fallback = False
 
     def _get_program(self, pk=None):
         if not pk:
@@ -1407,6 +2089,7 @@ class AdminProgramFormView(AdminProgramMixin, View):
                     prescribed_by=request.user,
                     days_payload=payload_form.cleaned_data["days_json"],
                     correctives_payload=payload_form.cleaned_data.get("correctives_json") or [],
+                    supplements_payload=payload_form.cleaned_data.get("supplements_json"),
                 )
             except ValidationError as exc:
                 for error in exc.messages:
@@ -1851,6 +2534,15 @@ class LookupFormView(LookupKeyMixin, View):
             else build_lookup_form(self.lookup_cfg["model"], fields=self.lookup_fields, data=request.POST, instance=instance)
         )
         if form.is_valid():
+            if instance is None and self.lookup_key in {"set-type", "repetition-type", "rest-type"}:
+                candidate = form.save(commit=False)
+                candidate.goal = canonical_goal_key(candidate.goal)
+                duplicate_fields = self.lookup_fields
+                if self.lookup_cfg["model"].objects.filter(
+                    **{field: getattr(candidate, field) for field in duplicate_fields}
+                ).exists():
+                    messages.info(request, _("این مقدار با همین هدف و روش از قبل در کتابخانه وجود دارد."))
+                    return redirect("register:admin_lookup_list", key=self.lookup_key)
             gym_library_service.save_lookup(form)
             return redirect("register:admin_lookup_list", key=self.lookup_key)
         return render(request, self.template_name, self._context(form, instance))

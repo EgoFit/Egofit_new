@@ -1,0 +1,88 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n %}
+
+{% block title %}{% trans 'کتابخانه غذا' %} | ایگوفیت{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen admin-library-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <div><h1 class="admin-screen__title">{% trans 'کتابخانه غذا' %}</h1><p>{% trans 'فقط غذاهای فعال و بازبینی‌شده در پیشنهادهای خودکار استفاده می‌شوند.' %}</p></div>
+        <a class="admin-primary-btn" href="{% url 'register:admin_nutrition_food_add' %}">+ {% trans 'افزودن غذا' %}</a>
+    </header>
+
+    <form method="get" class="admin-search-form supplement-library-filters nutrition-library-filters" role="search">
+        <label class="sr-only" for="nutrition-food-search">{% trans 'جستجوی غذا' %}</label>
+        <input class="admin-input" id="nutrition-food-search" type="search" name="q" value="{{ query }}" placeholder="{% trans 'نام غذا' %}">
+        <label class="sr-only" for="nutrition-food-status">{% trans 'وضعیت' %}</label>
+        <select class="admin-input" id="nutrition-food-status" name="status">
+            <option value="">{% trans 'همه وضعیت‌ها' %}</option>
+            <option value="active" {% if selected_status == 'active' %}selected{% endif %}>{% trans 'فعال' %}</option>
+            <option value="inactive" {% if selected_status == 'inactive' %}selected{% endif %}>{% trans 'غیرفعال' %}</option>
+            <option value="unreviewed" {% if selected_status == 'unreviewed' %}selected{% endif %}>{% trans 'بازبینی‌نشده' %}</option>
+        </select>
+        <label class="sr-only" for="nutrition-food-source">{% trans 'منبع' %}</label>
+        <select class="admin-input" id="nutrition-food-source" name="source">
+            <option value="">همه منابع</option>
+            <option value="seed" {% if selected_source == 'seed' %}selected{% endif %}>داده اولیه</option>
+            <option value="admin" {% if selected_source == 'admin' %}selected{% endif %}>ثبت دستی</option>
+            <option value="import" {% if selected_source == 'import' %}selected{% endif %}>واردشده</option>
+            <option value="usda" {% if selected_source == 'usda' %}selected{% endif %}>USDA</option>
+            <option value="api_ninjas" {% if selected_source == 'api_ninjas' %}selected{% endif %}>API Ninjas</option>
+        </select>
+        <label class="sr-only" for="nutrition-food-category">{% trans 'دسته' %}</label>
+        <select class="admin-input" id="nutrition-food-category" name="category">
+            <option value="">همه دسته‌ها</option>
+            {% for value, label in categories %}<option value="{{ value }}" {% if selected_category == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <label class="sr-only" for="nutrition-food-pattern">{% trans 'الگوی غذایی' %}</label>
+        <select class="admin-input" id="nutrition-food-pattern" name="pattern">
+            <option value="">{% trans 'همه الگوهای غذایی' %}</option>
+            {% for value, label in pattern_choices %}{% if value %}<option value="{{ value }}" {% if selected_pattern == value %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}
+        </select>
+        <label class="sr-only" for="nutrition-food-source-status">{% trans 'وضعیت مرجع داده' %}</label>
+        <select class="admin-input" id="nutrition-food-source-status" name="source_status">
+            <option value="">{% trans 'همهٔ مراجع داده' %}</option>
+            <option value="missing" {% if selected_source_status == 'missing' %}selected{% endif %}>{% trans 'مرجع ثبت‌نشده' %}</option>
+        </select>
+        <button class="admin-secondary-btn" type="submit">{% trans 'اعمال فیلتر' %}</button>
+        {% if query or selected_status or selected_source or selected_category or selected_pattern or selected_source_status %}<a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_nutrition_food_list' %}">{% trans 'پاک کردن' %}</a>{% endif %}
+    </form>
+
+    <p class="admin-form-tip">{% trans 'غذاهای فعال و بازبینی‌شده' %}: {{ active_count }} / {{ total_count }}</p>
+    {% if items %}
+        <div class="supplement-library-list">
+            {% for item in items %}
+                <article class="admin-form-panel supplement-library-card">
+                    <header>
+                        <div><h2>{{ item.name }}</h2><p>{{ item.get_category_display }}{% if item.name_en %} · {{ item.name_en }}{% endif %}</p><p class="nutrition-source-label">منبع: {% if item.external_source == 'usda' %}USDA FoodData Central{% elif item.external_source == 'api_ninjas' %}API Ninjas{% else %}{{ item.get_source_display }}{% endif %}{% if item.external_record_id and item.external_source == 'usda' %} · FDC {{ item.external_record_id }}{% endif %}</p></div>
+                        <span class="supplement-status {% if item.is_active and item.is_reviewed %}is-active{% endif %}">
+                            {% if not item.is_active %}{% trans 'غیرفعال' %}{% elif not item.is_reviewed %}{% trans 'بازبینی‌نشده' %}{% else %}{% trans 'فعال' %}{% endif %}
+                        </span>
+                    </header>
+                    <p>{% trans 'کالری' %}: {{ item.calories_kcal }} · {% trans 'پروتئین' %}: {{ item.protein_g }} · {% trans 'کربو' %}: {{ item.carbs_g }} · {% trans 'چربی' %}: {{ item.fat_g }}</p>
+                    <p>{% trans 'مبنای مقادیر' %}: {{ item.serving_description|default:'ثبت نشده' }}{% if item.serving_grams %} · {{ item.serving_grams }} {% trans 'گرم' %}{% endif %}</p>
+                    {% if item.dietary_patterns %}<p class="admin-form-tip">{% trans 'الگوهای سازگار' %}: {{ item.dietary_patterns|join:'، ' }}</p>{% endif %}
+                    <p>{% trans 'فیبر' %}: {{ item.fiber_g }} {% trans 'گرم' %} · {% trans 'الکل قندی' %}: {{ item.sugar_alcohols_g|default_if_none:'نامعلوم' }} {% trans 'گرم' %} · {% trans 'کربوهیدرات خالص' %}: {{ item.net_carbs_g|default_if_none:'نامعلوم' }} {% trans 'گرم' %}</p>
+                    <p class="nutrition-source-label">{% trans 'مرجع مقدارها' %}: {% if item.evidence_sources %}{{ item.evidence_sources }}{% else %}{% trans 'ثبت نشده؛ برای تأیید تکمیل شود' %}{% endif %}</p>
+                    {% if item.micronutrient_summary %}<details class="nutrition-library-micros"><summary>{% trans 'نمایش ریزمغذی‌های ثبت‌شده' %}</summary><ul>{% for nutrient in item.micronutrient_summary %}<li>{{ nutrient.label }}: {{ nutrient.value }}</li>{% endfor %}</ul></details>{% endif %}
+                    {% if item.somatotype_tags %}<p class="admin-form-tip">{% trans 'سوماتوتیپ' %}: {{ item.somatotype_tags|join:'، ' }}</p>{% endif %}
+                    {% if item.exclusion_tags %}<p class="admin-form-tip">{% trans 'پرهیز' %}: {{ item.exclusion_tags|join:'، ' }}</p>{% endif %}
+                    <footer class="supplement-card-actions">
+                        <a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_nutrition_food_edit' item.pk %}">{% trans 'ویرایش' %}</a>
+                        {% if item.is_active %}<form method="post" action="{% url 'register:admin_nutrition_food_deactivate' item.pk %}" onsubmit="return confirm('{% trans 'غذا غیرفعال شود؟ برنامه‌های ذخیره‌شده حفظ می‌شوند.' %}')">{% csrf_token %}<button class="admin-danger-btn admin-secondary-btn--small" type="submit">{% trans 'غیرفعال‌سازی' %}</button></form>{% endif %}
+                    </footer>
+                </article>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="admin-empty-state"><strong>{% trans 'غذایی در کتابخانه پیدا نشد.' %}</strong><p>{% trans 'برای شروع یک غذا ثبت کنید.' %}</p></div>
+    {% endif %}
+    {% if page_obj.has_other_pages %}
+        <nav class="nutrition-pagination" aria-label="صفحه‌های کتابخانه غذا">
+            {% if page_obj.has_previous %}<a class="admin-secondary-btn admin-secondary-btn--small" href="?{% if pagination_query %}{{ pagination_query }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">صفحه قبل</a>{% endif %}
+            <span>صفحه {{ page_obj.number }} از {{ page_obj.paginator.num_pages }}</span>
+            {% if page_obj.has_next %}<a class="admin-secondary-btn admin-secondary-btn--small" href="?{% if pagination_query %}{{ pagination_query }}&amp;{% endif %}page={{ page_obj.next_page_number }}">صفحه بعد</a>{% endif %}
+        </nav>
+    {% endif %}
+</section>
+{% endblock %}

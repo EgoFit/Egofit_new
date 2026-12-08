@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 import hashlib
 import json
+import re
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -13,6 +14,7 @@ from django.utils.translation import gettext_lazy as _
 
 from account.models import (
     WorkoutBestRecord,
+    ExerciseTrainingMethod,
     WorkoutPerformanceRecord,
     WorkoutProgram,
     WorkoutProgramDay,
@@ -29,7 +31,7 @@ from account.utils import normalize_digits
 class TrainingDataService:
     """Validate and persist session-level and set-level workout outcomes."""
 
-    SESSION_FIELDS = {"started_at", "duration_seconds", "difficulty", "status", "notes", "sets"}
+    SESSION_FIELDS = {"started_at", "completed_at", "duration_seconds", "difficulty", "status", "notes", "sets"}
     SET_FIELDS = {
         "program_exercise_id",
         "slot",
@@ -82,6 +84,21 @@ class TrainingDataService:
         now = timezone.now()
         if parsed > now + timedelta(minutes=5):
             raise ValidationError({"started_at": _("زمان شروع نمی‌تواند در آینده باشد.")})
+        return parsed
+
+    @staticmethod
+    def _parse_completed_at(value, *, started_at):
+        if not value:
+            return None
+        parsed = parse_datetime(str(value))
+        if parsed is None:
+            raise ValidationError({"completed_at": _("زمان پایان باید تاریخ‌وساعت ISO معتبر باشد.")})
+        if timezone.is_naive(parsed):
+            parsed = timezone.make_aware(parsed, timezone.get_current_timezone())
+        if parsed < started_at:
+            raise ValidationError({"completed_at": _("زمان پایان نمی‌تواند پیش از شروع جلسه باشد.")})
+        if parsed > timezone.now() + timedelta(minutes=5):
+            raise ValidationError({"completed_at": _("زمان پایان نمی‌تواند در آینده باشد.")})
         return parsed
 
     @staticmethod
@@ -190,11 +207,26 @@ class TrainingDataService:
             exercise = movement["exercise"]
             cardio_exercise = movement["cardio_exercise"]
             planned_reps = movement["planned_reps"]
+            planned_reps_min = movement["planned_reps_min"]
+            planned_reps_max = movement["planned_reps_max"]
             planned_sets = movement["planned_sets"]
             if exercise is None and cardio_exercise is None:
                 raise ValidationError({"sets": _("حرکت انتخاب‌شده در این جایگاه تعریف نشده است.")})
             set_number = cls._integer(row.get("set_number"), f"sets.{index}.set_number", minimum=1, maximum=99)
             planned_sets_min, planned_sets_max = GymProgramService._range_from_text(planned_sets)
+            if item.training_method in {
+                ExerciseTrainingMethod.HIGH_TO_LOW,
+                ExerciseTrainingMethod.LOW_TO_HIGH,
+                ExerciseTrainingMethod.PYRAMID,
+                ExerciseTrainingMethod.REVERSE_PYRAMID,
+            }:
+                rep_targets = re.findall(r"\d+", normalize_digits(planned_reps or ""))
+                if set_number <= len(rep_targets):
+                    planned_reps = rep_targets[set_number - 1]
+                    if planned_reps_min is not None:
+                        planned_reps_min = int(planned_reps)
+                    if planned_reps_max is not None:
+                        planned_reps_max = int(planned_reps)
             actual_reps = cls._integer(row.get("actual_reps"), f"sets.{index}.actual_reps", maximum=1000)
             actual_load = cls._decimal(row.get("actual_load_kg"), f"sets.{index}.actual_load_kg")
             body_weight_kg = None
@@ -272,8 +304,8 @@ class TrainingDataService:
                 "planned_movement_name": (cardio_exercise or exercise).name[:160],
                 "planned_sets_min": movement["planned_sets_min"],
                 "planned_sets_max": movement["planned_sets_max"],
-                "planned_reps_min": movement["planned_reps_min"],
-                "planned_reps_max": movement["planned_reps_max"],
+                "planned_reps_min": planned_reps_min,
+                "planned_reps_max": planned_reps_max,
                 "planned_load_kg": movement["planned_load_kg"],
                 "planned_load_percent_1rm": movement["planned_load_percent_1rm"],
                 "planned_rpe": movement["planned_rpe"],
@@ -307,7 +339,10 @@ class TrainingDataService:
         started_at = cls._parse_started_at(payload.get("started_at"))
         completed_at = None
         if status == WorkoutSession.Status.COMPLETED:
-            completed_at = min(timezone.now(), started_at + timedelta(seconds=duration_seconds)) if duration_seconds else timezone.now()
+            completed_at = cls._parse_completed_at(
+                payload.get("completed_at"),
+                started_at=started_at,
+            ) or (min(timezone.now(), started_at + timedelta(seconds=duration_seconds)) if duration_seconds else timezone.now())
         notes = str(payload.get("notes") or "").strip()
         if len(notes) > 4000:
             raise ValidationError({"notes": _("یادداشت حداکثر ۴۰۰۰ نویسه است.")})

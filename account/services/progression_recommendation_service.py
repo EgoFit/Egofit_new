@@ -19,7 +19,7 @@ from account.services.exercise_pressure_service import ExercisePressureService
 class ProgressionRecommendationService:
     """Create coach-review suggestions from recent, set-level training evidence."""
 
-    ALGORITHM_VERSION = "progression-v1"
+    ALGORITHM_VERSION = "progression-v2"
     LOOKBACK_DAYS = 42
     MAX_EXPOSURES = 3
 
@@ -28,7 +28,7 @@ class ProgressionRecommendationService:
     def create_for_session(cls, session: WorkoutSession):
         current_results = list(
             session.sets.filter(exercise__isnull=False, is_warmup=False)
-            .select_related("exercise", "exercise__pressure_type", "program_exercise")
+            .select_related("session", "exercise", "exercise__pressure_type", "program_exercise")
             .order_by("slot", "exercise_id", "set_number")
         )
         current_groups = OrderedDict()
@@ -61,11 +61,17 @@ class ProgressionRecommendationService:
             if not exposure_groups or exposure_groups[0][0] != session.pk:
                 continue
 
-            outcomes = [cls._evaluate_exposure(exposure_rows, rpe_weight=rpe_weight) for _, exposure_rows in exposure_groups]
-            baseline = cls._baseline_load(exposure_groups[0][1])
             representative = recent_session_rows[0]
+            time_based = ExercisePressureService.includes_time(representative.exercise)
+            outcomes = [
+                cls._evaluate_exposure(exposure_rows, rpe_weight=rpe_weight, time_based=time_based)
+                for _, exposure_rows in exposure_groups
+            ]
+            baseline = cls._baseline_load(exposure_groups[0][1])
             increment = getattr(getattr(representative.exercise, "equipment_type", None), "load_increment_kg", None)
-            decision, confidence, suggested_load, rationale = cls._recommend(outcomes, baseline, increment)
+            decision, confidence, suggested_load, rationale = cls._recommend(
+                outcomes, baseline, increment, time_based=time_based
+            )
             evidence = {
                 "exposure_count": len(outcomes),
                 "session_ids": [session_id for session_id, _ in exposure_groups],
@@ -75,6 +81,7 @@ class ProgressionRecommendationService:
                 "experience_years": experience_years,
                 "rpe_weight": rpe_weight,
                 "load_increment_kg": str(increment) if increment is not None else "0.5",
+                "performance_target": "duration" if time_based else "repetitions",
             }
             if rationale.startswith("equipment_step:"):
                 next_rep_target = max(
@@ -121,13 +128,18 @@ class ProgressionRecommendationService:
         return recommendations
 
     @staticmethod
-    def _evaluate_exposure(rows, *, rpe_weight=1.0):
+    def _evaluate_exposure(rows, *, rpe_weight=1.0, time_based=False):
         completed_rows = [row for row in rows if row.completed]
         actual_reps = [row.actual_reps for row in completed_rows if row.actual_reps is not None]
         minimum_targets = [row.planned_reps_min for row in rows if row.planned_reps_min is not None]
         maximum_targets = [row.planned_reps_max for row in rows if row.planned_reps_max is not None]
         rpe = [row.rpe for row in completed_rows if row.rpe is not None]
         rir = [row.rir for row in completed_rows if row.rir is not None]
+        actual_durations = [row.duration_seconds for row in completed_rows if row.duration_seconds is not None]
+        planned_durations = [row.planned_duration_seconds for row in rows if row.planned_duration_seconds is not None]
+        session_difficulty = getattr(getattr(rows[0], "session", None), "difficulty", None) if rows else None
+        if not rpe and session_difficulty is not None:
+            rpe = [session_difficulty]
         adjusted_rpe = [7 + (value - 7) * rpe_weight for value in rpe]
         average_rpe = sum(adjusted_rpe) / len(adjusted_rpe) if adjusted_rpe else None
         average_rir = sum(rir) / len(rir) if rir else None
@@ -145,6 +157,22 @@ class ProgressionRecommendationService:
             and row.actual_reps < row.planned_reps_min
             for row in completed_rows
         )
+        met_duration = bool(
+            rows
+            and len(completed_rows) == len(rows)
+            and len(actual_durations) == len(rows)
+            and len(planned_durations) == len(rows)
+        ) and all(
+            row.duration_seconds >= row.planned_duration_seconds for row in rows
+        )
+        below_duration = any(
+            row.duration_seconds is not None
+            and row.planned_duration_seconds is not None
+            and row.duration_seconds < row.planned_duration_seconds
+            for row in completed_rows
+        )
+        met_target = met_duration if time_based else met_maximum
+        below_target = below_duration if time_based else below_minimum
         effort_values = []
         if average_rpe is not None:
             effort_values.append(average_rpe <= 8)
@@ -152,9 +180,9 @@ class ProgressionRecommendationService:
             effort_values.append(average_rir >= 2)
         effort_ok = bool(effort_values) and all(effort_values)
         effort_high = (average_rpe is not None and average_rpe >= 9) or (average_rir is not None and average_rir <= 1)
-        if met_maximum and effort_ok:
+        if met_target and effort_ok:
             outcome = "completed_at_target_effort"
-        elif below_minimum or effort_high:
+        elif below_target or effort_high:
             outcome = "below_target_or_high_effort"
         else:
             outcome = "mixed_or_effort_missing"
@@ -167,6 +195,8 @@ class ProgressionRecommendationService:
             "planned_reps_max": max(maximum_targets) if maximum_targets else None,
             "average_rpe": round(average_rpe, 2) if average_rpe is not None else None,
             "average_rir": round(average_rir, 2) if average_rir is not None else None,
+            "average_duration_seconds": round(sum(actual_durations) / len(actual_durations), 2) if actual_durations else None,
+            "planned_duration_seconds": min(planned_durations) if planned_durations else None,
             "effort_data_present": bool(rpe or rir),
             "all_sets_completed": bool(rows) and len(completed_rows) == len(rows),
         }
@@ -180,8 +210,15 @@ class ProgressionRecommendationService:
         return sum(planned) / Decimal(len(planned)) if planned else None
 
     @classmethod
-    def _recommend(cls, outcomes, baseline, equipment_increment=None):
+    def _recommend(cls, outcomes, baseline, equipment_increment=None, *, time_based=False):
         if len(outcomes) < 2:
+            if baseline is not None:
+                return (
+                    TrainingAdjustmentRecommendation.RecommendationType.HOLD,
+                    TrainingAdjustmentRecommendation.Confidence.LOW,
+                    baseline,
+                    str(_("هنوز دو مواجههٔ قابل‌مقایسه ثبت نشده است؛ بار فعلی حفظ می‌شود تا دادهٔ بیشتری برای تغییر آن فراهم شود.")),
+                )
             return (
                 TrainingAdjustmentRecommendation.RecommendationType.REVIEW,
                 TrainingAdjustmentRecommendation.Confidence.LOW,
@@ -196,12 +233,19 @@ class ProgressionRecommendationService:
                     TrainingAdjustmentRecommendation.RecommendationType.HOLD,
                     TrainingAdjustmentRecommendation.Confidence.MEDIUM,
                     None,
-                    str(_("دو مواجههٔ اخیر به سقف تکرار با تلاش هدف رسیدند، اما بار مبنا ثبت نشده است؛ مربی ابتدا بار را مشخص کند.")),
+                    str(_("دو مواجههٔ اخیر به هدف تکرار یا زمان با تلاش هدف رسیدند، اما بار مبنا ثبت نشده است؛ مربی ابتدا بار را مشخص کند.")),
                 )
             step = Decimal(str(equipment_increment or "0.5"))
             steps = (baseline / step).quantize(Decimal("1"), rounding=ROUND_DOWN) + 1
             suggested = (steps * step).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             if baseline > 0 and (suggested - baseline) / baseline > Decimal("0.05"):
+                if time_based:
+                    return (
+                        TrainingAdjustmentRecommendation.RecommendationType.HOLD,
+                        TrainingAdjustmentRecommendation.Confidence.MEDIUM,
+                        baseline,
+                        str(_("گام بعدی وزنه نسبت به بار فعلی بیش از ۵٪ است؛ بار فعلی حفظ می‌شود تا مربی دربارهٔ افزایش زمان یا تغییر تجهیزات تصمیم بگیرد.")),
+                    )
                 current_rep_target = max(
                     (item.get("planned_reps_max") or 0 for item in recent[:2]),
                     default=0,
@@ -228,21 +272,21 @@ class ProgressionRecommendationService:
                 TrainingAdjustmentRecommendation.RecommendationType.INCREASE_LOAD,
                 confidence,
                 suggested,
-                str(_("دو مواجههٔ کامل اخیر همهٔ ست‌ها را در سقف تکرار و با RPE حداکثر ۸ یا RIR حداقل ۲ ثبت کردند؛ افزایش کوچک بار برای بازبینی مربی پیشنهاد می‌شود.")),
+                str(_("دو مواجههٔ کامل اخیر همهٔ ست‌ها را در هدف تکرار یا زمان و با RPE حداکثر ۸ یا RIR حداقل ۲ ثبت کردند؛ افزایش کوچک بار برای بازبینی مربی پیشنهاد می‌شود.")),
             )
 
         if all(item["outcome"] == "below_target_or_high_effort" for item in recent):
             return (
                 TrainingAdjustmentRecommendation.RecommendationType.REVIEW,
                 TrainingAdjustmentRecommendation.Confidence.MEDIUM,
-                None,
-                str(_("در دو مواجههٔ اخیر تکرار هدف کامل نشد یا تلاش بسیار بالا ثبت شد؛ مربی پیش از تغییر نسخه، اجرا و بازیابی را بررسی کند.")),
+                baseline,
+                str(_("در دو مواجههٔ اخیر هدف تکرار یا زمان کامل نشد، یا تلاش بسیار بالا بود؛ بار فعلی حفظ می‌شود تا مربی اجرا و بازیابی را بررسی کند.")),
             )
 
         return (
             TrainingAdjustmentRecommendation.RecommendationType.HOLD,
             TrainingAdjustmentRecommendation.Confidence.LOW if len(outcomes) < 3 else TrainingAdjustmentRecommendation.Confidence.MEDIUM,
-            None,
+            baseline,
             str(_("شواهد اخیر یکدست نیست یا RPE/RIR کافی ندارد؛ نسخهٔ فعلی حفظ و دادهٔ بیشتری ثبت شود.")),
         )
 

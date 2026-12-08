@@ -200,6 +200,21 @@
                     <small>{% trans 'تجهیزات و محدودیت فقط وقتی فیلتر می‌شوند که برای حرکت در کتابخانه صریحاً ثبت شده باشند؛ پیشنهاد نهایی پیش از انتشار نیازمند بازبینی مربی است.' %}</small>
                 {% endif %}
             </aside>
+            {% if selected_health_audio %}
+                <section class="automatic-health-audio" aria-labelledby="automatic-health-audio-title">
+                    <div><h3 id="automatic-health-audio-title">{% trans 'توضیحات صوتی سوابق سلامت' %}</h3><p>{% trans 'پیش از نهایی‌کردن برنامه، توضیحات ثبت‌شده را گوش کنید.' %}</p></div>
+                    <ul>
+                        {% for recording in selected_health_audio %}
+                            <li>
+                                <span>{{ recording.health_record.title|default:recording.health_record.get_category_display }} · {{ recording.created_at|date:'Y/m/d H:i' }}</span>
+                                <audio controls preload="none" aria-label="{% trans 'پخش توضیح صوتی سابقه سلامت' %}">
+                                    <source src="{% url 'register:admin_health_audio' selected_athlete.id recording.pk %}" type="{{ recording.content_type|default:'audio/webm' }}">
+                                </audio>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </section>
+            {% endif %}
             {% if selected_adherence.available and selected_adherence.percent < adherence_warning_threshold %}
                 <aside class="automatic-adherence-alert" role="alert" data-adherence-alert data-athlete-id="{{ selected_athlete.pk }}">
                     <div class="automatic-adherence-alert__heading">
@@ -308,11 +323,58 @@
 
                 <div id="automatic-preview-summary" class="automatic-preview-summary" aria-live="polite"></div>
 
+                {% if preview.metadata.somatotype.assessment_id %}
+                    <section class="automatic-somatotype-summary" aria-labelledby="automatic-somatotype-title">
+                        <div class="automatic-somatotype-summary__head">
+                            <div>
+                                <strong id="automatic-somatotype-title">{% trans 'ارزیابی ترکیبی Heath–Carter' %}</strong>
+                                <small>
+                                    {% trans 'تیپ غالب' %}: <strong>{{ preview.metadata.somatotype.dominant_label }}</strong>
+                                    {% if preview.metadata.somatotype.applied %}
+                                        · {% trans 'قواعد تیپ بدنی اعمال شد.' %}
+                                    {% else %}
+                                        · {% trans 'قاعدهٔ تیپ بدنی اعمال نشد (ارزیابی ناقص یا متعادل).' %}
+                                    {% endif %}
+                                </small>
+                            </div>
+                            <span class="automatic-somatotype-summary__date">{{ preview.metadata.somatotype.measured_on }}</span>
+                        </div>
+                        <div class="automatic-somatotype-summary__scores">
+                            <span><small>{% trans 'اندومورفی' %}</small><strong>{{ preview.metadata.somatotype.scores.endomorphy|default:'—' }}</strong></span>
+                            <span><small>{% trans 'مزومورفی' %}</small><strong>{{ preview.metadata.somatotype.scores.mesomorphy|default:'—' }}</strong></span>
+                            <span><small>{% trans 'اکتومورفی' %}</small><strong>{{ preview.metadata.somatotype.scores.ectomorphy|default:'—' }}</strong></span>
+                        </div>
+                        {% if preview.metadata.somatotype.applied_rules %}
+                            <ul class="automatic-somatotype-summary__rules">
+                                {% for rule in preview.metadata.somatotype.applied_rules %}
+                                    <li>
+                                        {{ rule.somatotype }} · {% trans 'نسخه' %} {{ rule.version }} ·
+                                        {{ rule.sets_min }}–{{ rule.sets_max }} {% trans 'ست' %} ·
+                                        {{ rule.reps_min }}–{{ rule.reps_max }} {% trans 'تکرار' %} ·
+                                        {{ rule.rest_seconds_min }}–{{ rule.rest_seconds_max }} {% trans 'ثانیه' %}
+                                        {% if rule.session_duration_max_minutes %} · {% trans 'سقف جلسه' %} {{ rule.session_duration_max_minutes }} {% trans 'دقیقه' %}{% endif %}
+                                        {% if rule.deload_cycle_weeks %} · {% trans 'هفتهٔ تخلیه' %} {{ rule.deload_cycle_weeks }}{% endif %}
+                                    </li>
+                                {% endfor %}
+                            </ul>
+                        {% endif %}
+                        {% if preview.metadata.somatotype.recommendations.notes %}
+                            <div class="automatic-somatotype-summary__notes">
+                                {% for note in preview.metadata.somatotype.recommendations.notes %}<small>{{ note }}</small>{% endfor %}
+                            </div>
+                        {% endif %}
+                    </section>
+                {% endif %}
+
                 {% if preview.metadata %}
                     <div class="automatic-generation-meta">
                         <strong>{% trans 'مبنای پیشنهاد' %}</strong>
                         <span>{% trans 'نسخه الگوریتم' %}: {{ preview.metadata.algorithm_version }}</span>
                         <span>{% trans 'بذر بازتولید' %}: <code>{{ preview.metadata.seed }}</code></span>
+                        <span>{% trans 'گروه سنی' %}: {{ preview.metadata.age_group }}{% if preview.metadata.age|default_if_none:'' %} · {{ preview.metadata.age }} {% trans 'سال' %}{% endif %}</span>
+                        <span>{% trans 'نسخه قواعد سنی' %}: {% for version in preview.metadata.age_rule_versions %}{{ version }}{% if not forloop.last %}، {% endif %}{% empty %}{% trans 'پیش‌فرض' %}{% endfor %}</span>
+                        {% if preview.metadata.age_rule_selection_reason %}<small>{% trans 'دلیل انتخاب نسخه' %}: {{ preview.metadata.age_rule_selection_reason }}</small>{% endif %}
+                        <small>{% trans 'سقف حرکت‌های یک‌طرفه و جانبی' %}: {% trans 'حداکثر ۱۵ تکرار در هر ست' %}</small>
                     {% if preview.metadata.equipment_ids %}
                         <span>{% trans 'تجهیزات انتخاب‌شده' %}: {{ preview.metadata.equipment_ids|length }}</span>
                         <span>{% trans 'حرکت کنارگذاشته‌شده به‌دلیل تجهیزات' %}: {{ preview.metadata.excluded_equipment_count }}</span>
@@ -381,6 +443,15 @@
                     </div>
                 {% endif %}
 
+                <section class="automatic-supplements" aria-labelledby="automatic-supplements-title">
+                    <div class="admin-program-section-head">
+                        <div><h2 id="automatic-supplements-title">{% trans 'پیشنهاد مکمل‌ها' %}</h2><p>{% trans 'پیشنهادها را بررسی کنید؛ هر مورد باید جداگانه تأیید شود و فقط موارد تأییدشده ذخیره می‌شوند.' %}</p></div>
+                    </div>
+                    {% if preview.supplement_warnings %}<ul class="supplement-review-needed" role="status">{% for warning in preview.supplement_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
+                    <div class="automatic-supplement-add-row"><label for="automatic-supplement-rule">{% trans 'افزودن از کتابخانه' %}</label><select class="admin-input" id="automatic-supplement-rule"><option value="">{% trans 'انتخاب مکمل' %}</option></select><button class="admin-secondary-btn admin-secondary-btn--small" type="button" id="automatic-supplement-add">{% trans 'افزودن' %}</button></div>
+                    <div id="automatic-supplement-editor" class="automatic-supplement-list" aria-live="polite"></div>
+                </section>
+
                 <div class="automatic-preview-toolbar">
                     <p>{% trans 'تغییرات شما تا زمان فشردن «ذخیره و ارسال به کاربر» فقط در همین پیش‌نمایش باقی می‌ماند.' %}</p>
                     <button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-preview-toggle>{% trans 'جمع کردن همه روزها' %}</button>
@@ -392,6 +463,7 @@
                 <div id="automatic-correctives-editor" class="automatic-correctives-editor"></div>
                 <input type="hidden" name="days_json" id="id_days_json">
                 <input type="hidden" name="correctives_json" id="id_correctives_json">
+                <input type="hidden" name="supplements_json" id="id_supplements_json">
                 <input type="hidden" name="generation_metadata_json" id="id_generation_metadata_json">
                 <input type="hidden" name="generation_preview_token" id="id_generation_preview_token">
 
@@ -441,6 +513,7 @@
 {{ movement_pattern_body_parts|json_script:"automatic-movement-pattern-body-parts" }}
 {{ finishing_movement_pattern_ids|json_script:"automatic-finishing-movement-pattern-ids" }}
 {{ difficulty_catalog|json_script:"automatic-difficulty-levels" }}
+{{ supplement_catalog|json_script:"automatic-supplement-catalog" }}
 {% endblock %}
 
 {% block extra_js %}
@@ -461,6 +534,7 @@
     const movementPatternBodyPartsNode = document.getElementById("automatic-movement-pattern-body-parts");
     const finishingMovementPatternIdsNode = document.getElementById("automatic-finishing-movement-pattern-ids");
     const difficultyLevelsNode = document.getElementById("automatic-difficulty-levels");
+    const supplementCatalogNode = document.getElementById("automatic-supplement-catalog");
     const preview = parseJson(previewNode ? previewNode.textContent : "", {days: [], correctives: [], metadata: {}});
     const exercises = parseJson(exerciseNode ? exerciseNode.textContent : "", []);
     const cardioExercises = parseJson(cardioExerciseNode ? cardioExerciseNode.textContent : "", []);
@@ -472,6 +546,7 @@
     const correctiveCatalog = parseJson(correctiveNode ? correctiveNode.textContent : "", []);
     const athleteCatalog = parseJson(athleteNode ? athleteNode.textContent : "", []);
     const difficultyLevels = parseJson(difficultyLevelsNode ? difficultyLevelsNode.textContent : "", []);
+    const supplementCatalog = parseJson(supplementCatalogNode ? supplementCatalogNode.textContent : "", []);
     const equipmentInputNodes = Array.from(document.querySelectorAll('input[name="equipment_selection"]'));
     const equipmentSelectAll = document.querySelector("[data-equipment-select-all]");
     const equipmentSelectionIsExplicit = Boolean(document.querySelector('input[name="equipment_selection_present"]'));
@@ -503,6 +578,10 @@
     const correctiveRoot = document.getElementById("automatic-correctives-editor");
     const daysInput = document.getElementById("id_days_json");
     const correctivesInput = document.getElementById("id_correctives_json");
+    const supplementsInput = document.getElementById("id_supplements_json");
+    const supplementsRoot = document.getElementById("automatic-supplement-editor");
+    const supplementRuleSelect = document.getElementById("automatic-supplement-rule");
+    const supplementAddButton = document.getElementById("automatic-supplement-add");
     const generationMetadataInput = document.getElementById("id_generation_metadata_json");
     const generationPreviewTokenInput = document.getElementById("id_generation_preview_token");
     const previewSummary = document.getElementById("automatic-preview-summary");
@@ -512,6 +591,12 @@
     const previewToggleButton = document.querySelector("[data-preview-toggle]");
     const jalaliToday = "{{ jalali_today|escapejs }}";
     let dismissedAdherenceAthleteId = "";
+    let selectedSupplements = Array.isArray(preview.selected_supplements) ? preview.selected_supplements.map(function (item) {
+        const catalogEntry = supplementCatalog.find(function (candidate) {
+            return Number(candidate.rule_id) === Number(item.rule_id) || Number(candidate.supplement_id) === Number(item.supplement_id);
+        });
+        return Object.assign({}, catalogEntry || {}, item);
+    }) : [];
 
     function syncPriorityFields() {
         const enabled = Boolean(priorityToggle && priorityToggle.checked);
@@ -578,6 +663,7 @@
         restThird: "{% trans 'استراحت حرکت سوم' %}",
         note: "{% trans 'نکته' %}",
         sideRepetitions: "{% trans 'تکرار برای هر طرف است.' %}",
+        repCap: "{% trans 'برای این حرکت حداکثر ۱۵ تکرار در هر ست مجاز است.' %}",
         pauseWarning: "{% trans 'هشدار: مدت مکث این حرکت را در توضیحات بیان کنید.' %}",
         mainSettings: "{% trans 'تنظیمات حرکت اصلی' %}",
         secondSettings: "{% trans 'تنظیمات حرکت دوم' %}",
@@ -609,6 +695,11 @@
         invalidExercise: "{% trans 'یکی از حرکت‌های اصلی انتخاب نشده است.' %}",
         invalidCorrective: "{% trans 'یکی از حرکت‌های اصلاحی انتخاب نشده است.' %}",
         invalidDate: "{% trans 'تاریخ پایان نمی‌تواند قبل از تاریخ شروع باشد.' %}",
+        supplementConfirm: "{% trans 'افزودن این مکمل را بررسی و تأیید می‌کنم.' %}",
+        supplementUnconfirmed: "{% trans 'پیش از ذخیره، افزودن همهٔ مکمل‌های پیش‌نویس را تأیید کنید.' %}",
+        supplementSafetyIncomplete: "{% trans 'اطلاعات ایمنی این مکمل کامل نیست؛ یادداشت بازبینی را پر کنید.' %}",
+        supplementSourceAuto: "{% trans 'پیشنهاد خودکار' %}",
+        supplementSourceManual: "{% trans 'افزوده‌شده از کتابخانه' %}",
         expandAll: "{% trans 'باز کردن همه روزها' %}",
         collapseAll: "{% trans 'جمع کردن همه روزها' %}",
         previousDay: "{% trans 'روز قبل' %}",
@@ -1373,9 +1464,12 @@
         return '<label><span>' + esc(label) + '</span><input class="admin-input" data-key="' + esc(key) + '" value="' + esc(value) + '" placeholder="' + esc(placeholder || "") + '" dir="auto"></label>';
     }
 
-    function trainingMethodSelectMarkup(selected) {
-        const current = selected || "normal";
-        return '<label class="automatic-training-method"><span>' + esc(text.trainingMethod) + '</span><select class="admin-input" data-key="training_method">' + trainingMethodOptions.map(function (option) {
+    function trainingMethodSelectMarkup(selected, mainExerciseId) {
+        const main = exerciseById(mainExerciseId, "");
+        const repCap = movementRules(main).unilateral;
+        const available = repCap ? trainingMethodOptions.filter(function (option) { return methodSupportsRepCap(option.value); }) : trainingMethodOptions;
+        const current = available.some(function (option) { return option.value === selected; }) ? selected : "normal";
+        return '<label class="automatic-training-method"><span>' + esc(text.trainingMethod) + '</span><select class="admin-input" data-key="training_method">' + available.map(function (option) {
             return '<option value="' + esc(option.value) + '"' + (option.value === current ? ' selected' : '') + '>' + esc(option.label) + '</option>';
         }).join("") + '</select></label>';
     }
@@ -1399,6 +1493,31 @@
         });
     }
 
+    function repetitionWithinCap(value) {
+        const textValue = normalizePrescriptionDigits(value).toLowerCase();
+        if (!textValue || /ثانیه|دقیقه|seconds?|minutes?|\bsec\b|\bmin\b/.test(textValue)) return true;
+        const numbers = (textValue.match(/\d+/g) || []).map(Number);
+        if (!numbers.length) return false;
+        return /[+<>.]/.test(textValue)
+            ? numbers.reduce(function (total, number) { return total + number; }, 0) <= 15
+            : Math.max.apply(null, numbers) <= 15;
+    }
+
+    function itemHasRepCap(item) {
+        if (!item) return false;
+        return Array.from(item.querySelectorAll("[data-exercise-select]")).some(function (select) {
+            if (!select.value || (select.dataset.key === "exercise" && item.classList.contains("automatic-program-item--cardio"))) return false;
+            return movementRules(exerciseById(select.value, "")).unilateral;
+        });
+    }
+
+    function methodSupportsRepCap(method) {
+        if (method === "21_reps") return false;
+        if (["gvt", "fst_7", "express_circuits", "rest_pause"].includes(method)) return true;
+        const catalog = prescriptionCatalogs[method] || prescriptionCatalogs.normal || {};
+        return (catalog.reps || []).some(repetitionWithinCap);
+    }
+
     function prescriptionSetRange(value) {
         const digits = normalizePrescriptionDigits(value);
         const match = digits.match(/^\s*(\d+)(?:\s*(?:-|–|—|تا|to)\s*(\d+))?/i);
@@ -1408,11 +1527,14 @@
         return minimum > 0 && maximum >= minimum ? [minimum, maximum] : null;
     }
 
-    function repetitionOptionsForSet(values, sets, method) {
+    function repetitionOptionsForSet(values, sets, method, enforceCap) {
         const matchedMethods = ["pyramid", "reverse_pyramid", "low_to_high", "high_to_low"];
         const range = prescriptionSetRange(sets);
-        if (!matchedMethods.includes(method) || !range) return values || [];
-        return (values || []).filter(function (value) {
+        const candidates = (values || []).filter(function (value) {
+            return !enforceCap || repetitionWithinCap(value);
+        });
+        if (!matchedMethods.includes(method) || !range) return candidates;
+        return candidates.filter(function (value) {
             const sequenceLength = normalizePrescriptionDigits(value).match(/\d+/g);
             return sequenceLength && sequenceLength.length >= range[0] && sequenceLength.length <= range[1];
         });
@@ -1450,15 +1572,16 @@
         field.value = [customNote, methodNotes[method] || ""].filter(Boolean).join(" — ");
     }
 
-    function setCatalogPrescription(item, method, catalog, keySeed) {
+    function setCatalogPrescription(item, method, catalog, keySeed, enforceCap) {
         if (!catalog) return false;
+        enforceCap = Boolean(enforceCap || itemHasRepCap(item));
         const compatibleSets = (catalog.sets || []).filter(function (value) {
-            return repetitionOptionsForSet(catalog.reps, value, method).length > 0;
+            return repetitionOptionsForSet(catalog.reps, value, method, enforceCap).length > 0;
         });
         const setOptions = compatibleSets.length ? compatibleSets : (catalog.sets || []);
         const setIndex = stableCatalogIndex(setOptions, keySeed + ":sets");
         const sets = setIndex >= 0 ? setOptions[setIndex] : "";
-        const reps = repetitionOptionsForSet(catalog.reps, sets, method);
+        const reps = repetitionOptionsForSet(catalog.reps, sets, method, enforceCap);
         const rest = catalog.rest || [];
         const values = {
             sets: sets,
@@ -1610,17 +1733,19 @@
 
     function normalizeMovementName(value) {
         return String(value || "").toLocaleLowerCase()
-            .replace(/[\u200c\u200d\s]+/g, "")
+            .replace(/[\u200c\u200d\s\-_/.,()]+/g, "")
             .replace(/[ي]/g, "ی").replace(/[ك]/g, "ک");
     }
 
     function movementRules(exercise) {
         const name = normalizeMovementName([exercise && exercise.name, exercise && exercise.name_en].join(" "));
         const unilateral = [
-            "تناوبی", "متناوب", "تکدست", "تکپا", "چرخشی", "پهلو", "چپوراست", "جانبی",
+            "تناوبی", "متناوب", "تکدست", "تکپا", "یکطرفه", "چرخشی", "پهلو", "چپوراست", "جانبی",
             "راهرفتن", "اسپلیت", "لانگز", "لانج", "بلغاری", "ساید", "unilateral",
-            "alternating", "lunge", "bulgarian", "side"
-        ].some(function (keyword) { return name.includes(normalizeMovementName(keyword)); });
+            "alternating", "alternately", "singlearm", "onearm", "singlehand", "onehand",
+            "singleleg", "oneleg", "singlefoot", "onefoot", "onehanded", "lunge", "bulgarian", "side", "lateral", "sidetoside", "walking",
+            "split", "rotational", "rotation"
+        ].some(function (keyword) { return name.includes(normalizeMovementName(keyword)); }) || Boolean(exercise && exercise.rep_cap);
         const pause = ["مکثدار", "ایستا", "ایزومتریک", "ثابت", "isometric", "pause", "hold"]
             .some(function (keyword) { return name.includes(normalizeMovementName(keyword)); });
         const pressure = normalizeMovementName(exercise && exercise.pressure_type);
@@ -1654,10 +1779,23 @@
         if (hints) {
             hints.innerHTML =
                 (isUnilateral ? '<p class="automatic-movement-rule-hint">' + esc(text.sideRepetitions) + '</p>' : "") +
+                (isUnilateral ? '<p class="automatic-movement-rule-hint">' + esc(text.repCap) + '</p>' : "") +
                 (needsPause ? '<p class="automatic-pause-warning">⚠ ' + esc(text.pauseWarning) + '</p>' : "");
         }
 
         const method = itemElement.querySelector('[data-key="training_method"]');
+        if (method) {
+            const enforceRepCap = itemHasRepCap(itemElement);
+            Array.from(method.options).forEach(function (option) {
+                const unavailable = enforceRepCap && !methodSupportsRepCap(option.value);
+                option.disabled = unavailable;
+                option.hidden = unavailable;
+            });
+            if (enforceRepCap && !methodSupportsRepCap(method.value)) {
+                method.value = "normal";
+                applyMethodPrescription(itemElement, "normal");
+            }
+        }
         const methodName = method ? method.value : "normal";
         const selectedCatalog = prescriptionCatalogs[methodName] || {};
         const normalCatalog = prescriptionCatalogs.normal || {};
@@ -1704,7 +1842,7 @@
                                     '<button type="button" class="admin-secondary-btn admin-secondary-btn--small automatic-program-item__remove" data-item-remove>' + esc(text.remove) + '</button>' +
                                 '</div>' +
                                 '<div class="automatic-program-item__body" id="' + itemBodyId + '"><div class="automatic-program-item__grid">' +
-                                    '<div class="automatic-program-item__main"><span>' + esc(text.movementMain) + '</span>' + exerciseSelectMarkup(item.exercise, false, "", "exercise", item.body_part_filter) + (item.exercise_type === "cardio" ? "" : trainingMethodSelectMarkup(item.training_method || "normal") + '<small class="automatic-training-method__notice" data-method-fallback hidden></small>') + '</div>' +
+                                    '<div class="automatic-program-item__main"><span>' + esc(text.movementMain) + '</span>' + exerciseSelectMarkup(item.exercise, false, "", "exercise", item.body_part_filter) + (item.exercise_type === "cardio" ? "" : trainingMethodSelectMarkup(item.training_method || "normal", item.exercise) + '<small class="automatic-training-method__notice" data-method-fallback hidden></small>') + '</div>' +
                                     '<div class="automatic-selection-reason" data-selection-reason-display' + (item.selection_reason ? '' : ' hidden') + '><strong>' + esc(text.selectionReason) + '</strong><span>' + esc(item.selection_reason || '') + '</span>' + (item.selection_score !== null && item.selection_score !== undefined ? '<small>' + esc(text.compatibilityScore) + ': ' + esc(item.selection_score) + '/100</small>' : '') + '</div>' +
                                     '<input type="hidden" data-key="selection_reason" value="' + esc(item.selection_reason || '') + '"><input type="hidden" data-key="selection_score" value="' + esc(item.selection_score == null ? '' : item.selection_score) + '">' +
                                     '<input type="hidden" data-key="generated_exercise" value="' + esc(item.generated_exercise || '') + '"><input type="hidden" data-key="goal" value="' + esc(item.goal || '') + '"><input type="hidden" data-key="reps_min" value="' + esc(item.reps_min == null ? '' : item.reps_min) + '"><input type="hidden" data-key="reps_max" value="' + esc(item.reps_max == null ? '' : item.reps_max) + '"><input type="hidden" data-key="warmup_sets" value="' + esc(JSON.stringify(item.warmup_sets || [])) + '"><input type="hidden" data-key="previous_performance" value="' + esc(JSON.stringify(item.previous_performance || {})) + '"><input type="hidden" data-key="weekly_set_targets" value="' + esc(JSON.stringify(item.weekly_set_targets || {})) + '">' +
@@ -1775,6 +1913,86 @@
                 : '<p class="automatic-correctives-editor__empty">' + esc(text.noCorrectives) + '</p>');
     }
 
+    function renderSupplementEditor() {
+        if (!supplementsRoot) return;
+        if (supplementRuleSelect) {
+            supplementRuleSelect.innerHTML = '<option value="">' + esc("{% trans 'انتخاب مکمل' %}") + '</option>' +
+                supplementCatalog.map(function (item) {
+                    return '<option value="' + esc(item.rule_id) + '">' + esc(item.name) + ' · ' + esc(item.ais_group_label || "") + ' · ' + esc(item.goal_label) + '</option>';
+                }).join("");
+        }
+        supplementsRoot.innerHTML = selectedSupplements.map(function (item, index) {
+            const min = item.dose_min || "0.001";
+            const max = item.dose_max || "999999";
+            const reviewReasons = Array.isArray(item.review_reasons) ? item.review_reasons : [];
+            return '<article class="automatic-supplement-card" data-supplement-row="' + index + '">' +
+                '<header><div><strong>' + esc(item.name) + '</strong><small>' + esc(item.active_ingredient || item.category_label || "") + ' · ' + esc(item.use_family_label || "") + ' · ' + esc(item.ais_group_label || "") + ' · ' + esc(item.goal_label || "") + '</small></div>' +
+                '<button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-supplement-remove>' + esc("{% trans 'حذف' %}") + '</button></header>' +
+                '<p class="automatic-supplement-card__source">' + esc(item.source === "auto" ? text.supplementSourceAuto : text.supplementSourceManual) + '</p>' +
+                (item.rationale ? '<p>' + esc(item.rationale) + '</p>' : '') +
+                (item.safety_notes ? '<p class="supplement-safety-note">' + esc(item.safety_notes) + '</p>' : '') +
+                (item.contraindications ? '<p><strong>' + esc("{% trans 'موارد منع مصرف' %}") + ':</strong> ' + esc(item.contraindications) + '</p>' : '') +
+                (item.drug_interactions ? '<p><strong>' + esc("{% trans 'تداخل دارویی' %}") + ':</strong> ' + esc(item.drug_interactions) + '</p>' : '') +
+                (reviewReasons.length ? '<ul class="supplement-review-needed">' + reviewReasons.map(function (reason) { return '<li>' + esc(reason) + '</li>'; }).join("") + '</ul>' : '') +
+                (item.duration ? '<p><strong>' + esc("{% trans 'مدت مصرف یا زمان بازبینی' %}") + ':</strong> ' + esc(item.duration) + '</p>' : '') +
+                (item.monitoring_notes ? '<p><strong>' + esc("{% trans 'پایش' %}") + ':</strong> ' + esc(item.monitoring_notes) + '</p>' : '') +
+                (item.brand_product && !(item.brand_products || []).some(function (product) { return String(product.id) === String(item.brand_product_id); }) ? '<p class="supplement-review-needed">' + esc("{% trans 'محصول انتخاب‌شده در نسخه قبلی دیگر در فهرست جاری تأییدشده نیست' %}") + ': ' + esc(item.brand_product) + ' · ' + esc("{% trans 'برای ادامه، محصول دیگری انتخاب کنید یا انتخاب را پاک کنید.' %}") + '</p>' : '') +
+                '<div class="supplement-fields-grid">' +
+                '<label><span>' + esc("{% trans 'مقدار' %}") + '</span><input class="admin-input" type="number" min="' + esc(min) + '" max="' + esc(max) + '" step="0.001" value="' + esc(item.dose || "") + '" data-supp-key="dose" required></label>' +
+                '<label><span>' + esc("{% trans 'واحد' %}") + '</span><input class="admin-input" value="' + esc(item.dose_unit_label || item.dose_unit || "") + '" readonly></label>' +
+                '<label><span>' + esc("{% trans 'دفعات مصرف' %}") + '</span><input class="admin-input" maxlength="120" value="' + esc(item.frequency || "") + '" data-supp-key="frequency" required></label>' +
+                '<label><span>' + esc("{% trans 'زمان مصرف' %}") + '</span><input class="admin-input" maxlength="120" value="' + esc(item.timing || "") + '" data-supp-key="timing"></label>' +
+                '</div>' +
+                (item.brand_products && item.brand_products.length ? '<label class="field-group automatic-supplement-brand"><span>' + esc("{% trans 'محصول برند اختیاری' %}") + '</span><select class="admin-input" data-supp-key="brand_product_id"><option value="">' + esc("{% trans 'بدون انتخاب محصول مشخص' %}") + '</option>' + item.brand_products.map(function (product) { return '<option value="' + esc(product.id) + '"' + (String(item.brand_product_id || "") === String(product.id) ? ' selected' : '') + '>' + esc(product.brand + ' · ' + product.name) + (product.product_type_label ? ' · ' + esc(product.product_type_label) : '') + ' · ' + esc(product.registry_month || "") + '</option>'; }).join("") + '</select><small>' + esc("{% trans 'نام محصول در فهرست منبع جاری است؛ این موضوع تأیید بچ محصول یا جایگزین بررسی برچسب نیست.' %}") + '</small></label>' : '') +
+                (item.review_required ? '<label class="field-group"><span>' + esc("{% trans 'یادداشت بازبینی انسانی' %}") + '</span><textarea class="admin-input" rows="2" data-supp-key="review_note" required>' + esc(item.review_note || "") + '</textarea></label>' : '') +
+                '<label class="automatic-supplement-confirm"><input type="checkbox" data-supp-key="confirmed"' + (item.confirmed === true ? " checked" : "") + '><span>' + esc(text.supplementConfirm) + '</span></label>' +
+                '</article>';
+        }).join("") || '<p class="automatic-supplement-empty">' + esc("{% trans 'مکملی به پیش‌نویس اضافه نشده است.' %}") + '</p>';
+    }
+
+    function collectSupplements() {
+        if (!supplementsRoot || !supplementsInput) return;
+        selectedSupplements = Array.from(supplementsRoot.querySelectorAll("[data-supplement-row]")).map(function (row) {
+            const index = Number(row.dataset.supplementRow);
+            const value = Object.assign({}, selectedSupplements[index] || {});
+            row.querySelectorAll("[data-supp-key]").forEach(function (input) {
+                value[input.dataset.suppKey] = input.type === "checkbox" ? input.checked : input.value;
+            });
+            return value;
+        });
+        supplementsInput.value = JSON.stringify(selectedSupplements);
+    }
+
+    if (supplementsRoot) {
+        supplementsRoot.addEventListener("click", function (event) {
+            const remove = event.target.closest("[data-supplement-remove]");
+            if (!remove) return;
+            const row = remove.closest("[data-supplement-row]");
+            const index = Number(row && row.dataset.supplementRow);
+            if (Number.isInteger(index)) selectedSupplements.splice(index, 1);
+            renderSupplementEditor();
+            collectSupplements();
+        });
+        supplementsRoot.addEventListener("input", collectSupplements);
+        supplementsRoot.addEventListener("change", collectSupplements);
+    }
+    if (supplementAddButton && supplementRuleSelect) {
+        supplementAddButton.addEventListener("click", function () {
+            const item = supplementCatalog.find(function (candidate) { return String(candidate.rule_id) === String(supplementRuleSelect.value); });
+            if (!item) return;
+            if (selectedSupplements.some(function (selected) { return Number(selected.supplement_id) === Number(item.supplement_id); })) {
+                setFormStatus("{% trans 'این مکمل از قبل در برنامه وجود دارد.' %}");
+                return;
+            }
+            selectedSupplements.push(Object.assign({}, item, {source: "manual", review_note: "", confirmed: false}));
+            renderSupplementEditor();
+            collectSupplements();
+            supplementRuleSelect.value = "";
+        });
+    }
+    renderSupplementEditor();
+    collectSupplements();
+
     function collectPreview() {
         if (!daysRoot || !daysInput) return;
         preview.days = Array.from(daysRoot.querySelectorAll(".automatic-day")).map(function (day) {
@@ -1806,6 +2024,7 @@
             : [];
         daysInput.value = JSON.stringify(preview.days);
         if (correctivesInput) correctivesInput.value = JSON.stringify(preview.correctives);
+        collectSupplements();
         if (generationMetadataInput) generationMetadataInput.value = JSON.stringify(preview.metadata || {});
         if (generationPreviewTokenInput) generationPreviewTokenInput.value = preview.token || "";
         updatePreviewSummary();
@@ -1975,6 +2194,21 @@
                 correctiveSelect.focus();
                 return false;
             }
+        }
+
+        collectSupplements();
+        const unconfirmedSupplement = (selectedSupplements || []).find(function (item) {
+            return item.confirmed !== true;
+        });
+        if (unconfirmedSupplement) {
+            setFormStatus(text.supplementUnconfirmed);
+            const firstUnconfirmed = supplementsRoot && supplementsRoot.querySelector('[data-supp-key="confirmed"]:not(:checked)');
+            if (firstUnconfirmed) {
+                firstUnconfirmed.classList.add("is-invalid");
+                firstUnconfirmed.setAttribute("aria-invalid", "true");
+                firstUnconfirmed.focus();
+            }
+            return false;
         }
 
         if (startDateInput && endDateInput && startDateInput.value && endDateInput.value && endDateInput.value < startDateInput.value) {
@@ -2385,6 +2619,7 @@
     if (editor) {
         editor.addEventListener("submit", function (event) {
             collectSessionTargets();
+            collectSupplements();
             const submitter = event.submitter;
             const action = submitter ? submitter.value : "generate";
             const sessionError = syncSessionCountWarning();

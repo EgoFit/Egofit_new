@@ -472,6 +472,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "account.scan_athlete_health_trends",
         "schedule": 86400.0,
     },
+    "sync-informed-sport-registry": {
+        "task": "account.sync_informed_sport_registry",
+        "schedule": 604800.0,
+    },
 }
 WEBPUSH_VAPID_PUBLIC_KEY = os.getenv("WEBPUSH_VAPID_PUBLIC_KEY", "").strip()
 WEBPUSH_VAPID_PRIVATE_KEY = os.getenv("WEBPUSH_VAPID_PRIVATE_KEY", "").strip()
@@ -505,3 +509,8 @@ WHATSAPP_TEMPLATE_INCLUDE_BODY = env_bool("WHATSAPP_TEMPLATE_INCLUDE_BODY", defa
 API_ACCESS_TOKEN_TTL_MINUTES = int(os.getenv("API_ACCESS_TOKEN_TTL_MINUTES", "15"))
 API_REFRESH_TOKEN_TTL_DAYS = int(os.getenv("API_REFRESH_TOKEN_TTL_DAYS", "30"))
 API_CORS_ALLOWED_ORIGINS = env_list("API_CORS_ALLOWED_ORIGINS", "")
+USDA_FDC_API_KEY = os.getenv("USDA_FDC_API_KEY", "").strip()
+API_NINJAS_KEY = os.getenv("API_NINJAS_KEY", "").strip()
+# Enable this only after the API Ninjas plan and written permission allow storing
+# its nutrition results in this application's food library.
+API_NINJAS_IMPORT_ENABLED = env_bool("API_NINJAS_IMPORT_ENABLED", default=False)

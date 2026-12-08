@@ -18,18 +18,11 @@
                 <strong>{{ dashboard_feed.title }}</strong>
                 <p>{{ dashboard_feed.body }}</p>
             </div>
-            <button type="button" class="dashboard-feed-banner__close" data-dashboard-feed-close aria-label="{% trans 'بستن پیام' %}">×</button>
-        </article>
-    {% endif %}
-
-    {% if mood_checkin_pending %}
-        <article class="dashboard-feed-banner dashboard-feed-banner--mood" role="status">
-            <span class="dashboard-feed-banner__icon" aria-hidden="true">📝</span>
-            <div class="dashboard-feed-banner__body">
-                <strong>{% trans 'ارزیابی امروزتان را ثبت کنید' %}</strong>
-                <p>{% trans 'فرم روحیات و ضربان قلب امروز هنوز کامل نشده است.' %}</p>
-                <a class="dashboard-feed-banner__action" href="{% url 'register:profile_mood' %}">{% trans 'رفتن به فرم خلقیات' %}<span aria-hidden="true">←</span></a>
-            </div>
+            <form method="post" action="{% url 'register:profile' %}" class="dashboard-feed-banner__dismiss-form">
+                {% csrf_token %}
+                <input type="hidden" name="notification_key" value="{{ dashboard_feed.key }}">
+                <button type="submit" class="dashboard-feed-banner__close" aria-label="{% trans 'بستن پیام' %}">×</button>
+            </form>
         </article>
     {% endif %}
 
@@ -48,19 +41,40 @@
         </div>
     </article>
 
-    {% if mood_reminder_enabled or mood_reminder_prompt_due %}
-        {% include 'account/_mood-reminder.html' %}
-    {% endif %}
+    <section class="dashboard-overview" aria-label="{% trans 'خلاصهٔ حساب کاربری' %}">
+        <h2 class="dashboard-overview__title">{% trans 'نمای کلی حساب' %}</h2>
+        <div class="dashboard-overview__grid">
+            {% for card in dashboard_cards %}
+                <a class="dashboard-overview-card dashboard-overview-card--{{ card.key }}"
+                   href="{% if card.key == 'courses' %}{% url 'register:profile_course' %}{% elif card.key == 'orders' %}{% url 'register:profile_financial' %}{% elif card.key == 'comments' %}{% url 'register:profile_comments' %}{% else %}{% url 'register:profile_notifications' %}{% endif %}"
+                   aria-label="{{ card.label }}: {{ card.value }}">
+                    <span class="dashboard-overview-card__label">{{ card.label }}</span>
+                    {% if card.key != 'notifications' or card.value %}
+                        <strong class="dashboard-overview-card__value">{{ card.value|persian_digits }}</strong>
+                    {% endif %}
+                    <span class="dashboard-overview-card__action">{% trans 'مشاهده' %}<span aria-hidden="true">←</span></span>
+                </a>
+            {% endfor %}
+        </div>
+    </section>
 
+    <div class="profile-metric-heading">
+        <div>
+            <h2>{% trans 'اطلاعات بدنی و فردی' %}</h2>
+            <p>{% trans 'برای ویرایش هر مورد، کارت آن را انتخاب کنید.' %}</p>
+        </div>
+    </div>
     <section class="profile-metric-grid">
         {% for card in profile_overview_cards %}
-            <a href="{% url card.edit_url %}" class="profile-metric-card {% if card.full_width %}profile-metric-card--wide{% endif %} {% if card.icon == 'blood_group' %}profile-metric-card--blood{% endif %}">
+            <a href="{% url card.edit_url %}" class="profile-metric-card {% if card.full_width %}profile-metric-card--wide{% endif %} {% if card.icon == 'blood_group' %}profile-metric-card--blood{% endif %}"
+               aria-label="{% blocktrans with label=card.label value=card.value %}ویرایش {{ label }}؛ مقدار فعلی {{ value }}{% endblocktrans %}">
                 <div class="profile-metric-card__icon" aria-hidden="true">
                     {% include 'includes/profile_metric_icon.html' with icon=card.icon %}
                 </div>
                 <div class="profile-metric-card__content">
                     <span class="profile-metric-card__label">{{ card.label }}</span>
                     <strong class="profile-metric-card__value">{% if card.key == 'birth_date' %}{{ card.value|persian_digits }}{% else %}{{ card.value }}{% endif %}</strong>
+                    <span class="profile-metric-card__edit">{% trans 'ویرایش' %}<span aria-hidden="true">←</span></span>
                 </div>
             </a>
         {% endfor %}
@@ -76,11 +90,16 @@
                 {% for item in recent_courses %}
                     <a href="{% url 'home:series_episodes' item.id %}" class="dashboard-course-card">
                         <span class="dashboard-course-card__thumb">
-                            {% if item.image %}<img src="{{ item.image|public_media_url }}" alt="" loading="lazy">{% endif %}
+                            {% if item.image %}
+                                <img src="{{ item.image|public_media_url }}" alt="" loading="lazy">
+                            {% else %}
+                                <span class="dashboard-course-card__thumb-placeholder" aria-hidden="true">▶</span>
+                            {% endif %}
                         </span>
                         <span class="dashboard-course-card__body">
                             <strong class="dashboard-course-card__title">{{ item.title }}</strong>
                             <span class="dashboard-course-card__meta">{{ item.author }}</span>
+                            <span class="dashboard-course-card__action">{% trans 'مشاهده دوره' %}<span aria-hidden="true">←</span></span>
                         </span>
                     </a>
                 {% endfor %}
@@ -93,13 +112,42 @@
         {% endif %}
     </section>
 
+    <section class="dashboard-payment" aria-labelledby="dashboard-payment-title">
+        <div class="dashboard-payment__head">
+            <h2 id="dashboard-payment-title">{% trans 'آخرین سفارش پرداخت‌شده' %}</h2>
+            <a href="{% url 'register:profile_financial' %}">{% trans 'همهٔ سفارش‌ها' %}<span aria-hidden="true">←</span></a>
+        </div>
+        {% if recent_orders %}
+            {% with order=recent_orders.0 %}
+                <a class="dashboard-payment-card" href="{% url 'cart:order_detail' order.id %}">
+                    <span class="dashboard-payment-card__identity">
+                        <span>{% trans 'شماره سفارش' %}</span>
+                        <strong dir="ltr">{{ order.order_number|default:order.id }}</strong>
+                    </span>
+                    <span class="dashboard-payment-card__status">{% trans 'پرداخت‌شده' %}</span>
+                    <span class="dashboard-payment-card__date">{{ order.paid_at|default:order.created_at|to_jalali }}</span>
+                    <strong class="dashboard-payment-card__amount">{{ order.total_price|persian_digits }} <small>{% trans 'تومان' %}</small></strong>
+                    <span class="dashboard-payment-card__action">{% trans 'جزئیات سفارش' %}<span aria-hidden="true">←</span></span>
+                </a>
+            {% endwith %}
+        {% else %}
+            <div class="dashboard-payment-card dashboard-payment-card--empty">
+                <p>{% trans 'هنوز پرداخت موفقی ثبت نشده است.' %}</p>
+                <a href="{% url 'register:profile_financial' %}">{% trans 'رفتن به مالی و سفارش‌ها' %}<span aria-hidden="true">←</span></a>
+            </div>
+        {% endif %}
+    </section>
+
     <section class="profile-composition" aria-labelledby="profile-composition-title">
         <header class="profile-composition__header">
             <div>
                 <span class="profile-composition__eyebrow">{% trans 'گزارش بدن' %}</span>
                 <h2 id="profile-composition-title">{% trans 'ترکیب بدنی و روند پیشرفت' %}</h2>
             </div>
-            <a class="profile-composition__all-link" href="{% url 'register:profile_analysis' %}">{% trans 'جزئیات آنالیز' %}<span aria-hidden="true">←</span></a>
+            <div class="profile-composition__actions">
+                <a class="profile-composition__all-link" href="{% url 'register:profile_analysis' %}">{% trans 'جزئیات آنالیز' %}<span aria-hidden="true">←</span></a>
+                <a class="profile-composition__all-link" href="{% url 'register:profile_nutrition_preferences' %}">{% trans 'ترجیحات غذایی' %}<span aria-hidden="true">←</span></a>
+            </div>
         </header>
 
         <div class="profile-composition__grid">
@@ -177,5 +225,4 @@
         <script src="{% static 'js/vendor/chart.umd.min.js' %}"></script>
         <script src="{% static 'js/profile-composition.js' %}"></script>
     {% endif %}
-    {% if mood_reminder_enabled or mood_reminder_prompt_due %}<script src="{% static 'js/mood-reminder.js' %}"></script>{% endif %}
 {% endblock %}

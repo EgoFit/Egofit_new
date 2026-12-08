@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
 from account.domain.body_composition.calculator import calculate_bmi
@@ -28,7 +29,7 @@ class ProfileDashboardService:
         notifications_count = self.notification_service.get_notifications_count(user)
         recent_notifications = list(self.notification_service.get_dashboard_notifications(user, limit=5))
         recent_courses = list(learning_courses[:4])
-        recent_orders = list(paid_orders[:5])
+        recent_orders = list(paid_orders.order_by("-paid_at", "-created_at")[:5])
         recent_comments = list(comments[:5])
         return {
             "items": recent_courses,
@@ -42,7 +43,7 @@ class ProfileDashboardService:
             "recent_notifications": recent_notifications,
             "dashboard_cards": [
                 {"key": "courses", "label": _("دوره‌های من"), "value": learning_courses_count},
-                {"key": "orders", "label": _("سفارش‌ها"), "value": paid_orders_count},
+                {"key": "orders", "label": _("پرداخت‌های موفق"), "value": paid_orders_count},
                 {"key": "comments", "label": _("دیدگاه‌ها"), "value": comments_count},
                 {"key": "notifications", "label": _("اعلان‌ها"), "value": notifications_count},
             ],
@@ -58,14 +59,17 @@ class ProfileDashboardService:
         *,
         recent_notifications: list[Any] | None = None,
     ) -> dict[str, Any] | None:
-        """Return a birthday banner or the latest dashboard notification."""
+        """Return an undismissed birthday banner or the latest dashboard notification."""
         if is_birthday_today(user.birth_date_jalali):
-            display_name = user.display_name or user.fullname
-            return {
-                "kind": "birthday",
-                "title": _("🎉 تولدت مبارک، %(name)s!") % {"name": display_name},
-                "body": _("تیم ایگوفیت برات یک سال پر از پیشرفت آرزو می‌کند."),
-            }
+            birthday_key = f"birthday:{timezone.localdate().isoformat()}"
+            if not self.notification_service.is_profile_notification_dismissed(user, birthday_key):
+                display_name = user.display_name or user.fullname
+                return {
+                    "kind": "birthday",
+                    "key": birthday_key,
+                    "title": _("🎉 تولدت مبارک، %(name)s!") % {"name": display_name},
+                    "body": _("تیم ایگوفیت برات یک سال پر از پیشرفت آرزو می‌کند."),
+                }
         notifications = (
             recent_notifications
             if recent_notifications is not None
@@ -80,8 +84,12 @@ class ProfileDashboardService:
             None,
         )
         if notification:
+            notification_key = f"notification:{notification.pk}"
+            if self.notification_service.is_profile_notification_dismissed(user, notification_key):
+                return None
             return {
                 "kind": "news",
+                "key": notification_key,
                 "title": notification.title,
                 "body": notification.message,
                 "created_at": notification.created_at,

@@ -119,6 +119,68 @@ test("admin navigation and wide tables stay usable at the breakpoint edges", asy
   }
 });
 
+test("coach portal has its own theme and responsive navigation", async ({ page }) => {
+  await page.setContent(`
+    <body class="coach-portal-dashboard" dir="rtl">
+      <main class="coach-app">
+        <header class="coach-header"><a class="coach-header__brand" href="#">Coach</a></header>
+        <div class="coach-app__layout">
+          <aside class="coach-app__sidebar"><nav class="coach-nav">Coach navigation</nav></aside>
+          <section class="coach-app__content">
+            <section class="admin-screen"><h1 class="admin-screen__title">Roster</h1><p class="admin-screen__lead">Your athletes</p></section>
+            <section class="analysis-screen">Analysis page</section>
+            <section class="nutrition-plan-editor">Nutrition page</section>
+          </section>
+        </div>
+        <nav class="coach-bottom-nav"><a class="coach-bottom-nav__item is-active" href="#">Roster</a></nav>
+      </main>
+    </body>
+  `);
+  await addStyles(page, ["assets/css/tokens.css", "assets/css/app.css", "assets/css/coach-portal.css"]);
+
+  const states = [];
+  for (const width of [320, 760, 969, 970, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    states.push(await page.evaluate(() => ({
+      sidebar: getComputedStyle(document.querySelector(".coach-app__sidebar")).display,
+      bottomNav: getComputedStyle(document.querySelector(".coach-bottom-nav")).display,
+      primary: getComputedStyle(document.body).getPropertyValue("--primary").trim(),
+      pageWidth: document.documentElement.scrollWidth,
+      contentBackground: getComputedStyle(document.querySelector(".coach-app__content")).backgroundColor,
+      contentRadius: getComputedStyle(document.querySelector(".coach-app__content")).borderRadius,
+      pageBackgrounds: [...document.querySelectorAll(
+        ".coach-app__content > .admin-screen, .coach-app__content > .analysis-screen, .coach-app__content > .nutrition-plan-editor",
+      )].map((element) => getComputedStyle(element).backgroundColor),
+      pagePadding: getComputedStyle(document.querySelector(".coach-app__content > .admin-screen")).padding,
+    })));
+  }
+
+  expect(states.map((state) => [state.sidebar, state.bottomNav])).toEqual([
+    ["none", "flex"], ["none", "flex"], ["none", "flex"], ["block", "none"], ["block", "none"],
+  ]);
+  expect(states.every((state) => state.primary === "#0f766e")).toBe(true);
+  expect(states.every((state) => state.contentBackground === "rgb(237, 247, 245)")).toBe(true);
+  expect(states.every((state) => Number.parseFloat(state.contentRadius) >= 18)).toBe(true);
+  expect(states.every((state) => state.pageBackgrounds.every((color) => color === "rgb(255, 255, 255)") && state.pageBackgrounds.length === 3)).toBe(true);
+  expect(states.every((state) => Number.parseFloat(state.pagePadding) >= 14)).toBe(true);
+  expect(
+    states.every((state, index) => state.pageWidth <= [320, 760, 969, 970, 1280][index] + 1),
+    JSON.stringify(states),
+  ).toBe(true);
+
+  await page.locator("html").evaluate((html) => html.classList.add("dark"));
+  const darkSurface = await page.locator(".coach-app__content").evaluate((element) => ({
+    content: getComputedStyle(element).backgroundColor,
+    page: getComputedStyle(element.querySelector(":scope > .admin-screen")).backgroundColor,
+  }));
+  expect(darkSurface.content).toBe("rgb(16, 34, 33)");
+  expect(darkSurface.page).toBe("rgb(21, 41, 39)");
+
+  await page.setContent('<body class="admin-dashboard"><main class="admin-app">Admin</main></body>');
+  await addStyles(page, ["assets/css/admin-portal-theme.css"]);
+  expect(await page.locator("body").evaluate((body) => getComputedStyle(body).getPropertyValue("--primary").trim())).toBe("#1e3a8a");
+});
+
 test("account navigation switches between the sidebar and bottom bar at 970px", async ({ page }) => {
   await page.setContent(`
     <body class="account-dashboard">
@@ -150,6 +212,80 @@ test("account navigation switches between the sidebar and bottom bar at 970px", 
     expect(state.sidebar).toBe(width >= 970 ? "block" : "none");
     expect(state.bottomNav).toBe(width >= 970 ? "none" : "flex");
     expect(state.pageWidth).toBeLessThanOrEqual(width + 1);
+  }
+});
+
+test("financial history and dashboard shortcuts remain usable across breakpoints", async ({ page }) => {
+  await page.setContent(`
+    <body class="account-dashboard admin-dashboard" dir="rtl">
+      <main class="account-app admin-app">
+        <div class="account-app__layout admin-app__layout">
+          <aside class="account-app__sidebar admin-app__sidebar">Sidebar</aside>
+          <section class="account-app__content admin-app__content">
+            <nav class="analysis-jump-nav" aria-label="Analysis sections">
+              <a href="#somatotype">Somatotype</a><a href="#metrics">Metrics</a>
+              <a href="#nutrition">Nutrition</a><a href="#trends">Trends</a>
+            </nav>
+            <section class="profile-screen profile-financial-screen">
+              <header class="profile-screen__header profile-financial-heading"><div><h1>Financial history</h1></div><p>Orders and payment status</p></header>
+              <div class="profile-financial-summary">
+                <article class="profile-financial-summary__card"><span>Paid total</span><strong>120000</strong></article>
+                <article class="profile-financial-summary__card"><span>Paid orders</span><strong>2</strong></article>
+                <article class="profile-financial-summary__card"><span>Pending</span><strong>1</strong></article>
+                <article class="profile-financial-summary__card"><span>Failed</span><strong>0</strong></article>
+              </div>
+              <section class="profile-financial-panel">
+                <form class="profile-financial-filters">
+                  <label class="profile-financial-field">From<input type="date"></label>
+                  <label class="profile-financial-field">To<input type="date"></label>
+                  <label class="profile-financial-field">Status<select><option>All</option></select></label>
+                  <button class="profile-financial-submit">Apply</button>
+                </form>
+                <article class="profile-financial-order">
+                  <div class="profile-financial-order__top"><strong>Order 123</strong><span class="profile-financial-status">Paid</span></div>
+                  <div class="profile-financial-order__products"><span>Course title</span></div>
+                  <div class="profile-financial-order__bottom"><span>2026/12/04</span><strong>120000</strong><a class="profile-financial-order__link" href="#order">Details</a></div>
+                </article>
+              </section>
+            </section>
+            <nav class="admin-finance-jump-nav" aria-label="Finance sections">
+              <a href="#overview">Overview</a><a href="#trend">Trend</a>
+              <a href="#breakdown">Breakdown</a><a href="#coaches">Coaches</a><a href="#users">Users</a>
+            </nav>
+          </section>
+        </div>
+        <nav class="account-bottom-nav admin-bottom-nav">Bottom navigation</nav>
+      </main>
+    </body>
+  `);
+  await addStyles(page, [
+    "assets/css/tokens.css",
+    "assets/css/app.css",
+    "assets/css/account.css",
+    "assets/css/admin-portal.css",
+    "assets/css/dashboard-polish.css",
+    "assets/css/account-mobile.css",
+    "assets/css/responsive.css",
+  ]);
+
+  const widths = [320, 439, 440, 759, 760, 969, 970, 1179, 1180, 1280];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    const state = await page.evaluate(() => ({
+      pageWidth: document.documentElement.scrollWidth,
+      filterColumns: getComputedStyle(document.querySelector(".profile-financial-filters")).gridTemplateColumns.split(" ").length,
+      summaryColumns: getComputedStyle(document.querySelector(".profile-financial-summary")).gridTemplateColumns.split(" ").length,
+      analysisLinks: [...document.querySelectorAll(".analysis-jump-nav a")].every((link) => link.getBoundingClientRect().width > 0),
+      financeLinks: [...document.querySelectorAll(".admin-finance-jump-nav a")].every((link) => link.getBoundingClientRect().width > 0),
+      submitWidth: document.querySelector(".profile-financial-submit").getBoundingClientRect().width,
+    }));
+
+    expect(state.pageWidth).toBeLessThanOrEqual(width + 1);
+    expect(state.filterColumns).toBe(width < 440 ? 1 : width < 1180 ? 2 : 4);
+    expect(state.summaryColumns).toBe(width < 1180 ? 2 : 4);
+    expect(state.analysisLinks).toBe(true);
+    expect(state.financeLinks).toBe(true);
+    expect(state.submitWidth).toBeGreaterThan(0);
   }
 });
 

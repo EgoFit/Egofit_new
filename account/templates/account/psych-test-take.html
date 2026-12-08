@@ -1,0 +1,88 @@
+{% extends 'account/_shell.html' %}
+{% load i18n static %}
+
+{% block title %}{{ definition.short_title }} | {% trans 'آزمون سلامت روان' %}{% endblock %}
+
+{% block extra_css %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/psych-tests.css' %}">{% endblock %}
+
+{% block account_content %}
+<main class="psych-screen psych-take-screen">
+    <a class="psych-quiz-backlink" href="{% url 'register:profile_mood' %}">
+        <span aria-hidden="true">→</span> {% trans 'بازگشت به خلق‌وخو' %}
+    </a>
+
+    <header class="psych-quiz-hero">
+        <div class="psych-quiz-hero__topline">
+            <span class="psych-quiz-hero__eyebrow">{% trans 'خودارزیابی سلامت روان' %}</span>
+            <span class="psych-quiz-hero__code" dir="ltr">{{ definition.short_title }}</span>
+        </div>
+        <div class="psych-quiz-hero__body">
+            <div>
+                <h1>{{ definition.title }}</h1>
+                <p>{{ definition.description }}</p>
+            </div>
+            <div class="psych-quiz-meta" aria-label="{% trans 'مدت و تعداد سؤال‌ها' %}">
+                <span><strong>{{ definition.question_count }}</strong> {% trans 'سؤال' %}</span>
+                <span aria-hidden="true">·</span>
+                <span>≈ {{ definition.duration_minutes }} {% trans 'دقیقه' %}</span>
+            </div>
+        </div>
+        <div class="psych-quiz-hero__note">
+            <span aria-hidden="true">i</span>
+            <p>{{ definition.instructions }}</p>
+        </div>
+    </header>
+
+    <div class="psych-quiz-progress" data-quiz-progress>
+        <div class="psych-quiz-progress__labels">
+            <span>{% trans 'پیشرفت آزمون' %}</span>
+            <span><b data-quiz-current>1</b> {% trans 'از' %} {{ definition.question_count }}</span>
+        </div>
+        <div class="psych-quiz-progress__track" role="progressbar" aria-label="{% trans 'پیشرفت آزمون' %}" aria-valuemin="0" aria-valuemax="{{ definition.question_count }}" aria-valuenow="0" data-quiz-progressbar>
+            <span data-quiz-progress-fill></span>
+        </div>
+        <div class="psych-quiz-progress__steps" aria-hidden="true">
+            {% for item in definition.items %}<i data-quiz-step="{{ forloop.counter0 }}"></i>{% endfor %}
+        </div>
+    </div>
+
+    {% if form_errors %}<div class="psych-form-errors" role="alert">{% for error in form_errors %}<p>{{ error }}</p>{% endfor %}</div>{% endif %}
+    <form method="post" class="psych-question-form" data-psych-quiz data-question-count="{{ definition.question_count }}">
+        {% csrf_token %}
+        {% for item in definition.items %}
+            <fieldset class="psych-question" data-quiz-question data-question-index="{{ forloop.counter0 }}">
+                <legend><span class="psych-question__number">{{ forloop.counter|stringformat:'02d' }}</span><span class="psych-question__text">{{ item.text }}</span></legend>
+                <p class="psych-question__hint">{% trans 'گزینه‌ای را انتخاب کنید که به تجربهٔ شما نزدیک‌تر است.' %}</p>
+                <div class="psych-options">
+                    {% for option in definition.options %}
+                        <label class="psych-option">
+                            <input type="radio" name="answer_{{ forloop.parentloop.counter0 }}" value="{{ option.value }}" required>
+                            <span class="psych-option__marker" aria-hidden="true"></span>
+                            <span class="psych-option__label">{{ option.label }}</span>
+                            <span class="psych-option__check" aria-hidden="true">✓</span>
+                        </label>
+                    {% endfor %}
+                </div>
+            </fieldset>
+        {% endfor %}
+        <div class="psych-quiz-controls" data-quiz-controls hidden>
+            <button type="button" class="psych-quiz-button psych-quiz-button--back" data-quiz-back disabled>{% trans 'سؤال قبل' %}</button>
+            <span class="psych-quiz-controls__hint" data-quiz-hint aria-live="polite"></span>
+            <button type="button" class="psych-quiz-button psych-quiz-button--next" data-quiz-next>{% trans 'سؤال بعد' %}<span aria-hidden="true">←</span></button>
+            <button type="submit" class="psych-quiz-button psych-quiz-button--submit" data-quiz-submit hidden>{% trans 'مشاهده و ثبت نتیجه' %}<span aria-hidden="true">✓</span></button>
+        </div>
+        <button type="submit" class="psych-quiz-fallback-submit" data-quiz-fallback>{% trans 'ثبت پاسخ‌ها و محاسبه نتیجه' %}</button>
+    </form>
+    {% if submitted_answers %}{{ submitted_answers|json_script:'psych-submitted-answers' }}{% endif %}
+
+    <aside class="psych-quiz-disclaimer">
+        <span aria-hidden="true">✦</span>
+        <p>{% trans 'این پرسش‌نامه ابزار غربالگری است و به‌تنهایی تشخیص پزشکی محسوب نمی‌شود. نتیجه را در صورت نگرانی با متخصص سلامت روان در میان بگذارید.' %}</p>
+    </aside>
+</main>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="{% static 'js/psych-test-take.js' %}" defer></script>
+{% endblock %}

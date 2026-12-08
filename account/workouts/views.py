@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 import re
 
+from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -14,10 +16,12 @@ from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
+from django.views.decorators.http import require_GET
 
 from account.models import (
     CorrectiveExercise,
     Exercise,
+    ExerciseTrainingMethod,
     TrainingAdjustmentRecommendation,
     WorkoutPerformanceRecord,
     WorkoutBestRecord,
@@ -27,6 +31,7 @@ from account.models import (
     WorkoutProgramExercise,
     WorkoutProgramFeedback,
     WorkoutProgramPayment,
+    WorkoutSession,
     WorkoutSetResult,
 )
 from account.portal_mixins import UserPortalRequiredMixin
@@ -63,6 +68,15 @@ def _has_workout_program_access(user, program) -> bool:
         )
     )
 
+
+@require_GET
+def workout_offline_service_worker(request):
+    worker_path = Path(settings.BASE_DIR) / "assets" / "js" / "workout-programs-sw.js"
+    response = HttpResponse(worker_path.read_bytes(), content_type="application/javascript; charset=utf-8")
+    response["Service-Worker-Allowed"] = "/accounts/profile/workout-programs/"
+    response["Cache-Control"] = "no-cache"
+    return response
+
 class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, TemplateView):
     template_name = "account/profile-workout-programs.html"
     active_section = "workout"
@@ -85,6 +99,13 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
             for feedback in feedbacks
             if feedback.day_id is not None
         }
+        latest_sessions_by_day = {}
+        day_ids = [day.pk for program in programs for day in program.days.all()]
+        for session in WorkoutSession.objects.filter(
+            user=self.request.user,
+            program_day_id__in=day_ids,
+        ).order_by("-started_at", "-pk"):
+            latest_sessions_by_day.setdefault(session.program_day_id, session)
         legacy_feedback_by_program = {}
         latest_feedback_by_program = {}
         for feedback in sorted(
@@ -110,6 +131,7 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
             program.user_feedback = latest_feedback_by_program.get(program.pk)
             for day_index, day in enumerate(program.days.all()):
                 day.user_feedback = feedback_by_day.get(day.pk)
+                day.latest_session = latest_sessions_by_day.get(day.pk)
                 day.completion_weeks = program.duration_weeks
                 day.completed_count = min(
                     getattr(getattr(day, "progress", None), "completed_count", 0),
@@ -121,6 +143,7 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
             self._attach_performance_context(program)
             self._attach_best_record_context(program)
         context["programs"] = programs
+        context["workout_offline_user_id"] = self.request.user.pk
         try:
             requested_program_id = int(self.request.GET.get("open_program", ""))
         except (TypeError, ValueError):
@@ -321,11 +344,16 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                 recommendation.reviewed_load_kg,
             )
         last_records = {}
+        last_set_records = {}
         for result in WorkoutSetResult.objects.filter(
             session__user=program.user,
             exercise_id__in=exercise_ids,
             completed=True,
         ).select_related("session").order_by("-session__started_at", "-session__pk", "pk"):
+            last_set_records.setdefault(
+                (result.exercise_id, result.slot, result.set_number),
+                result,
+            )
             entry = last_records.setdefault(
                 (result.exercise_id, result.slot),
                 {"load": None, "duration": None, "body_weight": None, "at": result.session.started_at},
@@ -378,6 +406,45 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                         approved_loads=approved_loads,
                         last_records=last_records,
                     )
+                    tracks_each_set = item.training_method in {
+                        ExerciseTrainingMethod.HIGH_TO_LOW,
+                        ExerciseTrainingMethod.LOW_TO_HIGH,
+                        ExerciseTrainingMethod.PYRAMID,
+                        ExerciseTrainingMethod.REVERSE_PYRAMID,
+                    }
+                    set_count = gym_program_service.parse_set_count(sets)
+                    set_reps = ProfileWorkoutProgramsView._set_repetition_targets(
+                        reps,
+                        set_count,
+                        item.training_method,
+                    )
+                    entry_count = set_count if tracks_each_set else 1
+                    set_entries = []
+                    for number in range(1, entry_count + 1):
+                        previous_set = last_set_records.get((exercise.pk, slot, number))
+                        entry_record_context = record_context
+                        if previous_set is not None:
+                            entry_record_context = ProfileWorkoutProgramsView._movement_record_context(
+                                program.user,
+                                exercise,
+                                slot,
+                                approved_loads=approved_loads,
+                                last_records={},
+                                last_entry_override={
+                                    "load": previous_set.actual_load_kg,
+                                    "duration": previous_set.duration_seconds,
+                                    "body_weight": previous_set.body_weight_kg,
+                                    "at": previous_set.session.started_at,
+                                },
+                            )
+                        set_entries.append({
+                            "number": number,
+                            "reps": set_reps[number - 1],
+                            "record_default": entry_record_context["record_default"],
+                            "last_record": entry_record_context["last_record"],
+                            "last_duration": entry_record_context["last_duration"],
+                            "last_record_at": entry_record_context["last_record_at"],
+                        })
                     rows.append(
                         {
                             "item": item,
@@ -387,11 +454,14 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                             "sets": sets,
                             "reps": reps,
                             "rest": rest,
+                            "training_method": item.training_method,
                             "label": label,
                             "record": records.get(exercise.pk) if not (slot == "main" and item.cardio_exercise_id) else None,
                             "input_name": f"best_record_{exercise.pk}" if not (slot == "main" and item.cardio_exercise_id) else "",
                             "set_count": gym_program_service.parse_set_count(sets),
-                            "set_numbers": range(1, gym_program_service.parse_set_count(sets) + 1),
+                            "tracks_each_set": tracks_each_set,
+                            "set_reps": set_reps,
+                            "set_entries": set_entries,
                             "session_prefix": f"session_{item.pk}_{slot}",
                             **record_context,
                         }
@@ -399,7 +469,28 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
             day.workout_rows = rows
 
     @staticmethod
-    def _movement_record_context(user, exercise, slot, *, approved_loads, last_records):
+    def _set_repetition_targets(repetitions, set_count, training_method):
+        set_tracked_methods = {
+            ExerciseTrainingMethod.HIGH_TO_LOW,
+            ExerciseTrainingMethod.LOW_TO_HIGH,
+            ExerciseTrainingMethod.PYRAMID,
+            ExerciseTrainingMethod.REVERSE_PYRAMID,
+        }
+        if training_method not in set_tracked_methods:
+            return [str(repetitions or "")]
+        targets = re.findall(r"\d+", normalize_digits(repetitions or ""))
+        return [targets[index] if index < len(targets) else "—" for index in range(set_count)]
+
+    @staticmethod
+    def _movement_record_context(
+        user,
+        exercise,
+        slot,
+        *,
+        approved_loads,
+        last_records,
+        last_entry_override=None,
+    ):
         """Pressure-aware inputs and the history shown beside them."""
         kind = ExercisePressureService.kind(exercise)
         time_based = ExercisePressureService.includes_time(exercise)
@@ -408,7 +499,7 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
             ExercisePressureService.includes_external_load(exercise)
             or kind == ExercisePressureService.LOAD
         )
-        last_entry = last_records.get((exercise.pk, slot)) or {}
+        last_entry = last_entry_override or last_records.get((exercise.pk, slot)) or {}
         has_load_record = has_external_load or has_body_weight
         coach_record = approved_loads.get((exercise.pk, slot)) if has_load_record else None
         last_record = last_entry.get("load")
@@ -592,6 +683,12 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
             ("third", "third_exercise", None, "third_reps", "third_sets"),
         )
         for item in items:
+            tracks_each_set = item.training_method in {
+                ExerciseTrainingMethod.HIGH_TO_LOW,
+                ExerciseTrainingMethod.LOW_TO_HIGH,
+                ExerciseTrainingMethod.PYRAMID,
+                ExerciseTrainingMethod.REVERSE_PYRAMID,
+            }
             for slot, exercise_field, cardio_field, reps_field, sets_field in movement_slots:
                 movement = getattr(item, exercise_field) if exercise_field else None
                 cardio = getattr(item, cardio_field) if cardio_field else None
@@ -603,7 +700,8 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
                 planned_sets = getattr(item, sets_field, None) or item.sets
                 planned_sets = TrainingPeriodizationService.active_sets(program, planned_sets)
                 prefix = f"session_{item.pk}_{slot}"
-                for set_number in range(1, gym_program_service.parse_set_count(planned_sets) + 1):
+                result_count = gym_program_service.parse_set_count(planned_sets) if tracks_each_set else 1
+                for set_number in range(1, result_count + 1):
                     field_prefix = f"{prefix}_{set_number}"
                     raw_fields = {
                         "actual_reps": request.POST.get(f"{field_prefix}_actual_reps"),
@@ -724,15 +822,21 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
                     errors.append(("difficulty", _("سطح دشواری باید عددی بین صفر تا ۱۰ باشد.")))
 
         session_duration = None
-        session_duration_raw = (request.POST.get("session_duration_minutes") or "").strip()
+        session_duration_raw = (request.POST.get("session_duration_seconds") or "").strip()
+        duration_field = "session_duration_seconds"
+        duration_multiplier = 1
+        if not session_duration_raw:
+            session_duration_raw = (request.POST.get("session_duration_minutes") or "").strip()
+            duration_field = "session_duration_minutes"
+            duration_multiplier = 60
         if session_duration_raw:
             try:
-                session_duration = int(normalize_digits(session_duration_raw)) * 60
+                session_duration = int(normalize_digits(session_duration_raw)) * duration_multiplier
             except (TypeError, ValueError):
-                errors.append(("session_duration_minutes", _("مدت جلسه باید عددی مثبت باشد.")))
+                errors.append((duration_field, _("مدت جلسه باید عددی مثبت باشد.")))
             else:
-                if not 1 <= session_duration <= 604800:
-                    errors.append(("session_duration_minutes", _("مدت جلسه باید بین ۱ تا ۱۰۰۸۰ دقیقه باشد.")))
+                if not 0 <= session_duration <= 604800:
+                    errors.append((duration_field, _("مدت جلسه باید بین صفر تا ۷ روز باشد.")))
 
         if not errors and not performance_values and not session_sets and difficulty is None:
             errors.append(
@@ -759,6 +863,7 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
             return redirect("register:profile_workout_programs")
 
         session_validation_errors = []
+        session_was_replay = False
         with transaction.atomic():
             saved_count = 0
             if mode_selections:
@@ -809,17 +914,21 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
                 )
             if session_sets:
                 try:
-                    TrainingDataService.create_session(
+                    saved_session = TrainingDataService.create_session(
                         user=request.user,
                         program=program,
                         day=selected_day,
                         payload={
                             "sets": session_sets,
+                            "started_at": request.POST.get("session_started_at") or None,
+                            "completed_at": request.POST.get("session_completed_at") or None,
                             "difficulty": difficulty,
                             "duration_seconds": session_duration,
                             "notes": request.POST.get("session_notes", ""),
                         },
+                        idempotency_key=request.POST.get("workout_session_idempotency_key") or None,
                     )
+                    session_was_replay = bool(getattr(saved_session, "_idempotent_replay", False))
                 except ValidationError as exc:
                     transaction.set_rollback(True)
                     message_dict = getattr(exc, "message_dict", None)
@@ -847,7 +956,7 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
                             {"field": None, "message": str(message)}
                             for message in exc.messages
                         )
-            if not session_validation_errors:
+            if not session_validation_errors and not session_was_replay and (session_sets or performance_values):
                 self._mark_day_completed(selected_day, program)
 
         if session_validation_errors:

@@ -1,0 +1,70 @@
+{% extends 'base.html' %}
+{% load static %}
+{% load i18n %}
+
+{% block header %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block skip_link %}{% endblock %}
+{% block public_ui_css %}{% endblock %}
+{% block public_ui_js %}{% endblock %}
+{% block public_media_css %}{% endblock %}
+{% block public_media_js %}{% endblock %}
+{% block body_class %}coach-portal-dashboard{% endblock %}
+
+{% block extra_css %}
+    <link rel="stylesheet" href="{% static 'css/coach-portal.css' %}">
+    {% block coach_page_css %}{% endblock %}
+{% endblock %}
+
+{% block content %}
+<main class="coach-app {% if hide_coach_chrome %}coach-app--compact{% endif %}">
+    {% if not hide_coach_chrome %}
+        <header class="coach-header" aria-label="{% trans 'سربرگ پنل مربی' %}">
+            <a class="coach-header__brand" href="{% url 'home:home' %}">
+                <img src="{% static 'images/logoimageego.webp' %}" alt="">
+                <span><strong>{% trans 'ایگوفیت' %}</strong><small>{% trans 'پنل مربی' %}</small></span>
+            </a>
+            <div class="coach-header__title">
+                <span>{% trans 'مدیریت شاگردان' %}</span>
+                {% trans 'پیشخوان مربی' as default_coach_title %}
+                <h1>{% if target_user %}{{ target_user.fullname|default:default_coach_title }}{% elif portal_page_title %}{{ portal_page_title }}{% else %}{{ page_title|default:default_coach_title }}{% endif %}</h1>
+            </div>
+            <div class="coach-header__actions">
+                {% if request.user.is_admin %}<a class="coach-header__action" href="{% url 'register:admin_search' %}">{% trans 'پنل ادمین' %}</a>{% endif %}
+                <a class="coach-header__action" href="{% url 'register:coach_password_change' %}">{% trans 'تغییر رمز' %}</a>
+                {% include 'includes/theme_toggle.html' %}
+                <a class="coach-header__logout" href="{% url 'register:logout' %}">{% trans 'خروج' %}</a>
+            </div>
+        </header>
+        {% include 'coach_portal/includes/bottom_nav.html' with active_section=active_section|default:'coach_dashboard' target_user=target_user %}
+    {% endif %}
+
+    <div class="coach-app__layout {% if hide_coach_chrome %}coach-app__layout--compact{% endif %}">
+        {% if not hide_coach_chrome %}
+            <aside class="coach-app__sidebar">
+                {% include 'coach_portal/includes/sidebar_nav.html' with active_section=active_section|default:'coach_dashboard' target_user=target_user %}
+            </aside>
+        {% endif %}
+        <section class="coach-app__content">
+            {% include 'coach_portal/includes/toast_stack.html' %}
+            {% block coach_content %}{% endblock %}
+        </section>
+    </div>
+</main>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="{% static 'js/account-user.js' %}"></script>
+    <script src="{% static 'js/health-alerts.js' %}"></script>
+    {% block coach_page_js %}{% endblock %}
+    <script>
+        document.addEventListener("DOMContentLoaded", function () {
+            document.querySelectorAll("[data-coach-toast]").forEach(function (toast) {
+                var timer = window.setTimeout(function () { toast.classList.add("is-dismissed"); }, 5000);
+                var close = toast.querySelector("[data-coach-toast-close]");
+                if (close) close.addEventListener("click", function () { window.clearTimeout(timer); toast.classList.add("is-dismissed"); });
+            });
+        });
+    </script>
+{% endblock %}

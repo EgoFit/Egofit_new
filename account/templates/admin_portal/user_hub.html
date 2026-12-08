@@ -69,26 +69,15 @@
         {% include 'admin_portal/_cardio_training.html' %}
     </div>{% endif %}
 
+    {% include 'admin_portal/_user_intake.html' %}
+
     <section class="admin-menu-list">
         <a href="{% url 'register:admin_personal_info' target_user.id %}" class="admin-menu-item">
             <span>{% trans 'ثبت اطلاعات شخصی' %}</span>
             <span aria-hidden="true">‹</span>
         </a>
         {% if can_view_health_records %}<a href="{% url 'register:admin_health' target_user.id %}" class="admin-menu-item">
-            <span>{% trans 'ثبت آسیب‌ها و جزئیات' %}</span>
-            <span aria-hidden="true">‹</span>
-        </a>
-        <a href="{% url 'register:admin_circumference' target_user.id %}" class="admin-menu-item">
-            <span>{% trans 'ثبت اندازه‌گیری محیط بدن (Circumference)' %}</span>
-            <span aria-hidden="true">‹</span>
-        </a>
-        <a href="{% url 'register:admin_caliper' target_user.id %}" class="admin-menu-item">
-            <span>{% trans 'ثبت کالیپر (Caliper)' %}</span>
-            <span aria-hidden="true">‹</span>
-        </a>
-        {% endif %}
-        {% if can_upload_user_files %}<a href="{% url 'register:admin_upload' target_user.id %}" class="admin-menu-item">
-            <span>{% trans 'آپلود فایل/برنامه برای کاربر' %}</span>
+            <span>{% trans 'سوابق سلامت و روندهای روزانه' %}</span>
             <span aria-hidden="true">‹</span>
         </a>{% endif %}
         {% if can_view_user_files %}<a href="{% url 'register:admin_user_files' target_user.id %}" class="admin-menu-item">
@@ -101,6 +90,10 @@
         </a>{% endif %}
         {% if can_view_health_records %}<a href="{% url 'register:admin_measurement_history' target_user.id %}" class="admin-menu-item">
             <span>{% trans 'تاریخچه و ویرایش اندازه‌گیری‌ها' %}</span>
+            <span aria-hidden="true">‹</span>
+        </a>{% endif %}
+        {% if can_view_health_records %}<a href="{% url 'register:admin_nutrition_plan' target_user.id %}" class="admin-menu-item">
+            <span>{% trans 'برنامه تغذیه دستی (مربی/ادمین)' %}</span>
             <span aria-hidden="true">‹</span>
         </a>{% endif %}
     </section>
@@ -293,4 +286,9 @@
     });
 </script>
 <script src="{% static 'js/admin-media-modal.js' %}"></script>
+{% if intake_has_any_access %}
+    <script src="{% static 'js/admin-health-record.js' %}" defer></script>
+    <script src="{% static 'js/somatotype-assessment.js' %}" defer></script>
+    <script src="{% static 'js/admin-user-intake.js' %}" defer></script>
+{% endif %}
 {% endblock %}

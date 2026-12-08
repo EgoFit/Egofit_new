@@ -1,0 +1,291 @@
+.psych-screen { display: grid; gap: 20px; max-width: 1080px; margin-inline: auto; }
+.psych-hero, .psych-suggestions, .psych-test-card, .psych-history-card, .psych-question-form { padding: clamp(18px, 3vw, 28px); border: 1px solid hsl(var(--border)); border-radius: 22px; background: hsl(var(--background)); box-shadow: 0 14px 38px hsl(var(--foreground) / .045); }
+.psych-hero { display:flex; align-items:center; justify-content:space-between; gap:20px; color:#fff; background:linear-gradient(120deg,#182d68,#3569db); border:0; }
+.psych-hero h1,.psych-hero h2 { margin:0; color:inherit; font-size:clamp(1.35rem,2.5vw,2rem); font-weight:900; }
+.psych-hero p { margin:.55rem 0 0; line-height:1.9; }
+.psych-hero__eyebrow { opacity:.8; font-size:.8rem; }
+.psych-suggestions__list,.psych-test-grid__cards { display:grid; gap:14px; }
+.psych-suggestion,.psych-test-card { display:grid; gap:14px; }
+.psych-suggestion { padding:16px; border-radius:16px; background:hsl(var(--secondary)/.55); }
+.psych-suggestion__text { display:grid; gap:5px; }
+.psych-suggestion__text span,.psych-test-card__desc,.psych-test-card__empty { color:hsl(var(--muted)); line-height:1.8; }
+.psych-suggestion__actions,.psych-take-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.psych-ghost-btn { border:0; background:transparent; color:hsl(var(--muted)); padding:10px 14px; cursor:pointer; }
+.psych-test-grid__cards { grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); }
+.psych-test-card__head,.psych-test-card__result { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
+.psych-test-card__head h4 { margin:0; font-size:1rem; }
+.psych-test-card__meta,.psych-test-card__result small { color:hsl(var(--muted)); font-size:.78rem; white-space:nowrap; }
+.psych-test-card__result { align-items:center; flex-wrap:wrap; padding:12px; border-radius:14px; background:hsl(var(--secondary)/.6); }
+.psych-result-badge { font-weight:800; }
+.psych-result-score { font-weight:900; }
+.psych-test-card__cta { justify-self:start; }
+.psych-disclaimer,.psych-crisis-note { padding:14px 16px; border-radius:14px; background:hsl(var(--primary)/.08); color:hsl(var(--muted)); font-size:.84rem; line-height:1.9; }
+.psych-crisis-note { color:#a32626; background:#fff1f1; }
+.psych-test-card.is-concerning { border-color:#e6a545; }
+.psych-history-table { width:100%; }
+.psych-form-errors { padding:12px 16px; border-radius:12px; color:#a32626; background:#fff1f1; }
+.psych-instructions { margin:0; padding:16px; border-radius:14px; background:hsl(var(--secondary)/.55); line-height:1.9; }
+.psych-question { min-width:0; margin:0; padding:20px 0; border:0; border-bottom:1px solid hsl(var(--border)); }
+.psych-question legend { display:flex; align-items:flex-start; gap:12px; width:100%; font-weight:800; line-height:1.9; }
+.psych-question legend span { display:grid; flex:none; place-items:center; width:30px; height:30px; border-radius:50%; color:hsl(var(--primary)); background:hsl(var(--primary)/.1); }
+.psych-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:9px; margin-top:14px; }
+.psych-option { display:flex; align-items:center; gap:9px; min-height:46px; padding:10px 12px; border:1px solid hsl(var(--border)); border-radius:12px; cursor:pointer; }
+.psych-option:has(input:checked) { border-color:hsl(var(--primary)); background:hsl(var(--primary)/.07); }
+.psych-option input { accent-color:hsl(var(--primary)); }
+.psych-take-actions { justify-content:space-between; padding-top:18px; }
+.mood-screening-card { display:grid; gap:18px; padding:clamp(18px,3vw,26px); border:1px solid hsl(var(--primary)/.18); border-radius:22px; background:linear-gradient(130deg,hsl(var(--primary)/.08),hsl(var(--background))); }
+.mood-screening-card__intro { display:flex; gap:14px; align-items:flex-start; }
+.mood-screening-card__intro>span { display:grid; place-items:center; flex:none; width:42px; height:42px; border-radius:14px; color:hsl(var(--primary)); background:hsl(var(--primary)/.12); }
+.mood-screening-card h3,.mood-screening-card p { margin:0; }
+.mood-screening-card__intro p,.mood-screening-item p { margin-top:5px; color:hsl(var(--muted)); line-height:1.8; font-size:.88rem; }
+.mood-screening-card__list { display:grid; gap:10px; }
+.mood-screening-item { display:flex; justify-content:space-between; align-items:center; gap:16px; padding:16px; border:1px solid hsl(var(--border)); border-radius:16px; background:hsl(var(--background)/.78); }
+.mood-screening-item small { display:block; margin-top:5px; color:hsl(var(--muted)); }
+.mood-screening-item .cta-primary { flex:none; }
+.mood-screening-card__all { justify-self:start; color:hsl(var(--primary)); font-weight:800; }
+@media(max-width:600px) { .psych-hero,.mood-screening-item { align-items:stretch; flex-direction:column; } .psych-suggestion__actions>* , .mood-screening-item .cta-primary { width:100%; text-align:center; } }
+.dark .psych-hero,.dark .psych-suggestions,.dark .psych-test-card,.dark .psych-history-card,.dark .psych-question-form,.dark .mood-screening-card { border-color:hsl(0 0% 100% / .1); background-color:hsl(240 10% 7%); }
+
+/* Focused, one-question-at-a-time self assessment */
+.psych-take-screen { max-width: 920px; gap: 18px; padding-bottom: 36px; }
+.psych-quiz-backlink { display:inline-flex; align-items:center; gap:8px; justify-self:start; color:hsl(var(--muted)); font-size:.88rem; font-weight:750; text-decoration:none; }
+.psych-quiz-backlink:hover { color:hsl(var(--primary)); }
+.psych-quiz-backlink span { display:grid; place-items:center; width:30px; height:30px; border:1px solid hsl(var(--border)); border-radius:50%; font-size:1.1rem; }
+.psych-quiz-hero { position:relative; overflow:hidden; display:grid; gap:26px; padding:clamp(24px,5vw,48px); border-radius:28px; color:#fff; background:radial-gradient(circle at 8% 10%,rgba(101,219,190,.25),transparent 36%),linear-gradient(130deg,#12233e 0%,#1a3562 58%,#324e87 100%); box-shadow:0 22px 55px rgba(20,43,80,.2); }
+.psych-quiz-hero::after { content:""; position:absolute; inset-inline-end:-100px; bottom:-190px; width:360px; height:360px; border:1px solid rgba(255,255,255,.12); border-radius:50%; box-shadow:0 0 0 32px rgba(255,255,255,.035),0 0 0 72px rgba(255,255,255,.025); pointer-events:none; }
+.psych-quiz-hero__topline,.psych-quiz-hero__body,.psych-quiz-meta { position:relative; z-index:1; display:flex; align-items:center; justify-content:space-between; gap:16px; }
+.psych-quiz-hero__eyebrow { margin:0; color:#b9d8d3; font-size:.83rem; font-weight:750; letter-spacing:.02em; }
+.psych-quiz-hero__code { display:grid; place-items:center; min-width:64px; min-height:38px; padding:0 12px; border:1px solid rgba(255,255,255,.22); border-radius:999px; background:rgba(255,255,255,.08); font-size:.79rem; font-weight:850; }
+.psych-quiz-hero h1 { margin:0; max-width:640px; color:#fff; font-size:clamp(1.45rem,3vw,2.25rem); font-weight:950; line-height:1.5; }
+.psych-quiz-hero__body p { max-width:620px; margin:8px 0 0; color:rgba(255,255,255,.78); font-size:.95rem; line-height:1.9; }
+.psych-quiz-meta { flex:none; justify-content:center; min-height:44px; padding:0 14px; border:1px solid rgba(255,255,255,.16); border-radius:14px; background:rgba(255,255,255,.07); color:rgba(255,255,255,.8); font-size:.78rem; }
+.psych-quiz-meta strong { color:#fff; }
+.psych-quiz-hero__note { position:relative; z-index:1; display:flex; align-items:flex-start; gap:10px; max-width:740px; padding-top:18px; border-top:1px solid rgba(255,255,255,.15); }
+.psych-quiz-hero__note>span { display:grid; flex:none; place-items:center; width:22px; height:22px; border:1px solid rgba(255,255,255,.45); border-radius:50%; color:#d7eee9; font-size:.74rem; font-weight:900; }
+.psych-quiz-hero__note p { margin:0; color:rgba(255,255,255,.76); font-size:.84rem; line-height:1.9; }
+.psych-quiz-progress { display:grid; gap:9px; padding:18px 22px; border:1px solid hsl(var(--border)); border-radius:20px; background:hsl(var(--background)); box-shadow:0 10px 28px hsl(var(--foreground)/.035); }
+.psych-quiz-progress__labels { display:flex; justify-content:space-between; gap:12px; color:hsl(var(--muted)); font-size:.8rem; font-weight:750; }
+.psych-quiz-progress__labels b { color:hsl(var(--foreground)); font-size:.92rem; }
+.psych-quiz-progress__track { overflow:hidden; height:8px; border-radius:999px; background:hsl(var(--secondary)); }
+.psych-quiz-progress__track>span { display:block; width:0; height:100%; border-radius:inherit; background:linear-gradient(90deg,#36b99b,#62d5bb); transition:width .3s ease; }
+.psych-quiz-progress__steps { display:flex; gap:5px; }
+.psych-quiz-progress__steps i { flex:1; height:3px; border-radius:9px; background:hsl(var(--secondary)); transition:background .2s ease; }
+.psych-quiz-progress__steps i.is-done { background:#62cbb1; }
+.psych-quiz-progress__steps i.is-active { background:#249e83; }
+.psych-question-form { padding:clamp(22px,4vw,42px); border-radius:24px; }
+.psych-question-form.is-wizard [data-quiz-question][hidden] { display:none; }
+.psych-question { min-height:250px; padding:0 0 24px; border-bottom:0; }
+.psych-question legend { align-items:flex-start; gap:16px; font-size:clamp(1.15rem,2vw,1.5rem); line-height:1.75; }
+.psych-question__number { display:grid; flex:none; place-items:center; width:48px; height:48px; border-radius:16px; color:#147d69; background:#e3f6f1; font-size:.91rem; font-weight:950; }
+.psych-question__hint { margin:8px 0 20px 64px; color:hsl(var(--muted)); font-size:.83rem; line-height:1.7; }
+.psych-options { grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; margin-inline-start:64px; }
+.psych-option { position:relative; min-height:62px; padding:12px 15px; gap:11px; border:1px solid hsl(var(--border)); border-radius:15px; background:hsl(var(--background)); transition:border-color .18s ease,background .18s ease,transform .18s ease,box-shadow .18s ease; }
+.psych-option:hover { transform:translateY(-1px); border-color:hsl(var(--primary)/.45); box-shadow:0 8px 20px hsl(var(--foreground)/.05); }
+.psych-option input { position:absolute; opacity:0; inset:0; width:100%; height:100%; cursor:pointer; }
+.psych-option__marker { display:grid; flex:none; place-items:center; width:20px; height:20px; border:1.5px solid hsl(var(--border)); border-radius:50%; }
+.psych-option__label { flex:1; color:hsl(var(--foreground)); font-size:.9rem; font-weight:750; }
+.psych-option__check { display:none; color:#13836d; font-size:1rem; font-weight:950; }
+.psych-option:has(input:checked) { border-color:#25a889; background:linear-gradient(110deg,rgba(50,184,151,.12),rgba(50,184,151,.035)); box-shadow:0 0 0 3px rgba(43,177,145,.1); }
+.psych-option:has(input:checked) .psych-option__marker { border-color:#188b73; background:#188b73; box-shadow:inset 0 0 0 4px hsl(var(--background)); }
+.psych-option:has(input:checked) .psych-option__check { display:block; }
+.psych-option:focus-within { outline:3px solid hsl(var(--primary)/.28); outline-offset:2px; }
+.psych-question.needs-answer .psych-question__number { color:#a43d36; background:#fff0ed; }
+.psych-quiz-controls { display:flex; align-items:center; gap:12px; padding-top:20px; border-top:1px solid hsl(var(--border)); }
+.psych-quiz-controls__hint { flex:1; color:#a43d36; font-size:.82rem; }
+.psych-quiz-button,.psych-quiz-fallback-submit { display:inline-flex; align-items:center; justify-content:center; gap:10px; min-height:48px; padding:0 20px; border:0; border-radius:14px; cursor:pointer; font:inherit; font-size:.88rem; font-weight:850; transition:transform .18s ease,box-shadow .18s ease,opacity .18s ease; }
+.psych-quiz-button:hover,.psych-quiz-fallback-submit:hover { transform:translateY(-1px); }
+.psych-quiz-button--back { border:1px solid hsl(var(--border)); color:hsl(var(--foreground)); background:hsl(var(--background)); }
+.psych-quiz-button--back:disabled { opacity:.45; cursor:default; transform:none; }
+.psych-quiz-button--next,.psych-quiz-button--submit,.psych-quiz-fallback-submit { margin-inline-start:auto; color:#fff; background:linear-gradient(110deg,#188d75,#26ad8e); box-shadow:0 10px 22px rgba(31,155,126,.22); }
+.psych-quiz-fallback-submit { margin-top:10px; }
+.psych-quiz-disclaimer { display:flex; align-items:flex-start; gap:11px; padding:15px 18px; border:1px solid hsl(var(--border)); border-radius:16px; background:hsl(var(--secondary)/.4); }
+.psych-quiz-disclaimer>span { color:#278e7a; }
+.psych-quiz-disclaimer p { margin:0; color:hsl(var(--muted)); font-size:.78rem; line-height:1.9; }
+.psych-take-screen .psych-form-errors { border:1px solid #f1c4bf; }
+.dark .psych-quiz-progress,.dark .psych-question-form,.dark .mood-test-link-card { border-color:hsl(0 0% 100%/.1); background:hsl(240 10% 7%); }
+.dark .psych-option { background:hsl(0 0% 100%/.025); }
+.dark .psych-option:has(input:checked) { background:rgba(43,177,145,.14); }
+.dark .psych-quiz-button--back { background:hsl(0 0% 100%/.04); }
+.dark .psych-quiz-disclaimer { border-color:hsl(0 0% 100%/.08); background:hsl(0 0% 100%/.035); }
+@media(max-width:640px) {
+    .psych-take-screen { gap:13px; padding-bottom:20px; }
+    .psych-quiz-hero { gap:20px; padding:23px 20px; border-radius:22px; }
+    .psych-quiz-hero__body { align-items:flex-start; flex-direction:column; }
+    .psych-quiz-meta { min-height:36px; align-self:flex-start; }
+    .psych-quiz-progress { padding:15px; border-radius:17px; }
+    .psych-question-form { padding:22px 17px; border-radius:20px; }
+    .psych-question { min-height:0; }
+    .psych-question legend { gap:12px; font-size:1.13rem; }
+    .psych-question__number { width:40px; height:40px; border-radius:13px; }
+    .psych-question__hint { margin:7px 0 16px; }
+    .psych-options { grid-template-columns:1fr; gap:8px; margin:0; }
+    .psych-option { min-height:56px; }
+    .psych-quiz-controls { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .psych-quiz-controls__hint { grid-column:1/-1; grid-row:1; min-height:1.2em; }
+    .psych-quiz-button { min-height:46px; padding:0 12px; }
+    .psych-quiz-button--next,.psych-quiz-button--submit { margin:0; }
+    .mood-test-link-card { align-items:stretch; flex-direction:column; }
+}
+@media(prefers-reduced-motion:reduce) { .psych-quiz-progress__track>span,.psych-quiz-progress__steps i,.psych-option,.psych-quiz-button { transition:none; } }
+
+/* Persistent screening access card on the mood dashboard */
+.mood-test-library { position:relative; isolation:isolate; overflow:hidden; display:grid; gap:20px; padding:clamp(20px,3.4vw,32px); border:1px solid hsl(var(--border)); border-radius:26px; background:radial-gradient(ellipse at 100% 0%,hsl(var(--primary)/.095),transparent 40%),hsl(var(--background)); box-shadow:0 18px 44px hsl(var(--foreground)/.055); }
+.mood-test-library::after { position:absolute; z-index:-1; content:""; inset-inline-end:-64px; top:-115px; width:230px; height:230px; border:1px solid hsl(var(--primary)/.11); border-radius:50%; box-shadow:0 0 0 24px hsl(var(--primary)/.025),0 0 0 54px hsl(var(--primary)/.02); }
+.mood-test-library__heading { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:15px; }
+.mood-test-library__heading-icon { display:grid; place-items:center; width:48px; height:48px; border-radius:16px; color:#147d69; background:linear-gradient(145deg,#e3f7f1,#effaf7); }
+.mood-test-library__heading-icon svg { width:25px; height:25px; }
+.mood-test-library__heading-copy>span { display:block; margin-bottom:3px; color:#18866f; font-size:.7rem; font-weight:900; letter-spacing:.04em; }
+.mood-test-library__heading-copy h3 { margin:0; color:hsl(var(--foreground)); font-size:1.15rem; font-weight:950; }
+.mood-test-library__heading-copy p { margin:5px 0 0; max-width:720px; color:hsl(var(--muted)); font-size:.84rem; line-height:1.85; }
+.mood-test-library__availability { display:inline-flex; align-items:center; gap:7px; padding:8px 11px; border:1px solid hsl(155 55% 40%/.18); border-radius:999px; color:#168166; background:hsl(155 55% 45%/.08); font-size:.72rem; font-weight:850; white-space:nowrap; }
+.mood-test-library__availability i { width:7px; height:7px; border-radius:50%; background:#27b58c; box-shadow:0 0 0 4px hsl(155 55% 45%/.12); }
+.mood-test-library__grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px; }
+.mood-test-link-card { position:relative; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:13px; min-width:0; padding:16px; border:1px solid hsl(var(--border)); border-radius:19px; background:hsl(var(--background)/.85); transition:transform .2s ease,border-color .2s ease,box-shadow .2s ease; }
+.mood-test-link-card:hover { transform:translateY(-2px); border-color:hsl(var(--primary)/.35); box-shadow:0 12px 25px hsl(var(--foreground)/.07); }
+.mood-test-link-card__icon { display:grid; place-items:center; width:46px; height:46px; border-radius:15px; color:#fff; background:linear-gradient(145deg,#7089e9,#586cc8); }
+.mood-test-link-card--anxiety .mood-test-link-card__icon { background:linear-gradient(145deg,#36b99b,#168b78); }
+.mood-test-link-card__icon svg { width:23px; height:23px; }
+.mood-test-link-card__copy { min-width:0; }
+.mood-test-link-card__title { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.mood-test-link-card__title strong { color:hsl(var(--foreground)); font-size:.94rem; font-weight:950; }
+.mood-test-link-card__title span { padding:3px 8px; border-radius:999px; color:#5d69b5; background:#eef0ff; font-size:.68rem; font-weight:850; }
+.mood-test-link-card--anxiety .mood-test-link-card__title span { color:#147d69; background:#e6f7f2; }
+.mood-test-link-card__copy p { margin:5px 0 0; color:hsl(var(--muted)); font-size:.77rem; line-height:1.65; }
+.mood-test-link-card__action { display:inline-flex; align-items:center; gap:8px; justify-content:center; padding:9px 11px; border:1px solid hsl(var(--primary)/.18); border-radius:12px; color:hsl(var(--primary)); background:hsl(var(--primary)/.055); font-size:.75rem; font-weight:900; text-decoration:none; white-space:nowrap; }
+.mood-test-link-card__action:hover { color:#fff; background:hsl(var(--primary)); }
+.mood-test-link-card__action b,.mood-test-library__all span { font-size:1rem; }
+.mood-test-library__all { display:inline-flex; align-items:center; gap:8px; justify-self:start; color:hsl(var(--muted)); font-size:.79rem; font-weight:800; text-decoration:none; }
+.mood-test-library__all:hover { color:hsl(var(--primary)); }
+.dark .mood-test-library { border-color:hsl(0 0% 100%/.1); background:radial-gradient(ellipse at 100% 0%,hsl(var(--primary)/.12),transparent 40%),hsl(240 10% 7%); }
+.dark .mood-test-link-card { border-color:hsl(0 0% 100%/.1); background:hsl(0 0% 100%/.035); }
+.dark .mood-test-link-card__title span { color:#c3c7ff; background:hsl(238 60% 60%/.16); }
+.dark .mood-test-link-card--anxiety .mood-test-link-card__title span { color:#9de0cf; background:hsl(160 60% 45%/.13); }
+.dark .mood-test-library__heading-icon { color:#8de0c8; background:hsl(160 60% 45%/.13); }
+.psych-quiz-controls[hidden],[data-quiz-submit][hidden],[data-quiz-fallback][hidden] { display:none; }
+@media(max-width:720px) {
+    .mood-test-library__heading { grid-template-columns:auto minmax(0,1fr); align-items:start; }
+    .mood-test-library__availability { grid-column:2; justify-self:start; }
+    .mood-test-library__grid { grid-template-columns:1fr; }
+    .mood-test-link-card { grid-template-columns:auto minmax(0,1fr) auto; }
+}
+
+/* Psychological tests dashboard */
+.psych-dashboard { max-width:1160px; gap:18px; }
+.psych-dashboard__hero { position:relative; overflow:hidden; display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; justify-content:initial; gap:20px; min-height:164px; padding:clamp(22px,3.4vw,36px); border-radius:26px; background:radial-gradient(ellipse at 10% 0%,rgba(117,146,255,.34),transparent 38%),linear-gradient(118deg,#172653 0%,#263e83 55%,#4168cb 100%); box-shadow:0 22px 46px rgba(34,58,123,.18); }
+.psych-dashboard__hero::after { position:absolute; content:""; inset-inline-end:-70px; bottom:-190px; width:330px; height:330px; border:1px solid rgba(255,255,255,.15); border-radius:50%; box-shadow:0 0 0 27px rgba(255,255,255,.035),0 0 0 67px rgba(255,255,255,.025); pointer-events:none; }
+.psych-dashboard__hero .psych-hero__icon { position:relative; z-index:1; display:grid; place-items:center; width:58px; height:58px; border:1px solid rgba(255,255,255,.2); border-radius:19px; color:#fff; background:rgba(255,255,255,.12); backdrop-filter:blur(8px); }
+.psych-dashboard__hero .psych-hero__icon svg { width:30px; height:30px; }
+.psych-dashboard__hero .psych-hero__text,.psych-dashboard__hero-badge { position:relative; z-index:1; }
+.psych-dashboard__hero .psych-hero__eyebrow { margin:0 0 7px; color:#c8d6ff; font-weight:800; }
+.psych-dashboard__hero h2 { font-size:clamp(1.45rem,2.5vw,2rem); line-height:1.5; }
+.psych-dashboard__hero .psych-hero__text>p:last-child { max-width:700px; color:rgba(255,255,255,.78); font-size:.9rem; }
+.psych-dashboard__hero-badge { display:grid; justify-items:center; gap:2px; min-width:112px; padding:15px; border:1px solid rgba(255,255,255,.2); border-radius:18px; background:rgba(255,255,255,.1); backdrop-filter:blur(8px); }
+.psych-dashboard__hero-badge strong { font-size:1.7rem; line-height:1.2; }
+.psych-dashboard__hero-badge span { color:rgba(255,255,255,.78); font-size:.72rem; white-space:nowrap; }
+.psych-dashboard__stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:13px; }
+.psych-dashboard__stat { display:flex; align-items:center; gap:13px; min-width:0; padding:17px; border:1px solid hsl(var(--border)); border-radius:19px; background:hsl(var(--background)); box-shadow:0 10px 28px hsl(var(--foreground)/.035); }
+.psych-dashboard__stat-icon { display:grid; flex:none; place-items:center; width:43px; height:43px; border-radius:14px; font-size:1.1rem; font-weight:950; }
+.psych-dashboard__stat-icon--blue { color:#5166cf; background:#eef0ff; }
+.psych-dashboard__stat-icon--green { color:#13846f; background:#e6f7f2; }
+.psych-dashboard__stat-icon--violet { color:#875ac6; background:#f4edff; }
+.psych-dashboard__stat>div { display:grid; gap:3px; min-width:0; }
+.psych-dashboard__stat strong { overflow-wrap:anywhere; color:hsl(var(--foreground)); font-size:.91rem; font-weight:900; }
+.psych-dashboard__stat>div>span { color:hsl(var(--muted)); font-size:.73rem; line-height:1.7; }
+.psych-dashboard__suggestions { padding:22px; border-color:hsl(38 80% 55%/.28); background:linear-gradient(115deg,hsl(42 90% 55%/.085),hsl(var(--background)) 65%); }
+.psych-dashboard__section-heading { display:flex; align-items:center; justify-content:space-between; gap:14px; margin-bottom:16px; }
+.psych-dashboard__section-heading>div>span { display:block; margin-bottom:4px; color:hsl(var(--primary)); font-size:.7rem; font-weight:900; }
+.psych-dashboard__section-heading h3 { margin:0; color:hsl(var(--foreground)); font-size:1.16rem; font-weight:950; }
+.psych-dashboard__section-heading p { margin:6px 0 0; color:hsl(var(--muted)); font-size:.82rem; line-height:1.8; }
+.psych-dashboard__section-mark { display:grid; flex:none; place-items:center; min-width:42px; height:42px; padding-inline:10px; border:1px solid hsl(var(--primary)/.12); border-radius:14px; color:hsl(var(--primary)); background:hsl(var(--primary)/.07); font-size:.83rem; font-weight:950; }
+.psych-dashboard__suggestions .psych-dashboard__section-mark { color:#a86b14; border-color:hsl(38 80% 55%/.2); background:hsl(38 80% 55%/.1); }
+.psych-dashboard__tests,.psych-dashboard__history { min-width:0; padding:clamp(18px,2.5vw,26px); border:1px solid hsl(var(--border)); border-radius:24px; background:hsl(var(--background)); box-shadow:0 14px 36px hsl(var(--foreground)/.04); }
+.psych-dashboard__tests>.psych-dashboard__section-heading { margin-bottom:19px; }
+.psych-test-grid__cards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.psych-dashboard .psych-test-card { position:relative; overflow:hidden; align-content:start; min-width:0; min-height:300px; padding:21px; border-radius:20px; box-shadow:0 8px 25px hsl(var(--foreground)/.035); transition:transform .2s ease,border-color .2s ease,box-shadow .2s ease; }
+.psych-dashboard .psych-test-card::before { position:absolute; content:""; inset:0 0 auto; height:4px; background:linear-gradient(90deg,#586bd0,#95a3fa); }
+.psych-dashboard .psych-test-card--gad7::before,.psych-dashboard .psych-test-card--pss10::before { background:linear-gradient(90deg,#18a489,#7ed9c5); }
+.psych-dashboard .psych-test-card--asrs::before { background:linear-gradient(90deg,#965dc8,#c6a2ee); }
+.psych-dashboard .psych-test-card:hover { transform:translateY(-2px); border-color:hsl(var(--primary)/.28); box-shadow:0 16px 34px hsl(var(--foreground)/.075); }
+.psych-test-card__head { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; justify-content:initial; gap:12px; }
+.psych-test-card__icon { display:grid; place-items:center; width:46px; height:46px; border-radius:15px; color:#5267ca; background:#eef0ff; font-size:1.4rem; font-weight:900; }
+.psych-test-card--gad7 .psych-test-card__icon,.psych-test-card--pss10 .psych-test-card__icon { color:#16856f; background:#e6f7f2; }
+.psych-test-card--asrs .psych-test-card__icon { color:#875ac6; background:#f4edff; }
+.psych-test-card__heading { display:grid; justify-items:start; gap:3px; min-width:0; }
+.psych-test-card__code { color:hsl(var(--muted)); font-size:.7rem; font-weight:850; letter-spacing:.06em; }
+.psych-test-card__head h4 { margin:0; color:hsl(var(--foreground)); font-size:.98rem; font-weight:900; line-height:1.65; }
+.psych-test-card__desc { margin:0; min-height:3.4em; font-size:.82rem; line-height:1.85; }
+.psych-test-card__details { display:flex; align-items:center; gap:7px; color:hsl(var(--muted)); font-size:.73rem; }
+.psych-test-card__result { display:grid; gap:9px; align-items:initial; padding:12px 14px; border:1px solid hsl(var(--primary)/.09); border-radius:15px; background:hsl(var(--primary)/.045); }
+.psych-test-card__result.is-concerning { border-color:hsl(35 82% 52%/.25); background:hsl(38 90% 55%/.09); }
+.psych-test-card__result-top,.psych-test-card__result-bottom { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; }
+.psych-test-card__result-top { color:hsl(var(--muted)); font-size:.7rem; font-weight:750; }
+.psych-test-card__result-top small { color:hsl(var(--muted)); font-size:.68rem; white-space:nowrap; }
+.psych-result-badge { display:inline-flex; align-items:center; width:max-content; max-width:100%; padding:5px 9px; border-radius:999px; color:#168166; background:#e5f6ef; font-size:.72rem; line-height:1.5; }
+.psych-result-badge.is-concerning { color:#9a6412; background:#fff0ce; }
+.psych-result-score { color:hsl(var(--foreground)); font-size:1.03rem; font-weight:950; white-space:nowrap; }
+.psych-result-score small { color:hsl(var(--muted)); font-size:.72rem; font-weight:750; }
+.psych-test-card__empty { margin:0; padding:12px 14px; border:1px dashed hsl(var(--border)); border-radius:14px; font-size:.77rem; }
+.psych-dashboard .psych-test-card__cta { display:flex; align-items:center; justify-content:space-between; justify-self:stretch; min-height:43px; padding:0 14px; border-radius:13px; font-size:.79rem; font-weight:850; text-decoration:none; }
+.psych-dashboard .psych-test-card__cta>span:last-child { font-size:1.05rem; transition:transform .18s ease; }
+.psych-dashboard .psych-test-card__cta:hover>span:last-child { transform:translateX(-3px); }
+.psych-dashboard .psych-crisis-note { margin:0; font-size:.75rem; }
+.psych-dashboard .psych-disclaimer { margin:17px 0 0; border:1px solid hsl(var(--primary)/.08); }
+.psych-dashboard__history { padding-bottom:18px; }
+.psych-dashboard__history-count { flex:none; padding:8px 11px; border:1px solid hsl(var(--border)); border-radius:999px; color:hsl(var(--muted)); font-size:.71rem; font-weight:850; }
+.psych-dashboard__history .mood-history-table-wrap { max-width:100%; border:1px solid hsl(var(--border)); border-radius:15px; }
+.psych-dashboard__history .psych-history-table { min-width:600px; }
+.psych-dashboard__history .psych-history-table th { background:hsl(var(--secondary)/.55); }
+.psych-dashboard__history .psych-history-table tbody tr.is-concerning td { background:hsl(38 90% 55%/.075); }
+.psych-critical-chip { display:inline-flex; margin-inline-start:6px; padding:3px 7px; border-radius:999px; color:#a12e2e; background:#fff0ed; font-size:.66rem; font-weight:850; }
+.psych-dashboard__empty { display:grid; justify-items:center; gap:6px; padding:28px 15px; border:1px dashed hsl(var(--border)); border-radius:17px; text-align:center; }
+.psych-dashboard__empty>span { display:grid; place-items:center; width:42px; height:42px; margin-bottom:4px; border-radius:14px; color:hsl(var(--primary)); background:hsl(var(--primary)/.08); font-size:1.25rem; }
+.psych-dashboard__empty strong { color:hsl(var(--foreground)); font-size:.88rem; }
+.psych-dashboard__empty p { margin:0; color:hsl(var(--muted)); font-size:.76rem; }
+.psych-dashboard .psych-suggestion { border:1px solid hsl(38 80% 55%/.14); background:hsl(var(--background)/.8); }
+.psych-dashboard .psych-suggestion__text strong { color:hsl(var(--foreground)); }
+.psych-dashboard .psych-suggestion__actions .cta-primary { text-decoration:none; }
+.dark .psych-dashboard__stat,.dark .psych-dashboard__tests,.dark .psych-dashboard__history { border-color:hsl(0 0% 100%/.09); background:hsl(240 10% 7%); }
+.dark .psych-dashboard__suggestions { border-color:hsl(38 80% 55%/.2); background:linear-gradient(115deg,hsl(42 90% 55%/.08),hsl(240 10% 7%) 65%); }
+.dark .psych-dashboard .psych-test-card { border-color:hsl(0 0% 100%/.09); background:hsl(0 0% 100%/.025); }
+.dark .psych-dashboard .psych-test-card__result { border-color:hsl(0 0% 100%/.08); background:hsl(0 0% 100%/.045); }
+.dark .psych-dashboard__history .psych-history-table th { background:hsl(0 0% 100%/.05); }
+.dark .psych-dashboard__history .mood-history-table-wrap { border-color:hsl(0 0% 100%/.08); }
+.dark .psych-dashboard__stat-icon--blue,.dark .psych-test-card__icon { color:#bdc5ff; background:hsl(238 60% 60%/.17); }
+.dark .psych-dashboard__stat-icon--green,.dark .psych-test-card--gad7 .psych-test-card__icon,.dark .psych-test-card--pss10 .psych-test-card__icon { color:#9de0cf; background:hsl(160 60% 45%/.14); }
+.dark .psych-dashboard__stat-icon--violet,.dark .psych-test-card--asrs .psych-test-card__icon { color:#dbc1fa; background:hsl(270 55% 60%/.15); }
+.dark .psych-result-badge { color:#9de0cf; background:hsl(160 60% 45%/.14); }
+.dark .psych-result-badge.is-concerning { color:#f2cb83; background:hsl(38 80% 55%/.16); }
+/* Keep the question number badge separate from its text, including on narrow screens. */
+.psych-question { box-sizing:border-box; width:100%; min-inline-size:0; }
+.psych-question legend { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:16px; width:100%; max-width:100%; box-sizing:border-box; white-space:normal; }
+.psych-question legend > .psych-question__number { display:grid; grid-column:1; flex:none; place-items:center; width:48px; height:48px; margin:0; }
+.psych-question legend > span:last-child { display:block; grid-column:2; min-width:0; min-inline-size:0; width:auto; height:auto; margin:0; padding:0; border-radius:0; color:hsl(var(--foreground)); background:transparent; line-height:1.75; white-space:normal; overflow-wrap:anywhere; word-break:normal; }
+.psych-question__hint { margin-inline-start:64px; }
+@media(max-width:800px) {
+    .psych-test-grid__cards { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .psych-dashboard .psych-test-card { min-height:320px; }
+}
+@media(max-width:640px) {
+    .psych-dashboard__hero { grid-template-columns:auto minmax(0,1fr); gap:13px; padding:21px 17px; border-radius:22px; }
+    .psych-dashboard__hero .psych-hero__icon { width:48px; height:48px; border-radius:15px; }
+    .psych-dashboard__hero .psych-hero__icon svg { width:25px; height:25px; }
+    .psych-dashboard__hero-badge { grid-column:2; justify-items:start; min-width:0; padding:7px 11px; border-radius:12px; }
+    .psych-dashboard__hero-badge strong,.psych-dashboard__hero-badge span { display:inline; }
+    .psych-dashboard__hero-badge strong { font-size:.9rem; }
+    .psych-dashboard__hero-badge span { margin-inline-start:5px; font-size:.68rem; }
+    .psych-dashboard__stats { grid-template-columns:1fr; gap:9px; }
+    .psych-dashboard__stat { padding:13px 15px; }
+    .psych-dashboard__stat-icon { width:39px; height:39px; }
+    .psych-dashboard__suggestions,.psych-dashboard__tests,.psych-dashboard__history { padding:17px; border-radius:20px; }
+    .psych-test-grid__cards { grid-template-columns:1fr; }
+    .psych-dashboard .psych-test-card { min-height:0; padding:19px; }
+    .psych-test-card__desc { min-height:0; }
+    .psych-dashboard__section-heading { align-items:flex-start; }
+    .psych-dashboard__section-mark { min-width:36px; height:36px; }
+    .psych-question legend { gap:12px; }
+    .psych-question legend > .psych-question__number { width:40px; height:40px; }
+    .psych-question__hint { margin-inline-start:0; }
+}
+@media(prefers-reduced-motion:reduce) {
+    .psych-dashboard .psych-test-card,.psych-dashboard .psych-test-card__cta>span:last-child { transition:none; }
+}

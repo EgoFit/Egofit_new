@@ -48,6 +48,7 @@ from account.models import (
     WorkoutSetResult,
 )
 from account.services.training_data_service import TrainingDataService
+from account.services.gym_program_service import GymProgramService
 from account.services.training_periodization_service import TrainingPeriodizationService
 from account.services.training_recommendation_review_service import TrainingRecommendationReviewService
 
@@ -182,7 +183,7 @@ class GymProgramPortalTests(TestCase):
         )
         self.assertContains(response, "47.50 kg")
         self.assertContains(response, "42.5")
-        self.assertContains(response, "RPE 7")
+        self.assertContains(response, "7 / 3")
 
     def test_profile_links_to_compact_queue_instead_of_rendering_recommendation_cards(self):
         self._make_training_recommendation()
@@ -2248,7 +2249,180 @@ class GymProgramPortalTests(TestCase):
             response,
             f'name="session_{old_day.items.first().pk}_main_1_actual_load_kg"',
         )
-        self.assertContains(response, "نتیجه واقعی هر ست")
+        self.assertContains(response, "ثبت عملکرد")
+
+    def test_method_specific_set_tracking_timer_notes_and_idempotent_retry(self):
+        program = WorkoutProgram.objects.create(
+            user=self.client_user,
+            prescribed_by=self.admin,
+            title="ثبت هرمی",
+            is_published=True,
+        )
+        day = WorkoutProgramDay.objects.create(program=program, name="روز هرمی", order=1)
+        pyramid_item = WorkoutProgramExercise.objects.create(
+            day=day,
+            exercise=self.exercise_one,
+            training_method=ExerciseTrainingMethod.HIGH_TO_LOW,
+            sets="3",
+            reps="8+10+12",
+        )
+        normal_item = WorkoutProgramExercise.objects.create(
+            day=day,
+            exercise=self.exercise_two,
+            training_method=ExerciseTrainingMethod.NORMAL,
+            sets="4",
+            reps="10",
+        )
+        self.client.force_login(self.client_user)
+        page = self.client.get(reverse("register:profile_workout_programs"))
+        self.assertEqual(page.status_code, 200)
+        for set_number, target in enumerate((8, 10, 12), start=1):
+            self.assertContains(page, f"ست {set_number} · هدف همین ست: {target}")
+            self.assertContains(page, f'name="session_{pyramid_item.pk}_main_{set_number}_actual_reps"')
+        self.assertContains(page, f'name="session_{normal_item.pk}_main_1_actual_reps"')
+        self.assertNotContains(page, f'name="session_{normal_item.pk}_main_2_actual_reps"')
+
+        started_at = timezone.now() - timedelta(minutes=5)
+        completed_at = timezone.now() - timedelta(minutes=1)
+        payload = {
+            "day_id": str(day.pk),
+            "difficulty": "5",
+            "session_started_at": started_at.isoformat(),
+            "session_completed_at": completed_at.isoformat(),
+            "session_duration_seconds": "240",
+            "session_notes": "یادداشت جلسه قبلی برای مربی",
+            "workout_session_idempotency_key": "pyramid-session-retry-1",
+        }
+        for set_number, target in enumerate((8, 10, 12), start=1):
+            prefix = f"session_{pyramid_item.pk}_main_{set_number}"
+            payload.update({
+                f"{prefix}_attempted": "1",
+                f"{prefix}_completed": "1",
+                f"{prefix}_actual_reps": str(target),
+                f"{prefix}_actual_load_kg": str(40 + set_number),
+                f"{prefix}_rir": "0",
+                f"{prefix}_rpe": "0",
+            })
+        normal_prefix = f"session_{normal_item.pk}_main_1"
+        payload.update({
+            f"{normal_prefix}_attempted": "1",
+            f"{normal_prefix}_completed": "1",
+            f"{normal_prefix}_actual_reps": "10",
+            f"{normal_prefix}_actual_load_kg": "35",
+            f"{normal_prefix}_rir": "0",
+            f"{normal_prefix}_rpe": "0",
+        })
+        save_url = reverse("register:profile_workout_program_performance", args=[program.pk])
+        headers = {"HTTP_X_REQUESTED_WITH": "XMLHttpRequest", "HTTP_ACCEPT": "application/json"}
+        first_response = self.client.post(save_url, payload, **headers)
+        self.assertEqual(first_response.status_code, 200)
+        self.assertTrue(first_response.json()["ok"])
+        retry_response = self.client.post(save_url, payload, **headers)
+        self.assertEqual(retry_response.status_code, 200)
+        self.assertEqual(
+            WorkoutSession.objects.filter(user=self.client_user, program=program, program_day=day).count(),
+            1,
+        )
+        session = WorkoutSession.objects.get(user=self.client_user, program=program, program_day=day)
+        self.assertEqual(session.duration_seconds, 240)
+        self.assertEqual(session.started_at, started_at)
+        self.assertEqual(session.completed_at, completed_at)
+        self.assertEqual(session.notes, "یادداشت جلسه قبلی برای مربی")
+        self.assertEqual(
+            WorkoutProgramDayProgress.objects.get(day=day).completed_count,
+            1,
+        )
+        pyramid_results = list(
+            WorkoutSetResult.objects.filter(session=session, program_exercise=pyramid_item).order_by("set_number")
+        )
+        self.assertEqual([result.planned_reps for result in pyramid_results], ["8", "10", "12"])
+        self.assertEqual([(result.rir, result.rpe) for result in pyramid_results], [(0, 0)] * 3)
+        self.assertEqual(
+            WorkoutSetResult.objects.filter(session=session, program_exercise=normal_item).count(),
+            1,
+        )
+
+        athlete_page = self.client.get(reverse("register:profile_workout_programs"))
+        self.assertContains(athlete_page, "یادداشت جلسهٔ قبلی")
+        self.assertContains(athlete_page, "یادداشت جلسه قبلی برای مربی")
+        recommendation = TrainingAdjustmentRecommendation.objects.filter(source_session=session).first()
+        self.client.force_login(self.admin)
+        coach_page = self.client.get(
+            reverse("register:admin_training_recommendations"),
+            {"selected": recommendation.pk},
+        )
+        self.assertContains(coach_page, "یادداشت ورزشکار برای این جلسه")
+        self.assertContains(coach_page, "یادداشت جلسه قبلی برای مربی")
+
+    def test_program_day_identity_preserves_completion_and_sessions_when_movement_changes(self):
+        program_form = type(
+            "ProgramFormStub",
+            (),
+            {"save": lambda _self, commit=False: WorkoutProgram(
+                title="برنامه با روز پایدار",
+                start_date=date(2026, 9, 1),
+                is_published=True,
+            )},
+        )()
+        service = GymProgramService()
+        payload = [{
+            "name": "روز اول",
+            "items": [{
+                "exercise": self.exercise_one.pk,
+                "goal": "hypertrophy",
+                "training_method": ExerciseTrainingMethod.GVT,
+                "sets": "10",
+                "reps": "11",
+                "rest": "75",
+                "target_load_percent_1rm": "60",
+            }],
+        }]
+        program = service.save_program(
+            program_form=program_form,
+            target_user=self.client_user,
+            prescribed_by=self.admin,
+            days_payload=payload,
+        )
+        day = program.days.get()
+        WorkoutProgramDayProgress.objects.create(day=day, completed_count=2)
+        session = WorkoutSession.objects.create(
+            user=self.client_user,
+            program=program,
+            program_day=day,
+            notes="سابقه باید بماند",
+        )
+        WorkoutProgramFeedback.objects.create(program=program, day=day, difficulty=7)
+        existing_program_form = type(
+            "ExistingProgramFormStub",
+            (),
+            {"save": lambda _self, commit=False: program},
+        )()
+        service.save_program(
+            program_form=existing_program_form,
+            target_user=self.client_user,
+            prescribed_by=self.admin,
+            days_payload=[{
+                "id": day.pk,
+                "name": "روز اول ویرایش‌شده",
+                "items": [{
+                    "exercise": self.exercise_two.pk,
+                    "goal": "hypertrophy",
+                    "training_method": ExerciseTrainingMethod.GVT,
+                    "sets": "10",
+                    "reps": "11",
+                    "rest": "75",
+                    "target_load_percent_1rm": "60",
+                }],
+            }],
+        )
+
+        self.assertTrue(WorkoutProgramDay.objects.filter(pk=day.pk, name="روز اول ویرایش‌شده").exists())
+        self.assertEqual(WorkoutProgramDayProgress.objects.get(day_id=day.pk).completed_count, 2)
+        session.refresh_from_db()
+        self.assertEqual(session.program_day_id, day.pk)
+        self.assertEqual(session.notes, "سابقه باید بماند")
+        self.assertTrue(WorkoutProgramFeedback.objects.filter(program=program, day_id=day.pk, difficulty=7).exists())
+        self.assertEqual(WorkoutProgramExercise.objects.get(day_id=day.pk).exercise_id, self.exercise_two.pk)
 
     def test_web_session_records_pressure_aware_results_and_shows_coach_history(self):
         self.client_user.weight_kg = Decimal("70")
@@ -2635,7 +2809,8 @@ class GymProgramPortalTests(TestCase):
         response = self.client.get(reverse("register:profile_workout_programs"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "هفتهٔ سبک")
-        self.assertContains(response, f'name="session_{item.pk}_main_2_actual_reps"')
+        self.assertContains(response, f'name="session_{item.pk}_main_1_actual_reps"')
+        self.assertNotContains(response, f'name="session_{item.pk}_main_2_actual_reps"')
         self.assertNotContains(response, f'name="session_{item.pk}_main_3_actual_reps"')
 
         with self.assertRaises(ValidationError) as error:

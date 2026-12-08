@@ -363,6 +363,145 @@
 /* ---- charts -------------------------------------------------------------- */
 .account-app .mood-screen .mood-chart-wrap { height: clamp(260px, 42vw, 360px); }
 
+.account-app .mood-screen .mood-chart-controls {
+    display: grid;
+    gap: 16px;
+    margin: 4px 0 20px;
+    padding: 16px;
+    border: 1px solid hsl(var(--border) / .8);
+    border-radius: 18px;
+    background: linear-gradient(135deg, hsl(var(--secondary) / .72), hsl(var(--background)));
+}
+
+.mood-chart-controls__dates {
+    display: flex;
+    align-items: end;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.mood-chart-controls__presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-inline-end: auto;
+}
+
+.account-app .mood-screen .mood-chart-controls__presets button,
+.account-app .mood-screen .mood-chart-controls__reset {
+    min-height: 38px;
+    padding: 7px 12px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 11px;
+    color: hsl(var(--foreground));
+    background: hsl(var(--background));
+    font: inherit;
+    font-size: .78rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: color .18s ease, border-color .18s ease, background .18s ease, transform .18s ease;
+}
+
+.account-app .mood-screen .mood-chart-controls__presets button:hover,
+.account-app .mood-screen .mood-chart-controls__reset:hover { border-color: hsl(var(--primary) / .5); transform: translateY(-1px); }
+.account-app .mood-screen .mood-chart-controls__presets button.is-active { color: hsl(var(--primary-foreground)); border-color: hsl(var(--primary)); background: hsl(var(--primary)); }
+
+.mood-chart-controls__dates > label {
+    display: grid;
+    gap: 5px;
+    min-width: 142px;
+    color: hsl(var(--muted));
+    font-size: .72rem;
+    font-weight: 800;
+}
+
+.account-app .mood-screen .mood-chart-controls__dates input {
+    width: 100%;
+    min-height: 38px;
+    padding: 6px 9px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 10px;
+    color: hsl(var(--foreground));
+    background: hsl(var(--background));
+    font: inherit;
+    font-size: .8rem;
+}
+
+.account-app .mood-screen .mood-chart-controls__dates :is(button, input):focus-visible,
+.mood-chart-metric:focus-within { outline: 3px solid hsl(var(--primary) / .35); outline-offset: 2px; }
+
+.account-app .mood-screen .mood-chart-controls__metrics { min-width: 0; margin: 0; padding: 0; border: 0; }
+.account-app .mood-screen .mood-chart-controls__metrics legend { margin-bottom: 9px; color: hsl(var(--foreground)); font-size: .8rem; font-weight: 900; }
+.mood-chart-controls__metric-list { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.account-app .mood-screen .mood-chart-metric {
+    --series-color: #64748b;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 999px;
+    color: hsl(var(--foreground));
+    background: hsl(var(--background));
+    font-size: .76rem;
+    font-weight: 750;
+    cursor: pointer;
+    user-select: none;
+}
+
+.mood-chart-metric::before { content: ""; width: 9px; height: 9px; flex: none; border-radius: 50%; background: var(--series-color); opacity: .35; }
+.mood-chart-metric:has(input:checked) { border-color: color-mix(in srgb, var(--series-color) 42%, transparent); background: color-mix(in srgb, var(--series-color) 8%, hsl(var(--background))); }
+.mood-chart-metric:has(input:checked)::before { opacity: 1; }
+.mood-chart-metric input { width: 15px; height: 15px; margin: 0; accent-color: var(--series-color); }
+.mood-chart-metric--anxiety { --series-color: #ef4444; }
+.mood-chart-metric--motivation { --series-color: #2563eb; }
+.mood-chart-metric--sleep { --series-color: #8b5cf6; }
+.mood-chart-metric--training { --series-color: #10b981; }
+.mood-chart-metric--readiness { --series-color: #06b6d4; }
+.mood-chart-metric--fatigue { --series-color: #f97316; }
+.mood-chart-metric--soreness { --series-color: #ec4899; }
+.account-app .mood-screen .mood-chart-controls__status { min-height: 1.4em; margin: 0; color: hsl(var(--muted)); font-size: .75rem; }
+.account-app .mood-screen .mood-chart-empty { margin-top: 12px; }
+.account-app .mood-screen [data-mood-chart-wrap][hidden],
+.account-app .mood-screen [data-mood-chart-empty][hidden] { display: none; }
+
+.mood-heart-rate-filter {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 9px;
+    margin: 0 0 16px;
+    color: hsl(var(--muted));
+    font-size: .78rem;
+    font-weight: 800;
+}
+
+.account-app .mood-screen .mood-heart-rate-filter select {
+    min-width: 150px;
+    min-height: 40px;
+    padding: 7px 12px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 11px;
+    color: hsl(var(--foreground));
+    background: hsl(var(--background));
+    font: inherit;
+    font-size: .8rem;
+}
+
+.account-app .mood-screen .mood-heart-rate-filter select:focus-visible { outline: 3px solid hsl(var(--primary) / .35); outline-offset: 2px; }
+.mood-heart-rate-filter [data-heart-rate-status] { font-size: .74rem; font-weight: 650; }
+
+@container mood (max-width: 620px) {
+    .mood-chart-controls__dates { align-items: stretch; }
+    .mood-chart-controls__presets { width: 100%; margin: 0; }
+    .mood-chart-controls__presets button { flex: 1; }
+    .mood-chart-controls__dates > label { flex: 1 1 140px; }
+    .mood-chart-controls__reset { width: 100%; }
+}
+
 /* ---- history ------------------------------------------------------------- */
 .account-app .mood-screen .mood-history-table-wrap {
     max-width: 100%;

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.core.exceptions import ValidationError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext_lazy as _
@@ -11,7 +13,7 @@ from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
 
-from account.admin_forms import DailyMoodForm
+from account.admin_forms import DailyMoodForm, NutritionPreferenceProfileForm
 from account.froms import (
     BloodGroupForm,
     BirthDateForm,
@@ -28,6 +30,7 @@ from account.models import (
     AthleteTrainingProfile,
     ClientDocumentPayment,
     CoachApplication,
+    NutritionPreferenceProfile,
     WorkoutProgramPayment,
 )
 from account.portal_mixins import UserPortalRequiredMixin, is_coach_only, user_portal_required
@@ -35,9 +38,12 @@ from account.services.coach_application_service import CoachApplicationService
 from account.services.coach_request_service import CoachRequestService
 from account.services.gym_program_service import GymProgramService
 from account.services.profile_service import ProfileService
+from account.services.nutrition_guidance_service import NutritionGuidanceService
 from account.services.mood_service import MoodService
 from account.services.mood_reminder_service import MoodReminderService
+from account.services.psych_test_service import PsychTestService
 from account.view_mixins import AccountPageMixin
+from cart.models import Order
 from home.models import SeriesModel
 
 
@@ -47,6 +53,7 @@ coach_application_service = CoachApplicationService()
 gym_program_service = GymProgramService()
 mood_service = MoodService()
 mood_reminder_service = MoodReminderService()
+psych_test_service = PsychTestService()
 
 
 PROFILE_METRIC_CONFIG: dict[str, dict[str, Any]] = {
@@ -93,15 +100,20 @@ class ProfileView(AccountPageMixin, UserPortalRequiredMixin, TemplateView):
     account_title = _("پروفایل")
     account_description = _("اطلاعات حساب و وضعیت بدن خود را در یک نگاه مدیریت کنید.")
 
+    def post(self, request, *args, **kwargs):
+        notification_key = request.POST.get("notification_key", "")
+        profile_service.dismiss_profile_notification(
+            user=request.user,
+            notification_key=notification_key,
+        )
+        return redirect("register:profile")
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context.update(profile_service.get_dashboard_context(self.request.user))
         context["profile_body_composition"] = profile_service.get_dashboard_body_composition_data(
             self.request.user
         )
-        mood_entry, heart_rate_entry = mood_service.get_entry_bundle(self.request.user)
-        context["mood_checkin_pending"] = mood_entry is None or heart_rate_entry is None
-        context.update(mood_reminder_service.get_page_context(self.request.user))
         return context
 
 
@@ -133,6 +145,7 @@ class ProfileMoodView(AccountPageMixin, UserPortalRequiredMixin, View):
             "account_description": self.account_description,
         })
         context.update(mood_reminder_service.get_page_context(self.request.user))
+        context["psych_suggestions"] = psych_test_service.get_suggestions(self.request.user, mood_only=True)
         return context
 
 
@@ -146,7 +159,18 @@ class ProfileAnalysisView(AccountPageMixin, LoginRequiredMixin, TemplateView):
     login_url = "/accounts/register/"
 
     def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated and request.user.is_admin:
+        if (
+            request.user.is_authenticated
+            and request.user.is_coach
+            and not request.user.is_admin
+            and getattr(request, "portal_access_mode", None) != "coach"
+        ):
+            return redirect("register:coach_profile_analysis")
+        if (
+            request.user.is_authenticated
+            and request.user.is_admin
+            and getattr(request, "portal_access_mode", None) != "coach"
+        ):
             return redirect("register:admin_search")
         return super().dispatch(request, *args, **kwargs)
 
@@ -187,7 +211,70 @@ class ProfileAnalysisView(AccountPageMixin, LoginRequiredMixin, TemplateView):
             end=end,
         )
         context.update(profile_service.get_performance_chart_data(self.request.user))
+        context["somatotype_assessments"] = list(self.request.user.somatotype_assessments.all()[:20])
+        context["somatotype_assessment"] = context["somatotype_assessments"][0] if context["somatotype_assessments"] else None
+        context["somatotype_chart_data"] = _somatotype_chart_data(context["somatotype_assessment"])
+        context["nutrition_preferences"] = getattr(self.request.user, "nutrition_preferences", None)
+        context["can_view_nutrition_private_notes"] = coach_view
+        context["nutrition_guidance"] = NutritionGuidanceService.build(
+            self.request.user,
+            body_composition=context.get("analysis_body_composition"),
+            somatotype=context.get("somatotype_assessment"),
+        )
         return context
+
+
+def _somatotype_chart_data(assessment):
+    if assessment is None or not assessment.is_complete:
+        return None
+    return {
+        "labels": [_("اندومورفی"), _("مزومورفی"), _("اکتومورفی")],
+        "values": [
+            float(assessment.endomorphy or 0),
+            float(assessment.mesomorphy or 0),
+            float(assessment.ectomorphy or 0),
+        ],
+    }
+
+
+class NutritionPreferencesView(AccountPageMixin, UserPortalRequiredMixin, View):
+    template_name = "account/profile-nutrition-preferences.html"
+    active_section = "nutrition_preferences"
+    account_title = _("ترجیحات غذایی")
+    account_description = _("هدف و ترجیحات غذایی را برای گفت‌وگو با مربی ثبت کنید.")
+
+    def get(self, request):
+        profile = NutritionPreferenceProfile.objects.filter(user=request.user).first()
+        return render(request, self.template_name, self._context(
+            request, NutritionPreferenceProfileForm(instance=profile)
+        ))
+
+    def post(self, request):
+        profile, _created = NutritionPreferenceProfile.objects.get_or_create(user=request.user)
+        form = NutritionPreferenceProfileForm(request.POST, instance=profile)
+        if form.is_valid():
+            form.save()
+            messages.success(request, _("ترجیحات غذایی ذخیره شد."))
+            return redirect("register:profile_nutrition_preferences")
+        return render(request, self.template_name, self._context(request, form))
+
+    def _context(self, request, form):
+        profile = getattr(request.user, "nutrition_preferences", None)
+        somatotype = request.user.somatotype_assessments.first()
+        guidance = NutritionGuidanceService.build(request.user, somatotype=somatotype)
+        return {
+            "form": form,
+            "nutrition_preview": {
+                "targets": guidance["targets"],
+                "food_count": len(guidance["foods"]),
+                "somatotype": guidance["somatotype"],
+                "has_manual_plan": bool(guidance["manual_plan"]),
+                "updated_at": profile.updated_at if profile else None,
+            },
+            "active_section": self.active_section,
+            "account_title": self.account_title,
+            "account_description": self.account_description,
+        }
 
 
 class ProfileCoachView(AccountPageMixin, UserPortalRequiredMixin, View):
@@ -426,10 +513,58 @@ class ProfileFinancialView(AccountPageMixin, UserPortalRequiredMixin, TemplateVi
     active_section = "financial"
     account_title = _("مالی و سفارش‌ها")
     account_description = _("وضعیت پرداخت‌ها و سفارش‌های ثبت شده را بررسی کنید.")
+    page_size = 12
+
+    @staticmethod
+    def _parse_filter_date(value):
+        value = (value or "").strip()
+        if not value:
+            return None, None
+        try:
+            return date.fromisoformat(value), None
+        except ValueError:
+            return None, _("تاریخ را با قالب سال-ماه-روز وارد کنید.")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["orders"] = profile_service.get_paid_orders(self.request.user)
+        raw_from_date = (self.request.GET.get("from_date") or "").strip()
+        raw_to_date = (self.request.GET.get("to_date") or "").strip()
+        start_date, start_error = self._parse_filter_date(raw_from_date)
+        end_date, end_error = self._parse_filter_date(raw_to_date)
+        filter_errors = [error for error in (start_error, end_error) if error]
+        if start_date and end_date and start_date > end_date:
+            start_date = end_date = None
+            filter_errors.append(_("تاریخ شروع باید پیش از تاریخ پایان باشد."))
+
+        requested_status = (self.request.GET.get("status") or "").strip()
+        status_values = dict(Order.PaymentStatus.choices)
+        if requested_status and requested_status not in status_values:
+            requested_status = ""
+            filter_errors.append(_("وضعیت سفارش انتخاب‌شده معتبر نیست."))
+
+        summary = profile_service.get_order_summary(
+            self.request.user,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        page = Paginator(
+            profile_service.get_orders(
+                self.request.user,
+                start_date=start_date,
+                end_date=end_date,
+                status=requested_status,
+            ),
+            self.page_size,
+        ).get_page(self.request.GET.get("page"))
+
+        context["orders_page"] = page
+        context["orders"] = page.object_list
+        context["order_summary"] = summary
+        context["order_status_choices"] = Order.PaymentStatus.choices
+        context["order_filter_from_date"] = raw_from_date
+        context["order_filter_to_date"] = raw_to_date
+        context["order_filter_status"] = requested_status
+        context["order_filter_errors"] = filter_errors
         return context
 
 

@@ -2,6 +2,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
 from account.models import BodyCircumferenceMeasurement, CaliperMeasurement, User
 from account.services.profile_service import ProfileService
@@ -68,3 +69,41 @@ class ProfileQueryPerformanceTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get("Content-Encoding"), "gzip")
         self.assertIn("Accept-Encoding", response.get("Vary", ""))
+
+
+class CoachPortalQueryPerformanceTests(TestCase):
+    def test_roster_search_query_count_does_not_grow_with_roster_size(self):
+        coach = User.objects.create_user(
+            fullname="Roster Performance Coach",
+            phone="09127770001",
+            password="StrongPass123",
+            is_coach=True,
+        )
+        User.objects.create_user(
+            fullname="First Roster Athlete",
+            phone="09127770002",
+            coach=coach,
+        )
+        self.client.force_login(coach)
+
+        with CaptureQueriesContext(connection) as small_roster:
+            first_response = self.client.get(reverse("register:coach_athlete_search"))
+        self.assertEqual(first_response.status_code, 200)
+
+        User.objects.bulk_create([
+            User(
+                fullname=f"Roster Athlete {index}",
+                phone=f"0912777{index:04d}",
+                coach=coach,
+            )
+            for index in range(10, 40)
+        ])
+
+        with CaptureQueriesContext(connection) as large_roster:
+            second_response = self.client.get(reverse("register:coach_athlete_search"))
+        self.assertEqual(second_response.status_code, 200)
+        self.assertLessEqual(
+            len(large_roster),
+            len(small_roster) + 2,
+            [query["sql"] for query in large_roster],
+        )

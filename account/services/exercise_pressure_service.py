@@ -129,11 +129,13 @@ class ExercisePressureService:
     def is_unilateral_name(name) -> bool:
         """Names describing one-side-at-a-time movements need per-side reps."""
         normalized = ExercisePressureService.normalize_name(name)
+        normalized = re.sub(r"[^\w]", "", normalized, flags=re.UNICODE)
         keywords = (
             "تناوبی",
             "متناوب",
             "تکدست",
             "تکپا",
+            "یکطرفه",
             "چرخشی",
             "پهلو",
             "چپوراست",
@@ -145,10 +147,26 @@ class ExercisePressureService:
             "بلغاری",
             "ساید",
             "unilateral",
+            "alternately",
             "alternating",
+            "singlearm",
+            "onearm",
+            "singlehand",
+            "onehand",
+            "singleleg",
+            "oneleg",
+            "singlefoot",
+            "onefoot",
+            "onehanded",
             "lunge",
             "bulgarian",
             "side",
+            "lateral",
+            "sidetoside",
+            "walking",
+            "split",
+            "rotational",
+            "rotation",
         )
         return any(keyword in normalized for keyword in keywords)
 

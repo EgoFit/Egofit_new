@@ -309,7 +309,7 @@
                 daysRoot.innerHTML = state.days.map(function (day, dayIndex) {
                     const items = Array.isArray(day.items) ? day.items : [];
                     const dayBodyId = "program-day-body-" + dayIndex;
-                    return '<article class="admin-program-day" data-day-index="' + dayIndex + '">' +
+                    return '<article class="admin-program-day" data-day-index="' + dayIndex + '" data-day-id="' + escapeHtml(day.id || "") + '">' +
                         '<div class="admin-program-day__head">' +
                         '<button type="button" class="admin-program-day__toggle" aria-label="نمایش/جمع کردن روز" aria-expanded="true" aria-controls="' + dayBodyId + '">' +
                         '<span class="admin-program-day__toggle-icon" aria-hidden="true">⌄</span>' +
@@ -323,7 +323,7 @@
                         items.map(function (item, itemIndex) {
                             const supersetBodyId = "program-item-" + dayIndex + "-" + itemIndex + "-superset";
                             const thirdBodyId = "program-item-" + dayIndex + "-" + itemIndex + "-third";
-                            return '<div class="admin-program-item' + (item.exercise_type === "cardio" ? " admin-program-item--cardio" : "") + '" data-item-index="' + itemIndex + '">' +
+                            return '<div class="admin-program-item' + (item.exercise_type === "cardio" ? " admin-program-item--cardio" : "") + '" data-item-index="' + itemIndex + '" data-training-method="' + escapeHtml(item.training_method || "normal") + '">' +
                                 '<div class="admin-program-item__top"><strong>حرکت ' + (itemIndex + 1) + '</strong><button type="button" class="admin-secondary-btn admin-secondary-btn--small remove-item">حذف</button></div>' +
                                 '<div class="admin-program-item__grid">' +
                                 exercisePickerMarkup(item.exercise, false, "", item.body_part_filter, "program-item-exercise", "حرکت اصلی", "program-item-exercise-picker--main") +
@@ -378,10 +378,12 @@
             function collect() {
                 state.days = Array.from(daysRoot.querySelectorAll(".admin-program-day")).map(function (dayElement) {
                     return {
+                        id: dayElement.dataset.dayId || null,
                         name: dayElement.querySelector(".program-day-name").value.trim(),
                         notes: dayElement.querySelector(".program-day-notes").value.trim(),
                         items: Array.from(dayElement.querySelectorAll(".admin-program-item")).map(function (itemElement) {
                             return {
+                                training_method: itemElement.dataset.trainingMethod || "normal",
                                 exercise: itemElement.querySelector(".program-item-exercise").value,
                                 exercise_type: itemElement.querySelector(".program-item-body-part-filter-select[data-exercise-key='program-item-exercise']").value === "cardio" ? "cardio" : "strength",
                                 body_part_filter: itemElement.querySelector(".program-item-body-part-filter-select[data-exercise-key='program-item-exercise']").value,

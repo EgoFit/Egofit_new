@@ -1,0 +1,25 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n %}
+
+{% block title %}{{ page_title }} | ایگوفیت{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen admin-library-screen">
+    <header class="admin-screen__header admin-screen__header--split"><div><a href="{% url 'register:admin_supplement_list' %}" class="admin-back-link" aria-label="{% trans 'بازگشت به کتابخانه' %}">→</a><h1 class="admin-screen__title">{{ page_title }}</h1></div><a class="admin-primary-btn" href="{% url 'register:admin_supplement_rule_add' item.pk %}">+ {% trans 'افزودن هدف و دوز' %}</a></header>
+    <p class="admin-form-tip">{{ item.get_ais_group_display }} · {{ item.get_use_family_display }}. {% trans 'دوز پیشنهادی باید داخل بازه ثبت‌شده باشد. هر قاعده باید با شواهد و ایمنی مکمل سازگار باشد؛ فقط گروه A می‌تواند پیشنهاد خودکار داشته باشد.' %}</p>
+    {% for rule in rules %}
+        <article class="admin-form-panel supplement-rule-card">
+            <header><h2>{{ rule.get_goal_display }}</h2><span class="supplement-status {% if rule.is_active %}is-active{% endif %}">{% if rule.is_active %}{% trans 'فعال' %}{% else %}{% trans 'غیرفعال' %}{% endif %}</span></header>
+            <p>{% trans 'مقدار پیشنهادی' %}: {{ rule.suggested_dose }} {{ rule.get_dose_unit_display }} · {% trans 'بازه مجاز' %}: {{ rule.dose_min }}–{{ rule.dose_max }} {{ rule.get_dose_unit_display }}</p>
+            <p>{{ rule.frequency }}{% if rule.timing %} · {{ rule.timing }}{% endif %}</p>
+            {% if rule.duration %}<p><strong>{% trans 'مدت مصرف یا زمان بازبینی' %}:</strong> {{ rule.duration }}</p>{% endif %}
+            {% if rule.monitoring_notes %}<p><strong>{% trans 'پایش و معیار توقف' %}:</strong> {{ rule.monitoring_notes|linebreaksbr }}</p>{% endif %}
+            <p>{% trans 'سن مجاز' %}: {{ rule.age_min }}{% if rule.age_max %}–{{ rule.age_max }}{% else %}+{% endif %}</p>
+            {% if rule.rationale %}<p>{{ rule.rationale }}</p>{% endif %}
+            <p>{% if rule.is_auto_suggested %}{% trans 'در پیشنهاد خودکار گروه A فعال است.' %}{% else %}{% trans 'فقط با انتخاب دستی قابل افزودن است.' %}{% endif %}</p>
+            {% if rule.requires_human_review %}<p class="supplement-review-needed">{% trans 'بازبینی انسانی الزامی است.' %}</p>{% endif %}
+            <footer class="supplement-card-actions"><a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_supplement_rule_edit' item.pk rule.pk %}">{% trans 'ویرایش' %}</a>{% if rule.is_active %}<form method="post" action="{% url 'register:admin_supplement_rule_deactivate' item.pk rule.pk %}" onsubmit="return confirm('{% trans 'قاعده غیرفعال شود؟' %}')">{% csrf_token %}<button class="admin-danger-btn admin-secondary-btn--small" type="submit">{% trans 'غیرفعال‌سازی' %}</button></form>{% endif %}</footer>
+        </article>
+    {% empty %}<div class="admin-empty-state"><strong>{% trans 'هنوز قاعده‌ای ثبت نشده است.' %}</strong></div>{% endfor %}
+</section>
+{% endblock %}

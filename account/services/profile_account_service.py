@@ -43,6 +43,19 @@ class ProfileAccountService:
         """Return paid orders belonging to the user."""
         return UserSelector.get_paid_orders(user)
 
+    def get_orders(self, user: Any, *, start_date=None, end_date=None, status: str = ""):
+        """Return the user's orders with optional date and payment-status filters."""
+        return UserSelector.get_orders(
+            user,
+            start_date=start_date,
+            end_date=end_date,
+            status=status,
+        )
+
+    def get_order_summary(self, user: Any, *, start_date=None, end_date=None) -> dict:
+        """Summarize the user's orders for a date range, independent of list filters."""
+        return UserSelector.get_order_summary(user, start_date=start_date, end_date=end_date)
+
     def get_comments(self, user: Any):
         """Return the user's course comments."""
         return UserSelector.get_user_comments(user)

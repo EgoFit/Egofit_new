@@ -8,6 +8,7 @@
 {% block extra_css %}
     {{ block.super }}
     <link rel="stylesheet" href="{% static 'css/mood.css' %}">
+    <link rel="stylesheet" href="{% static 'css/psych-tests.css' %}">
 {% endblock %}
 
 {% block account_content %}
@@ -27,6 +28,51 @@
             </span>
         {% endif %}
     </header>
+
+    <section class="mood-test-library" aria-labelledby="mood-test-library-title">
+        <div class="mood-test-library__heading">
+            <div class="mood-test-library__heading-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3.5 14.6 9l5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1L9.4 9 12 3.5Z"/><path stroke-linecap="round" d="M12 8.5v4m0 3h.01"/></svg>
+            </div>
+            <div class="mood-test-library__heading-copy">
+                <span>{% trans 'مراقبت از سلامت روان' %}</span>
+                <h3 id="mood-test-library-title">{% trans 'آزمون‌های خودارزیابی' %}</h3>
+                <p>{% trans 'هر زمان که خواستید آزمون افسردگی یا اضطراب را انجام دهید. اگر روند ثبت‌های روزانه نیاز به توجه نشان دهد، پیشنهاد مرتبط را هم در همین صفحه می‌بینید.' %}</p>
+            </div>
+            <span class="mood-test-library__availability"><i></i>{% trans 'همیشه در دسترس' %}</span>
+        </div>
+        <div class="mood-test-library__grid">
+            <article class="mood-test-link-card mood-test-link-card--depression">
+                <span class="mood-test-link-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Z"/><path stroke-linecap="round" d="M8.5 14.5c.9 1 2.1 1.5 3.5 1.5s2.6-.5 3.5-1.5M9 9h.01M15 9h.01"/></svg></span>
+                <div class="mood-test-link-card__copy"><div class="mood-test-link-card__title"><strong>PHQ-9</strong><span>{% trans 'افسردگی' %}</span></div><p>{% trans '۹ پرسش کوتاه دربارهٔ حال‌وهوای دو هفتهٔ اخیر' %}</p></div>
+                <a class="mood-test-link-card__action" href="{% url 'register:profile_psych_test_take' 'phq9' %}" aria-label="{% trans 'شروع آزمون افسردگی PHQ-9' %}"><span>{% trans 'شروع آزمون' %}</span><b aria-hidden="true">←</b></a>
+            </article>
+            <article class="mood-test-link-card mood-test-link-card--anxiety">
+                <span class="mood-test-link-card__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M12 21s8-4 8-10V5l-8-3-8 3v6c0 6 8 10 8 10Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.5c.7 1 1.7 1.5 3 1.5s2.3-.5 3-1.5M9 9h.01M15 9h.01"/></svg></span>
+                <div class="mood-test-link-card__copy"><div class="mood-test-link-card__title"><strong>GAD-7</strong><span>{% trans 'اضطراب' %}</span></div><p>{% trans '۷ پرسش کوتاه دربارهٔ نگرانی و اضطراب اخیر' %}</p></div>
+                <a class="mood-test-link-card__action" href="{% url 'register:profile_psych_test_take' 'gad7' %}" aria-label="{% trans 'شروع آزمون اضطراب GAD-7' %}"><span>{% trans 'شروع آزمون' %}</span><b aria-hidden="true">←</b></a>
+            </article>
+        </div>
+        <a class="mood-test-library__all" href="{% url 'register:profile_psych_tests' %}">{% trans 'تاریخچه نتایج و سایر آزمون‌ها' %}<span aria-hidden="true">←</span></a>
+    </section>
+
+    {% if psych_suggestions %}
+        <section class="mood-screening-card" aria-labelledby="mood-screening-title">
+            <div class="mood-screening-card__intro">
+                <span aria-hidden="true">✦</span>
+                <div><h3 id="mood-screening-title">{% trans 'پیشنهاد برای بررسی بیشتر' %}</h3>
+                    <p>{% trans 'بر اساس چند ثبت اخیر، انجام این غربالگری کوتاه می‌تواند به شناخت بهتر وضعیت کمک کند. این پیشنهاد تشخیص پزشکی نیست.' %}</p></div>
+            </div>
+            <div class="mood-screening-card__list">
+                {% for suggestion in psych_suggestions %}
+                    <article class="mood-screening-item">
+                        <div><strong>{{ suggestion.short_title }} · {{ suggestion.title }}</strong><p>{{ suggestion.reason }}</p><small>{{ suggestion.question_count }} {% trans 'سؤال' %} · {{ suggestion.duration_minutes }} {% trans 'دقیقه' %}</small></div>
+                        <a class="cta-primary" href="{% url 'register:profile_psych_test_take' suggestion.key %}">{% trans 'شروع غربالگری' %}</a>
+                    </article>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
 
     {% include 'account/_mood-reminder.html' %}
 
@@ -99,12 +145,48 @@
 
     <section class="mood-chart-card">
         <div class="mood-section-heading"><div><h3>{% trans 'روند امتیازهای خلق‌وخو' %}</h3><p>{% trans 'مقایسه امتیازهای روزانه از ۰ تا ۱۰' %}</p></div></div>
-        {% if mood_entries %}<div class="mood-chart-wrap"><canvas data-mood-chart></canvas></div>{% else %}<div class="mood-empty">{% trans 'بعد از ثبت اولین ارزیابی، نمودار امتیازهای شما اینجا نمایش داده می‌شود.' %}</div>{% endif %}
+        {% if mood_entries %}
+            <div class="mood-chart-controls" data-mood-chart-controls data-today="{{ mood_chart_today }}" aria-label="{% trans 'فیلترهای نمودار خلق‌وخو' %}">
+                <div class="mood-chart-controls__dates">
+                    <div class="mood-chart-controls__presets" role="group" aria-label="{% trans 'بازه‌های پیشنهادی' %}">
+                        <button type="button" data-mood-chart-range="30">{% trans '۳۰ روز اخیر' %}</button>
+                        <button type="button" data-mood-chart-range="90">{% trans '۹۰ روز اخیر' %}</button>
+                        <button type="button" data-mood-chart-range="all" class="is-active" aria-pressed="true">{% trans 'همهٔ تاریخ‌ها' %}</button>
+                    </div>
+                    <label><span>{% trans 'از تاریخ شمسی' %}</span><input type="text" data-mood-chart-start dir="ltr" maxlength="10" placeholder="۱۴۰۵/۰۹/۱۵" autocomplete="off" aria-label="{% trans 'از تاریخ شمسی' %}"></label>
+                    <label><span>{% trans 'تا تاریخ شمسی' %}</span><input type="text" data-mood-chart-end dir="ltr" maxlength="10" placeholder="۱۴۰۵/۰۹/۳۰" autocomplete="off" aria-label="{% trans 'تا تاریخ شمسی' %}"></label>
+                    <button type="button" class="mood-chart-controls__reset" data-mood-chart-reset>{% trans 'پاک‌کردن فیلترها' %}</button>
+                </div>
+                <fieldset class="mood-chart-controls__metrics">
+                    <legend>{% trans 'شاخص‌های قابل نمایش' %}</legend>
+                    <div class="mood-chart-controls__metric-list">
+                        {% for metric in mood_chart_metrics %}
+                            <label class="mood-chart-metric mood-chart-metric--{{ metric.key }}"><input type="checkbox" data-mood-chart-metric value="{{ metric.key }}" checked><span>{{ metric.label }}</span></label>
+                        {% endfor %}
+                    </div>
+                </fieldset>
+                <p class="mood-chart-controls__status" data-mood-chart-status aria-live="polite"></p>
+            </div>
+            <div class="mood-chart-wrap" data-mood-chart-wrap><canvas data-mood-chart aria-label="{% trans 'نمودار روند شاخص‌های خلق‌وخو' %}" role="img"></canvas></div>
+            <div class="mood-empty mood-chart-empty" data-mood-chart-empty hidden>{% trans 'برای این بازه و شاخص‌های انتخاب‌شده داده‌ای وجود ندارد.' %}</div>
+        {% else %}<div class="mood-empty">{% trans 'بعد از ثبت اولین ارزیابی، نمودار امتیازهای شما اینجا نمایش داده می‌شود.' %}</div>{% endif %}
     </section>
 
     <section class="mood-chart-card mood-heart-rate-card">
         <div class="mood-section-heading"><div><h3>{% trans 'روند ضربان قلب' %}</h3><p>{% trans 'ضربان قلب استراحت صبحگاهی برحسب ضربان در دقیقه (BPM)' %}</p></div></div>
-        {% if heart_rate_entries %}<div class="mood-chart-wrap mood-chart-wrap--heart-rate"><canvas data-heart-rate-chart></canvas></div>{% else %}<div class="mood-empty">{% trans 'بعد از ثبت اولین ضربان قلب، نمودار آن اینجا نمایش داده می‌شود.' %}</div>{% endif %}
+        {% if heart_rate_entries %}
+            <div class="mood-heart-rate-filter" data-heart-rate-controls>
+                <label for="heart-rate-chart-limit">{% trans 'تعداد ثبت‌های اخیر برای نمایش' %}</label>
+                <select id="heart-rate-chart-limit" data-heart-rate-limit aria-label="{% trans 'تعداد ثبت‌های اخیر برای نمایش در نمودار ضربان قلب' %}">
+                    <option value="10" selected>{% trans '۱۰ ثبت اخیر' %}</option>
+                    <option value="15">{% trans '۱۵ ثبت اخیر' %}</option>
+                    <option value="20">{% trans '۲۰ ثبت اخیر' %}</option>
+                    <option value="30">{% trans '۳۰ ثبت اخیر' %}</option>
+                </select>
+                <span data-heart-rate-status aria-live="polite"></span>
+            </div>
+            <div class="mood-chart-wrap mood-chart-wrap--heart-rate"><canvas data-heart-rate-chart aria-label="{% trans 'نمودار روند ضربان قلب' %}" role="img"></canvas></div>
+        {% else %}<div class="mood-empty">{% trans 'بعد از ثبت اولین ضربان قلب، نمودار آن اینجا نمایش داده می‌شود.' %}</div>{% endif %}
     </section>
 
     <section class="mood-history-card">

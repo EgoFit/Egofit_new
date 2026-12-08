@@ -56,14 +56,23 @@
                         {% if coach_request.height_cm %}<tr><th>{% trans 'قد' %}</th><td>{{ coach_request.height_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.weight_kg %}<tr><th>{% trans 'وزن' %}</th><td>{{ coach_request.weight_kg }} {% trans 'کیلوگرم' %}</td></tr>{% endif %}
                         {% if coach_request.wrist_cm %}<tr><th>{% trans 'دور مچ دست' %}</th><td>{{ coach_request.wrist_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.wrist_left_cm %}<tr><th>{% trans 'دور مچ دست (چپ)' %}</th><td>{{ coach_request.wrist_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.forearm_cm %}<tr><th>{% trans 'دور ساعد' %}</th><td>{{ coach_request.forearm_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.forearm_left_cm %}<tr><th>{% trans 'دور ساعد (چپ)' %}</th><td>{{ coach_request.forearm_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.arm_rest_cm %}<tr><th>{% trans 'دور بازو آزاد' %}</th><td>{{ coach_request.arm_rest_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.arm_rest_left_cm %}<tr><th>{% trans 'دور بازو آزاد (چپ)' %}</th><td>{{ coach_request.arm_rest_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.arm_flexed_cm %}<tr><th>{% trans 'دور بازو منقبض' %}</th><td>{{ coach_request.arm_flexed_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.arm_flexed_left_cm %}<tr><th>{% trans 'دور بازو منقبض (چپ)' %}</th><td>{{ coach_request.arm_flexed_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.chest_cm %}<tr><th>{% trans 'دور سینه' %}</th><td>{{ coach_request.chest_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.shoulders_cm %}<tr><th>{% trans 'دور سرشانه' %}</th><td>{{ coach_request.shoulders_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.waist_cm %}<tr><th>{% trans 'دور کمر' %}</th><td>{{ coach_request.waist_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.abdomen_cm %}<tr><th>{% trans 'دور شکم' %}</th><td>{{ coach_request.abdomen_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.hips_cm %}<tr><th>{% trans 'دور باسن' %}</th><td>{{ coach_request.hips_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.elbow_width_cm %}<tr><th>{% trans 'عرض آرنج' %}</th><td>{{ coach_request.elbow_width_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.knee_width_cm %}<tr><th>{% trans 'عرض زانو' %}</th><td>{{ coach_request.knee_width_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.shoulder_width_cm %}<tr><th>{% trans 'عرض شانه' %}</th><td>{{ coach_request.shoulder_width_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.hip_width_cm %}<tr><th>{% trans 'عرض لگن' %}</th><td>{{ coach_request.hip_width_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.sit_height_cm %}<tr><th>{% trans 'قد نشسته' %}</th><td>{{ coach_request.sit_height_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.thigh_cm %}<tr><th>{% trans 'دور ران' %}</th><td>{{ coach_request.thigh_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.calf_cm %}<tr><th>{% trans 'دور ساق' %}</th><td>{{ coach_request.calf_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
                         {% if coach_request.thigh_left_cm %}<tr><th>{% trans 'دور ران (چپ)' %}</th><td>{{ coach_request.thigh_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
@@ -128,6 +137,11 @@
                                     <video src="{{ url }}#t=0.1" preload="metadata" muted playsinline></video>
                                     <span aria-hidden="true">▶</span>
                                 </button>
+                            {% elif attachment.is_audio %}
+                                <div class="coach-req-audio">
+                                    <span>{{ forloop.counter }}. {{ name }}</span>
+                                    <audio controls preload="metadata" src="{{ url }}" aria-label="{% trans 'پخش فایل صوتی' %}: {{ name }}"></audio>
+                                </div>
                             {% else %}
                                 <a href="{{ url }}" target="_blank" rel="noopener" class="coach-req-file-link">{{ forloop.counter }}. {{ name }}</a>
                             {% endif %}

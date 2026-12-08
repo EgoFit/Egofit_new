@@ -3,15 +3,28 @@ from django.urls import path
 from . import views
 from . import mood_reminder_views
 from . import health_alert_views
+from . import psych_test_views
 
 urlpatterns = [
     path("profile/", views.ProfileView.as_view(), name="profile"),
     path("profile/mood/", views.ProfileMoodView.as_view(), name="profile_mood"),
+    path("profile/psych-tests/", psych_test_views.PsychTestsView.as_view(), name="profile_psych_tests"),
+    path(
+        "profile/psych-tests/<slug:test_key>/",
+        psych_test_views.PsychTestTakeView.as_view(),
+        name="profile_psych_test_take",
+    ),
+    path(
+        "profile/psych-tests/<slug:test_key>/dismiss/",
+        psych_test_views.PsychTestDismissView.as_view(),
+        name="profile_psych_test_dismiss",
+    ),
     path("profile/mood/reminder/", mood_reminder_views.mood_reminder_api, name="mood_reminder_api"),
     path("profile/mood-reminder-sw.js", mood_reminder_views.mood_reminder_service_worker, name="mood_reminder_service_worker"),
     path("health-alerts/push/", health_alert_views.health_alert_push_api, name="health_alert_push_api"),
     path("health-alerts-sw.js", health_alert_views.health_alert_service_worker, name="health_alert_service_worker"),
     path("profile/analysis/", views.ProfileAnalysisView.as_view(), name="profile_analysis"),
+    path("profile/nutrition-preferences/", views.NutritionPreferencesView.as_view(), name="profile_nutrition_preferences"),
     path("profile/training-preferences/", views.AthleteTrainingProfileView.as_view(), name="profile_training_preferences"),
     path("profile_courses/", views.ProfileCoursesView.as_view(), name="profile_course"),
     path("profile/coach/", views.ProfileCoachView.as_view(), name="profile_coach"),

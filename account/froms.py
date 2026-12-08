@@ -372,14 +372,23 @@ class CoachRequestForm(forms.ModelForm):
             "height_cm",
             "weight_kg",
             "wrist_cm",
+            "wrist_left_cm",
             "forearm_cm",
+            "forearm_left_cm",
             "arm_rest_cm",
+            "arm_rest_left_cm",
             "arm_flexed_cm",
+            "arm_flexed_left_cm",
             "chest_cm",
             "shoulders_cm",
             "waist_cm",
             "abdomen_cm",
             "hips_cm",
+            "sit_height_cm",
+            "shoulder_width_cm",
+            "hip_width_cm",
+            "elbow_width_cm",
+            "knee_width_cm",
             "thigh_cm",
             "calf_cm",
             "thigh_left_cm",
@@ -421,9 +430,11 @@ class CoachRequestForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         measure_fields = (
-            "wrist_cm", "forearm_cm", "arm_rest_cm", "arm_flexed_cm", "chest_cm",
+            "wrist_cm", "wrist_left_cm", "forearm_cm", "forearm_left_cm",
+            "arm_rest_cm", "arm_rest_left_cm", "arm_flexed_cm", "arm_flexed_left_cm", "chest_cm",
             "shoulders_cm", "waist_cm", "abdomen_cm", "hips_cm", "thigh_cm", "calf_cm",
-            "thigh_left_cm", "calf_left_cm",
+            "thigh_left_cm", "calf_left_cm", "sit_height_cm", "shoulder_width_cm", "hip_width_cm",
+            "elbow_width_cm", "knee_width_cm",
         )
         for name in measure_fields:
             self.fields[name].widget = forms.NumberInput(
@@ -436,6 +447,32 @@ class CoachRequestForm(forms.ModelForm):
                     "data-select-all-on-focus": "true",
                 }
             )
+        measurement_help = {
+            "wrist_cm": _("متر را دور باریک‌ترین بخش مچ بگذارید؛ به پوست فشار ندهید."),
+            "wrist_left_cm": _("متر را دور باریک‌ترین بخش مچ چپ بگذارید؛ به پوست فشار ندهید."),
+            "forearm_cm": _("ساعد را آزاد نگه دارید و دور پهن‌ترین بخش آن را اندازه بگیرید."),
+            "forearm_left_cm": _("ساعد چپ را آزاد نگه دارید و دور پهن‌ترین بخش آن را اندازه بگیرید."),
+            "arm_rest_cm": _("بازو کنار بدن و رها باشد؛ متر را دور میانهٔ بازو بگذارید."),
+            "arm_rest_left_cm": _("بازوی چپ کنار بدن و رها باشد؛ متر را دور میانهٔ بازو بگذارید."),
+            "arm_flexed_cm": _("شانه را ۹۰ درجه بالا و آرنج را ۴۵ درجه خم کنید؛ دست را مشت و بازو را منقبض کنید."),
+            "arm_flexed_left_cm": _("شانه را ۹۰ درجه بالا و آرنج را ۴۵ درجه خم کنید؛ دست را مشت و بازوی چپ را منقبض کنید."),
+            "chest_cm": _("متر را افقی دور قفسهٔ سینه بگیرید؛ تنفس طبیعی باشد و متر بدن را نفشارد."),
+            "shoulders_cm": _("متر را افقی دور برجسته‌ترین بخش شانه‌ها و سینه بگذرانید."),
+            "waist_cm": _("در حالت ایستاده متر را بصورت افقی دور باریک ترین بخش کمر بگیرید."),
+            "abdomen_cm": _("متر را هم‌سطح ناف و افقی بگیرید؛ شکم را رها کنید و متر را نکشید."),
+            "hips_cm": _("متر را افقی دور برجسته‌ترین بخش باسن بگیرید، بدون فشردن پوست."),
+            "thigh_cm": _("متر را دور پهن‌ترین بخش ران بگیرید؛ وزن را روی هر دو پا پخش کنید."),
+            "calf_cm": _("متر را دور پهن‌ترین بخش ساق بگیرید و پا را رها نگه دارید."),
+            "thigh_left_cm": _("متر را دور پهن‌ترین بخش ران چپ بگیرید؛ وزن را روی هر دو پا پخش کنید."),
+            "calf_left_cm": _("متر را دور پهن‌ترین بخش ساق چپ بگیرید و پا را رها نگه دارید."),
+            "sit_height_cm": _("روی سطح ثابت صاف بنشینید و سر را رو به جلو نگه دارید؛ از سطح نشیمن تا فرق سر بسنجید."),
+            "shoulder_width_cm": _("فاصلهٔ استخوانی بین دو سر شانه (آکرومیون) را با ابزار پهناسنج بگیرید."),
+            "hip_width_cm": _("فاصلهٔ بین دو برجستگی استخوانی بالای لگن را با پهناسنج اندازه بگیرید."),
+            "elbow_width_cm": _("شانه و آرنج را ۹۰ درجه خم کنید؛ فاصلهٔ اپی‌کندیل داخلی و خارجی بازو را با کولیس پهنا بسنجید."),
+            "knee_width_cm": _("نشسته و با زانوی ۹۰ درجه، فاصلهٔ کندیل داخلی و خارجی ران را با کولیس پهنا بسنجید."),
+        }
+        for name, help_text in measurement_help.items():
+            self.fields[name].help_text = help_text
         for name in ("height_cm", "weight_kg"):
             self.fields[name].widget = forms.NumberInput(
                 attrs={

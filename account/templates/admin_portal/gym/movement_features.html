@@ -1,0 +1,35 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n %}
+{% block title %}{% trans 'ویژگی‌های حرکتی | ایگوفیت' %}{% endblock %}
+{% block admin_content %}
+<section class="admin-screen admin-library-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <div>
+            <h1 class="admin-screen__title">{% trans 'ویژگی‌های حرکتی' %}</h1>
+            <p>{% trans 'کلیدواژه‌های هر ویژگی در نام فارسی و انگلیسی حرکت جست‌وجو می‌شوند. می‌توانید برچسب را مستقیماً به حرکت هم وصل کنید.' %}</p>
+        </div>
+        <a class="admin-primary-btn" href="{% url 'register:admin_movement_feature_add' %}">+ {% trans 'افزودن ویژگی' %}</a>
+    </header>
+    <div class="admin-result-list">
+        {% for feature in features %}
+        <article class="admin-result-card">
+            <div class="admin-result-card__body">
+                <strong>{{ feature.name }}{% if feature.name_en %} <span dir="ltr">{{ feature.name_en }}</span>{% endif %}</strong>
+                <small dir="ltr">{{ feature.code }}</small>
+                <span>{{ feature.match_terms|join:', ' }}</span>
+                <span>{% if feature.enforces_repetition_cap %}{% trans 'سقف ۱۵ تکرار در هر ست فعال است.' %}{% else %}{% trans 'سقف تکرار برای این ویژگی فعال نیست.' %}{% endif %}</span>
+                <span>{% if feature.is_active %}{% trans 'فعال' %}{% else %}{% trans 'غیرفعال' %}{% endif %}</span>
+                <div class="admin-result-card__actions">
+                    <a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_movement_feature_edit' feature.pk %}">{% trans 'ویرایش' %}</a>
+                    <form method="post" action="{% url 'register:admin_movement_feature_delete' feature.pk %}" onsubmit="return confirm('{% trans "ویژگی حذف شود؟" %}');">
+                        {% csrf_token %}<button class="admin-library-delete-btn" type="submit">{% trans 'حذف' %}</button>
+                    </form>
+                </div>
+            </div>
+        </article>
+        {% empty %}
+        <article class="admin-empty admin-empty--center"><strong>{% trans 'ویژگی حرکتی ثبت نشده است.' %}</strong></article>
+        {% endfor %}
+    </div>
+</section>
+{% endblock %}

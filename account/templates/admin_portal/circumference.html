@@ -15,6 +15,11 @@
         <h1 class="admin-screen__title">{{ page_title }}</h1>
     </header>
 
+    <p class="admin-screen__note">
+        {% trans 'دورهای بدن را با متر نواری و بر حسب سانتی‌متر ثبت کنید. پهنای آرنج و زانو در این فرم جایگزین پهنای اپی‌کندیلی با کولیس نیست.' %}
+        <a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_somatotype' target_user.id %}">{% trans 'فرم اختصاصی Heath–Carter' %}</a>
+    </p>
+
     <section class="admin-body-map" aria-label="{% trans 'راهنمای اندازه‌گیری' %}">
         <img class="admin-body-map__image" src="{% get_media_prefix %}images/01-02.jpg" alt="{% trans 'راهنمای تصویری اندازه‌گیری دور بدن' %}" loading="lazy">
         <div class="admin-body-map__labels">
@@ -38,10 +43,10 @@
         {% endif %}
         <div class="field-group admin-form-grid__full"><label for="{{ form.measured_at_jalali.id_for_label }}">{{ form.measured_at_jalali.label }}</label>{{ form.measured_at_jalali }}{{ form.measured_at_jalali.errors }}</div>
         <div class="field-group"><label for="{{ form.measurement_method.id_for_label }}">{{ form.measurement_method.label }}</label>{{ form.measurement_method }}{{ form.measurement_method.errors }}</div>
-        <div class="field-group"><label for="{{ form.protocol_version.id_for_label }}">{{ form.protocol_version.label }}</label>{{ form.protocol_version }}{{ form.protocol_version.errors }}</div>
-        <div class="field-group"><label for="{{ form.trial_number.id_for_label }}">{{ form.trial_number.label }}</label>{{ form.trial_number }}{{ form.trial_number.errors }}</div>
+        <div class="field-group"><label for="{{ form.protocol_version.id_for_label }}">{{ form.protocol_version.label }}</label>{{ form.protocol_version }}{{ form.protocol_version.errors }}{% if form.protocol_version.help_text %}<small>{{ form.protocol_version.help_text }}</small>{% endif %}</div>
         <div class="field-group"><label for="{{ form.height_cm.id_for_label }}">{{ form.height_cm.label }}</label>{{ form.height_cm }}{{ form.height_cm.errors }}</div>
         <div class="field-group"><label for="{{ form.weight_kg.id_for_label }}">{{ form.weight_kg.label }}</label>{{ form.weight_kg }}{{ form.weight_kg.errors }}</div>
+        <div class="field-group"><label for="{{ form.weight_measurement_method.id_for_label }}">{{ form.weight_measurement_method.label }}</label>{{ form.weight_measurement_method }}{{ form.weight_measurement_method.errors }}{% if form.weight_measurement_method.help_text %}<small>{{ form.weight_measurement_method.help_text }}</small>{% endif %}</div>
         <div class="field-group"><label for="{{ form.sit_height_cm.id_for_label }}">{{ form.sit_height_cm.label }}</label>{{ form.sit_height_cm }}{{ form.sit_height_cm.errors }}</div>
         <div class="field-group"><label for="{{ form.leg_length_cm.id_for_label }}">{{ form.leg_length_cm.label }}</label>{{ form.leg_length_cm }}{{ form.leg_length_cm.errors }}</div>
         <div class="field-group"><label for="{{ form.wrist_cm.id_for_label }}">{{ form.wrist_cm.label }}</label>{{ form.wrist_cm }}{{ form.wrist_cm.errors }}</div>

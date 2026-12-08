@@ -139,6 +139,9 @@ Common variables used by the project:
 - `API_ACCESS_TOKEN_TTL_MINUTES`
 - `API_REFRESH_TOKEN_TTL_DAYS`
 - `API_CORS_ALLOWED_ORIGINS`
+- `USDA_FDC_API_KEY`
+- `API_NINJAS_KEY`
+- `API_NINJAS_IMPORT_ENABLED` (keep `false` until API Ninjas confirms database storage is permitted)
 
 The local `.env` file should never be committed.
 

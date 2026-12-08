@@ -1035,3 +1035,114 @@
   }
   .dark .workout-table tr { background: rgba(15, 23, 42, 0.72); }
 }
+
+@media (max-width: 767.98px) {
+  .analysis-food-guidance {
+    gap: 12px;
+  }
+
+  .analysis-food-guidance__summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .analysis-food-guidance__summary > span {
+    justify-content: space-between;
+    border-radius: 12px;
+  }
+
+  .analysis-food-guidance__table {
+    margin-inline: -4px;
+  }
+
+  .analysis-food-table {
+    min-width: 620px;
+    font-size: 0.76rem;
+  }
+
+  .analysis-food-table th,
+  .analysis-food-table td {
+    padding: 9px 8px;
+  }
+
+  .analysis-food-guidance__change-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .analysis-somatotype .analysis-result-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .analysis-somatotype .analysis-result-tile {
+    min-height: 112px;
+    padding: 10px 7px;
+    border-radius: 15px;
+  }
+
+  .analysis-somatotype .analysis-result-tile__label {
+    font-size: 0.72rem;
+  }
+
+  .analysis-somatotype .analysis-result-tile__value {
+    font-size: 1.55rem;
+  }
+
+  .analysis-somatotype .analysis-result-tile__unit {
+    font-size: 0.66rem;
+  }
+
+  .coach-somatotype-summary .analysis-result-tile {
+    min-height: 98px;
+    padding-inline: 5px;
+  }
+
+  .somatotype-assessment-screen .admin-form-grid--cols2,
+  .somatotype-assessment-screen .admin-form-grid--cols2 > .field-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .somatotype-assessment-screen .admin-form-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .profile-nutrition-preferences .admin-panel-card {
+    padding: 16px;
+  }
+}
+
+@media (max-width: 969.98px) {
+  .dark .account-dashboard .profile-settings-hub__title,
+  .dark .account-dashboard .profile-settings-hub__item {
+    color: #f8fafc;
+  }
+
+  .dark .account-dashboard .profile-settings-hub__item::after {
+    color: #cbd5e1;
+  }
+}
+
+@media (max-width: 767.98px) {
+  .workout-session-timer {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px;
+  }
+
+  .workout-session-timer__actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .workout-session-timer__actions button {
+    min-width: 0;
+    padding-inline: 7px;
+  }
+
+  .workout-offline-queue__item {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

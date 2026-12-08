@@ -38,10 +38,12 @@ from account.domain.workout_prescriptions import (
     parse_set_prescription,
 )
 from account.models import (
+    AgeTrainingRule,
     AthleteExercisePreference,
     CardioExercise,
     CorrectiveExercise,
     Exercise,
+    ExerciseMovementFeature,
     ExerciseBodyPart,
     ExerciseDifficultyLevel,
     ExerciseStrengthEstimate,
@@ -56,6 +58,7 @@ from account.models import (
     MuscleVolumeLandmark,
     Muscle,
     ProgramTemplate,
+    SomatotypeTrainingRule,
     WorkoutSession,
     WorkoutSetResult,
     WorkoutProgram,
@@ -64,6 +67,7 @@ from account.models import (
 )
 from account.utils import normalize_digits
 from account.services.exercise_pressure_service import ExercisePressureService
+from account.services.somatotype_service import dominant_somatotype, latest_somatotype_assessment
 from account.services.training_adherence_service import TrainingAdherenceService
 
 
@@ -76,7 +80,7 @@ class AutomaticProgramService:
     validated with ``account.tests_gym_programs``.
     """
 
-    ALGORITHM_VERSION = "2026.11.30.1"
+    ALGORITHM_VERSION = "2026.12.04.1"
     SET_MATCHED_REPETITION_METHODS = frozenset({
         ExerciseTrainingMethod.PYRAMID,
         ExerciseTrainingMethod.REVERSE_PYRAMID,
@@ -672,7 +676,11 @@ class AutomaticProgramService:
         result = {}
         rows = TrainingAdjustmentRecommendation.objects.filter(
             user_id=athlete_id,
-            recommendation_type=TrainingAdjustmentRecommendation.RecommendationType.INCREASE_LOAD,
+            recommendation_type__in=(
+                TrainingAdjustmentRecommendation.RecommendationType.INCREASE_LOAD,
+                TrainingAdjustmentRecommendation.RecommendationType.HOLD,
+                TrainingAdjustmentRecommendation.RecommendationType.REVIEW,
+            ),
             status__in=(
                 TrainingAdjustmentRecommendation.Status.ACCEPTED,
                 TrainingAdjustmentRecommendation.Status.EDITED,
@@ -682,6 +690,9 @@ class AutomaticProgramService:
             applied_to_program__isnull=True,
         ).select_related("exercise").order_by("-reviewed_at", "-pk")
         for row in rows:
+            evidence = row.evidence if isinstance(row.evidence, dict) else {}
+            if evidence.get("progression_strategy") == "add_reps_before_load":
+                continue
             result.setdefault(row.exercise_id, row)
         return result
 
@@ -1432,6 +1443,7 @@ class AutomaticProgramService:
         )
         fatigue_scores = {muscle_id: value["fatigue"] for muscle_id, value in fatigue.items()}
         last_performance = self._last_performance_snapshot(athlete_id)
+        somatotype_detection = dominant_somatotype(latest_somatotype_assessment(athlete))
         seed_value = self._resolve_seed(
             seed,
             algorithm_version=self.ALGORITHM_VERSION,
@@ -1456,6 +1468,7 @@ class AutomaticProgramService:
             approved_rep_progressions=sorted((exercise_id, item.pk) for exercise_id, item in approved_rep_progressions.items()),
             template_id=template.pk if template else None,
             template_updated_at=template.updated_at.isoformat() if template else None,
+            somatotype_dominant=somatotype_detection.get("dominant"),
         )
         if program_type == WorkoutProgram.ProgramType.AGONIST_ANTAGONIST and seed in (None, ""):
             # Persist the default pair rotation in the visible seed so entering
@@ -1476,6 +1489,8 @@ class AutomaticProgramService:
                 adherence={**adherence, "requested_sessions": requested_sessions, "effective_sessions": sessions},
                 training_goal=selected_training_goal,
                 training_goal_source=training_goal_source,
+                age=getattr(athlete, "age", None),
+                experience_band=self._profile_experience_band(profile),
             )
 
         priority_leaf_ids = list(
@@ -1591,6 +1606,7 @@ class AutomaticProgramService:
             profile and (profile.experience_months is not None or profile.experience_years is not None)
         )
         effective_experience_band = difficulty_band or profile_band
+        age_rule_experience_band = profile_band if has_profile_experience else effective_experience_band
         auto_excluded_body_part_ids = self._auto_excluded_body_part_ids()
         exercise_filter = Q()
         if selected_ids:
@@ -1615,6 +1631,7 @@ class AutomaticProgramService:
             "pressure_type",
         ).prefetch_related(
             "required_equipment_types",
+            "movement_features",
             "excluded_abnormalities",
             "discouraged_abnormalities",
             "suitable_abnormalities",
@@ -1834,6 +1851,21 @@ class AutomaticProgramService:
         weekly_direct_muscle_names = {}
         has_explicit_session_targets = bool(session_muscle_targets)
         exercise_by_id = {exercise.pk: exercise for exercise in exercises}
+        somatotype_session_rule = None
+        if somatotype_detection.get("complete") and somatotype_detection.get("dominant") in {
+            "endomorphy",
+            "mesomorphy",
+            "ectomorphy",
+        }:
+            somatotype_session_rule = self._somatotype_rule_for(
+                somatotype=somatotype_detection["dominant"],
+                goal=goal,
+                method="",
+                experience_band=age_rule_experience_band,
+            )
+        somatotype_rules_used = {}
+        somatotype_warnings = []
+        somatotype_reasons = []
         exposure_counts = defaultdict(int)
         rotation_cursors = defaultdict(int)
         substitution_count = 0
@@ -2299,9 +2331,27 @@ class AutomaticProgramService:
                         item["sets"] = self._reduce_sets(item["sets"], decrement=1)
                         item["selection_reason"] = " ".join(filter(None, (item.get("selection_reason", ""), str(_("خستگی عضلهٔ هدف از تمرین‌های اخیر بالا بود؛ یک ست کم شد.")))))
             applied_deload_ids.update(deload_ids_used_today)
+            if somatotype_session_rule is not None:
+                day_somatotype = self._apply_somatotype_training_rules(
+                    items,
+                    exercise_by_id,
+                    detection=somatotype_detection,
+                    session_rule=somatotype_session_rule,
+                    experience_band=age_rule_experience_band,
+                )
+                somatotype_rules_used.update(day_somatotype["rules_used"])
+                somatotype_warnings.extend(day_somatotype["warnings"])
+                somatotype_reasons.extend(day_somatotype["reasons"])
+            duration_cap = profile.session_duration_minutes if profile else None
+            if somatotype_session_rule and somatotype_session_rule.session_duration_max_minutes:
+                duration_cap = min(
+                    value
+                    for value in (duration_cap, somatotype_session_rule.session_duration_max_minutes)
+                    if value
+                )
             items, estimated_minutes, day_duration_warnings = self._fit_session_duration(
                 items,
-                maximum_minutes=profile.session_duration_minutes if profile else None,
+                maximum_minutes=duration_cap,
                 exercises_by_id=exercise_by_id,
             )
             duration_warnings.extend(day_duration_warnings)
@@ -2539,6 +2589,8 @@ class AutomaticProgramService:
                 }
             )
         cycle_weeks = template.weeks if template else 4
+        if template is None and somatotype_session_rule and somatotype_session_rule.deload_cycle_weeks:
+            cycle_weeks = somatotype_session_rule.deload_cycle_weeks
         self._apply_weekly_volume_progression(
             days,
             exercise_by_id,
@@ -2605,6 +2657,32 @@ class AutomaticProgramService:
             profile_warnings.append(_("امتیاز ترکیبی آمادگی، خواب، خستگی و کوفتگی در حداقل دو ثبت هفتهٔ اخیر پایین بوده؛ حجم و شدت هدف محافظه‌کارانه تعدیل شد و بازبینی مربی لازم است."))
         elif readiness.get("samples") == 1:
             profile_warnings.append(_("برای تعدیل ریکاوری، دست‌کم دو ثبت وضعیت در هفت روز اخیر لازم است؛ یک ثبت منفرد مبنای تغییر برنامه نشد."))
+        age_rule_context = self._apply_age_training_rules(
+            days,
+            exercise_by_id,
+            athlete=athlete,
+            experience_band=age_rule_experience_band,
+            readiness=readiness,
+        )
+        cap_warnings, cap_adjustments, cap_removed_items = self._apply_one_sided_repetition_cap(
+            days,
+            exercise_by_id,
+        )
+        profile_warnings.extend(age_rule_context["review_warnings"])
+        profile_warnings.extend(cap_warnings)
+        profile_warnings.extend(somatotype_warnings)
+        review_warnings = list(dict.fromkeys(
+            str(warning)
+            for warning in (
+                *age_rule_context["review_warnings"],
+                *cap_warnings,
+                *somatotype_warnings,
+            )
+        ))
+        if cap_removed_items:
+            movement_budget_warnings.append(_(
+                "%(count)s حرکت به‌دلیل نبود نسخهٔ کتابخانه‌ای سازگار با سقف ۱۵ از پیش‌نمایش کنار گذاشته شد."
+            ) % {"count": cap_removed_items})
         schedule = list(profile.preferred_days or []) if profile else []
         valid_days = [day for day in schedule if day in WorkoutProgramDay.Weekday.values]
         if profile and valid_days and len(valid_days) < len(days):
@@ -2615,8 +2693,94 @@ class AutomaticProgramService:
                 day["scheduled_weekday"] = valid_days[index]
                 day["schedule_label"] = str(weekday_labels[valid_days[index]])
         library_fingerprint = self._library_fingerprint(candidate_rows)
+        somatotype_notes = []
+        if somatotype_session_rule is not None:
+            dominant_label = somatotype_detection.get("dominant_label")
+            min_sessions = somatotype_session_rule.recommended_sessions_min
+            max_sessions = somatotype_session_rule.recommended_sessions_max
+            if min_sessions and requested_sessions < min_sessions:
+                somatotype_notes.append(str(_(
+                    "برای تیپ %(type)s، دست‌کم %(count)s جلسه در هفته پیشنهاد می‌شود؛ تعداد فعلی کمتر است."
+                ) % {"type": dominant_label, "count": min_sessions}))
+            if max_sessions and requested_sessions > max_sessions:
+                somatotype_notes.append(str(_(
+                    "برای تیپ %(type)s، حداکثر %(count)s جلسه در هفته پیشنهاد می‌شود؛ تعداد فعلی بیشتر است."
+                ) % {"type": dominant_label, "count": max_sessions}))
+            if somatotype_session_rule.recommended_cardio_sessions:
+                somatotype_notes.append(str(_(
+                    "برای این تیپ، %(count)s جلسه کاردیو در هفته پیشنهاد می‌شود؛ در برنامهٔ هوازی جداگانه اعمال کنید."
+                ) % {"count": somatotype_session_rule.recommended_cardio_sessions}))
+            if somatotype_session_rule.compound_ratio:
+                somatotype_notes.append(str(_(
+                    "سهم پیشنهادی حرکات ترکیبی برای این تیپ حدود %(ratio)s٪ است."
+                ) % {"ratio": somatotype_session_rule.compound_ratio}))
+        profile_warnings.extend(somatotype_notes)
+        somatotype_applied = [
+            {
+                "id": rule.pk,
+                "somatotype": rule.somatotype,
+                "version": rule.rule_version,
+                "goal": rule.goal or None,
+                "method": rule.method or None,
+                "experience_band": rule.experience_band,
+                "selection_reason": rule.selection_reason,
+                "updated_at": rule.updated_at.isoformat() if rule.updated_at else None,
+                "sets_min": rule.sets_min,
+                "sets_max": rule.sets_max,
+                "reps_min": rule.reps_min,
+                "reps_max": rule.reps_max,
+                "rest_seconds_min": rule.rest_seconds_min,
+                "rest_seconds_max": rule.rest_seconds_max,
+                "target_rpe": rule.target_rpe,
+                "target_rir": rule.target_rir,
+                "session_duration_max_minutes": rule.session_duration_max_minutes,
+                "deload_cycle_weeks": rule.deload_cycle_weeks,
+                "allow_advanced_methods": rule.allow_advanced_methods,
+            }
+            for rule in somatotype_rules_used.values()
+        ]
+        somatotype_recommendations = {}
+        if somatotype_session_rule is not None:
+            somatotype_recommendations = {
+                "sessions_per_week": [
+                    somatotype_session_rule.recommended_sessions_min,
+                    somatotype_session_rule.recommended_sessions_max,
+                ],
+                "cardio_sessions": somatotype_session_rule.recommended_cardio_sessions,
+                "compound_ratio": somatotype_session_rule.compound_ratio,
+                "session_duration_max_minutes": somatotype_session_rule.session_duration_max_minutes,
+                "deload_cycle_weeks": somatotype_session_rule.deload_cycle_weeks,
+                "notes": somatotype_notes,
+            }
+        somatotype_metadata = {
+            **somatotype_detection,
+            "applied": bool(somatotype_applied),
+            "used_for_prescription": bool(somatotype_applied),
+            "rule_versions": list(dict.fromkeys(
+                rule.rule_version for rule in somatotype_rules_used.values()
+            )) or ["default"],
+            "applied_rules": somatotype_applied,
+            "selection_reason": "؛ ".join(dict.fromkeys(somatotype_reasons)) or str(_(
+                "قاعدهٔ تیپ بدنی اعمال نشد؛ ارزیابی کامل یا منطبق در دسترس نبود."
+            )),
+            "review_warnings": list(dict.fromkeys(str(warning) for warning in somatotype_warnings)),
+            "recommendations": somatotype_recommendations,
+        }
         metadata = {
             "algorithm_version": self.ALGORITHM_VERSION,
+            "somatotype": somatotype_metadata,
+            "age": age_rule_context["age"],
+            "age_group": age_rule_context["age_group"],
+            "age_rule_experience_band": age_rule_experience_band,
+            "age_rule_versions": age_rule_context["rule_versions"],
+            "age_rules_applied": age_rule_context["applied_rules"],
+            "age_rule_selection_reason": age_rule_context["selection_reason"],
+            "review_warnings": review_warnings,
+            "one_sided_repetition_cap": {
+                "maximum_repetitions_per_set": 15,
+                "adjusted_prescriptions": cap_adjustments,
+                "removed_items": cap_removed_items,
+            },
             "seed": seed_value,
             "athlete_id": athlete_id,
             "profile_updated_at": profile.updated_at.isoformat() if profile else None,
@@ -2734,12 +2898,14 @@ class AutomaticProgramService:
                 ),
             },
             "library_fingerprint": library_fingerprint,
-            "human_review_required": bool(abnormality_ids) or not selected_equipment_ids or bool(readiness.get("low")) or bool(adherence.get("low")) or any(value["fatigue"] >= 75 for value in fatigue.values()) or bool(duration_warnings) or bool(substitution_count) or bool(priority_warnings) or bool(movement_budget_warnings) or bool(agonist_pair_warnings),
+            "human_review_required": bool(abnormality_ids) or not selected_equipment_ids or bool(readiness.get("low")) or bool(adherence.get("low")) or any(value["fatigue"] >= 75 for value in fatigue.values()) or bool(duration_warnings) or bool(substitution_count) or bool(priority_warnings) or bool(movement_budget_warnings) or bool(agonist_pair_warnings) or bool(review_warnings),
         }
         return {
             "days": days,
             "correctives": corrective_items,
-            "warnings": volume_warnings + profile_warnings + duration_warnings + priority_warnings + movement_budget_warnings + agonist_pair_warnings,
+            "warnings": list(dict.fromkeys(str(warning) for warning in (
+                volume_warnings + profile_warnings + duration_warnings + priority_warnings + movement_budget_warnings + agonist_pair_warnings
+            ))),
             "metadata": metadata,
         }
 
@@ -2805,6 +2971,8 @@ class AutomaticProgramService:
         adherence: Mapping[str, Any] | None = None,
         training_goal: str | None = None,
         training_goal_source: str | None = None,
+        age: int | None = None,
+        experience_band: str | None = None,
     ) -> dict[str, Any]:
         readiness = readiness or {"score": None, "samples": 0, "low": False}
         adherence = adherence or {"available": False, "percent": None, "low": False}
@@ -2932,6 +3100,13 @@ class AutomaticProgramService:
             "warnings": warnings,
             "metadata": {
                 "algorithm_version": cls.ALGORITHM_VERSION,
+                "age": age,
+                "age_group": "general" if age is None else "youth" if age < 18 else "older_adult" if age >= 65 else "adult",
+                "age_rule_experience_band": experience_band,
+                "age_rule_versions": ["default"],
+                "age_rules_applied": [],
+                "age_rule_selection_reason": str(_("نسخهٔ هوازی با توجه به آمادگی و مدت جلسه تنظیم شد؛ قواعد ست و تکرار قدرتی به آن اعمال نمی‌شوند.")),
+                "review_warnings": [],
                 "seed": seed_value,
                 "athlete_id": profile.user_id if profile else None,
                 "profile_updated_at": profile.updated_at.isoformat() if profile else None,
@@ -3701,6 +3876,726 @@ class AutomaticProgramService:
             if "ثانیه" in str(value or "")
         ]
 
+    @staticmethod
+    def _repetition_bounds(value: Any) -> tuple[int, int] | None:
+        """Parse reps per set, counting multi-part prescriptions as one set total."""
+        text = normalize_digits(str(value or "")).casefold().strip()
+        if not text or any(token in text for token in ("ثانیه", "دقیقه", "second", "minute", " sec", " min")):
+            return None
+        numbers = [int(number) for number in re.findall(r"\d+", text)]
+        if not numbers:
+            return None
+        if re.search(r"[+<>.]", text):
+            total = sum(numbers)
+            return total, total
+        if len(numbers) == 1:
+            return numbers[0], numbers[0]
+        if re.search(r"(?:-|–|—|تا|\bto\b)", text):
+            return min(numbers), max(numbers)
+        return None
+
+    @classmethod
+    def _name_key(cls, value: Any) -> str:
+        normalized = ExercisePressureService.normalize_name(value)
+        return re.sub(r"[^\w]", "", normalized, flags=re.UNICODE)
+
+    @classmethod
+    def _movement_rep_cap_ids(cls, exercises: Iterable[Exercise]) -> set[int]:
+        """Resolve the built-in aliases, editable aliases, and manual feature tags."""
+        exercises = list(exercises)
+        tagged_features = list(
+            ExerciseMovementFeature.objects.filter(is_active=True, enforces_repetition_cap=True)
+        )
+        feature_terms = [
+            cls._name_key(term)
+            for feature in tagged_features
+            for term in (feature.match_terms or [])
+            if str(term or "").strip()
+        ]
+        active_feature_ids = {feature.pk for feature in tagged_features}
+        capped = set()
+        for exercise in exercises:
+            name = f"{exercise.name} {exercise.name_en}"
+            name_key = cls._name_key(name)
+            try:
+                assigned = {
+                    feature.pk
+                    for feature in exercise.movement_features.all()
+                    if feature.is_active and feature.enforces_repetition_cap
+                }
+            except (AttributeError, ValueError):
+                assigned = set()
+            if (
+                assigned
+                or ExercisePressureService.is_unilateral_name(name)
+                or any(term and term in name_key for term in feature_terms)
+            ):
+                capped.add(exercise.pk)
+        return capped
+
+    @classmethod
+    def _age_rule_for(
+        cls,
+        *,
+        age: int,
+        goal: str,
+        method: str,
+        experience_band: str,
+        readiness_low: bool,
+    ) -> AgeTrainingRule | None:
+        readiness_query = Q(readiness_band=AgeTrainingRule.ReadinessBand.ANY)
+        if readiness_low:
+            readiness_query |= Q(readiness_band=AgeTrainingRule.ReadinessBand.LOW)
+        candidates = AgeTrainingRule.objects.filter(is_active=True).filter(
+            Q(age_min__isnull=True) | Q(age_min__lte=age),
+            Q(age_max__isnull=True) | Q(age_max__gte=age),
+        ).filter(
+            Q(goal="") | Q(goal=canonical_goal_key(goal)),
+            Q(method="") | Q(method=method),
+            Q(experience_band=AgeTrainingRule.ExperienceBand.ANY) | Q(experience_band=experience_band),
+            readiness_query,
+        )
+
+        def specificity(rule):
+            age_width = (
+                (rule.age_max - rule.age_min)
+                if rule.age_min is not None and rule.age_max is not None
+                else 10_000
+            )
+            return (
+                bool(rule.goal),
+                bool(rule.method),
+                rule.readiness_band != AgeTrainingRule.ReadinessBand.ANY,
+                rule.experience_band != AgeTrainingRule.ExperienceBand.ANY,
+                rule.age_min is not None or rule.age_max is not None,
+                -age_width,
+                -rule.pk,
+            )
+
+        return max(candidates, key=specificity, default=None)
+
+    @classmethod
+    def _somatotype_rule_for(
+        cls,
+        *,
+        somatotype: str,
+        goal: str,
+        method: str,
+        experience_band: str,
+    ) -> SomatotypeTrainingRule | None:
+        candidates = SomatotypeTrainingRule.objects.filter(
+            is_active=True,
+            somatotype=somatotype,
+        ).filter(
+            Q(goal="") | Q(goal=canonical_goal_key(goal)),
+            Q(method="") | Q(method=method),
+            Q(experience_band=AgeTrainingRule.ExperienceBand.ANY)
+            | Q(experience_band=experience_band),
+        )
+
+        def specificity(rule):
+            return (
+                bool(rule.goal),
+                bool(rule.method),
+                rule.experience_band != AgeTrainingRule.ExperienceBand.ANY,
+                -rule.pk,
+            )
+
+        return max(candidates, key=specificity, default=None)
+
+    @classmethod
+    def somatotype_context(
+        cls,
+        *,
+        athlete: Any,
+        goal: str,
+        experience_band: str,
+    ) -> dict[str, Any]:
+        detection = dominant_somatotype(latest_somatotype_assessment(athlete))
+        session_rule = None
+        if detection.get("complete") and detection.get("dominant") in {
+            "endomorphy",
+            "mesomorphy",
+            "ectomorphy",
+        }:
+            session_rule = cls._somatotype_rule_for(
+                somatotype=detection["dominant"],
+                goal=goal,
+                method="",
+                experience_band=experience_band,
+            )
+        return {"detection": detection, "session_rule": session_rule}
+
+    @classmethod
+    def _downgrade_advanced_method(cls, item: dict[str, Any], *, method: str) -> None:
+        advanced = {
+            ExerciseTrainingMethod.TWENTY_ONE_REPS,
+            ExerciseTrainingMethod.DROP_SET,
+            ExerciseTrainingMethod.TRISET,
+            ExerciseTrainingMethod.SUPER_SET,
+            ExerciseTrainingMethod.GVT,
+            ExerciseTrainingMethod.FST_7,
+            ExerciseTrainingMethod.EXPRESS_CIRCUITS,
+            ExerciseTrainingMethod.SUPER_SLOW,
+            ExerciseTrainingMethod.NEGATIVE,
+            ExerciseTrainingMethod.REST_PAUSE,
+        }
+        if method not in advanced:
+            return
+        old_note = cls.METHOD_NOTES.get(method, "")
+        if old_note:
+            item["note"] = str(item.get("note") or "").replace(old_note, "").strip(" —–-")
+        item["training_method"] = ExerciseTrainingMethod.NORMAL
+        if method in {
+            ExerciseTrainingMethod.SUPER_SET,
+            ExerciseTrainingMethod.TRISET,
+            ExerciseTrainingMethod.EXPRESS_CIRCUITS,
+        }:
+            for key in (
+                "superset_exercise",
+                "superset_exercise_name",
+                "superset_sets",
+                "superset_reps",
+                "superset_rest",
+                "third_exercise",
+                "third_exercise_name",
+                "third_sets",
+                "third_reps",
+                "third_rest",
+            ):
+                item.pop(key, None)
+        reason = str(_("تیپ بدنی اجازهٔ تکنیک پیشرفته در این مرحله را نمی‌دهد؛ روش معمولی جایگزین شد."))
+        item["selection_reason"] = " ".join(
+            filter(None, (str(item.get("selection_reason") or ""), reason))
+        )
+
+    @classmethod
+    def _apply_somatotype_training_rules(
+        cls,
+        items: list[dict[str, Any]],
+        exercise_by_id: Mapping[int, Exercise],
+        *,
+        detection: Mapping[str, Any],
+        session_rule: SomatotypeTrainingRule | None,
+        experience_band: str,
+    ) -> dict[str, Any]:
+        empty = {"rules_used": {}, "warnings": [], "reasons": []}
+        dominant = detection.get("dominant")
+        if not detection.get("complete") or dominant not in {
+            "endomorphy",
+            "mesomorphy",
+            "ectomorphy",
+        }:
+            return empty
+        rules_used: dict[int, SomatotypeTrainingRule] = {}
+        warnings: list[str] = []
+        reasons: list[str] = []
+        capped_ids = cls._movement_rep_cap_ids(exercise_by_id.values())
+        warned_catalog_mismatch = set()
+        allow_advanced = bool(session_rule.allow_advanced_methods) if session_rule else True
+
+        for item in items:
+            method = str(item.get("training_method") or ExerciseTrainingMethod.NORMAL)
+            goal = canonical_goal_key(item.get("goal") or "general") or "general"
+            if not allow_advanced and method != ExerciseTrainingMethod.NORMAL:
+                cls._downgrade_advanced_method(item, method=method)
+                method = str(item.get("training_method") or ExerciseTrainingMethod.NORMAL)
+            rule = cls._somatotype_rule_for(
+                somatotype=dominant,
+                goal=goal,
+                method=method,
+                experience_band=experience_band,
+            ) or session_rule
+            if rule is None:
+                continue
+            rules_used[rule.pk] = rule
+            if rule.selection_reason and rule.selection_reason not in reasons:
+                reasons.append(rule.selection_reason)
+            if rule.review_warning and rule.review_warning not in warnings:
+                warnings.append(rule.review_warning)
+
+            for field in ("sets", "superset_sets", "third_sets"):
+                current = str(item.get(field) or "")
+                if not current:
+                    continue
+                bounds = cls._set_count(current)
+                if bounds and rule.sets_min <= bounds[0] <= bounds[1] <= rule.sets_max:
+                    continue
+                options = [
+                    value
+                    for value in cls._lookup_values(ExerciseSetType, "set_count", goal, method)
+                    if (value_bounds := cls._set_count(value))
+                    and rule.sets_min <= value_bounds[0] <= value_bounds[1] <= rule.sets_max
+                ]
+                if options:
+                    item[field] = options[0]
+                else:
+                    warning_key = (rule.pk, "sets", method)
+                    if warning_key not in warned_catalog_mismatch:
+                        warnings.append(_(
+                            "برای روش انتخاب‌شده، ست سازگار با بازهٔ قاعدهٔ تیپ بدنی در کتابخانه موجود نیست؛ مربی مقدار ست را بازبینی کند."
+                        ))
+                        warned_catalog_mismatch.add(warning_key)
+
+            for exercise_key, reps_key, sets_key in (
+                ("exercise", "reps", "sets"),
+                ("superset_exercise", "superset_reps", "superset_sets"),
+                ("third_exercise", "third_reps", "third_sets"),
+            ):
+                try:
+                    exercise = exercise_by_id.get(int(item.get(exercise_key) or 0))
+                except (TypeError, ValueError):
+                    exercise = None
+                if exercise is None or cls._movement_is_time_based(exercise):
+                    continue
+                cap = 15 if exercise.pk in capped_ids else None
+                options = cls._catalog_repetitions(
+                    goal=goal,
+                    method=method,
+                    set_value=str(item.get(sets_key) or item.get("sets") or ""),
+                    cap=cap,
+                    rule=rule,
+                )
+                current = str(item.get(reps_key) or item.get("reps") or "")
+                if current in options:
+                    continue
+                if options:
+                    item[reps_key] = options[0]
+                    bounds = cls._repetition_bounds(options[0])
+                    if reps_key == "reps" and bounds:
+                        item["reps_min"], item["reps_max"] = bounds
+                elif not cap:
+                    warning_key = (rule.pk, "reps", method)
+                    if warning_key not in warned_catalog_mismatch:
+                        warnings.append(_(
+                            "برای روش انتخاب‌شده، تکرار سازگار با بازهٔ قاعدهٔ تیپ بدنی در کتابخانه موجود نیست؛ نسخهٔ کتابخانه حفظ و بازبینی مربی پیشنهاد می‌شود."
+                        ))
+                        warned_catalog_mismatch.add(warning_key)
+
+            for field in ("rest", "superset_rest", "third_rest"):
+                current = str(item.get(field) or "")
+                if not current:
+                    continue
+                bounds = cls._rest_bounds(current)
+                if bounds and rule.rest_seconds_min <= bounds[0] <= bounds[1] <= rule.rest_seconds_max:
+                    continue
+                options = [
+                    value
+                    for value in cls._lookup_values(ExerciseRestType, "rest_time", goal, method)
+                    if (value_bounds := cls._rest_bounds(value))
+                    and rule.rest_seconds_min <= value_bounds[0] <= value_bounds[1] <= rule.rest_seconds_max
+                ]
+                if options:
+                    item[field] = options[0]
+                else:
+                    warning_key = (rule.pk, "rest", method)
+                    if warning_key not in warned_catalog_mismatch:
+                        warnings.append(_(
+                            "برای روش انتخاب‌شده، استراحت سازگار با بازهٔ قاعدهٔ تیپ بدنی در کتابخانه موجود نیست؛ مربی استراحت را بازبینی کند."
+                        ))
+                        warned_catalog_mismatch.add(warning_key)
+
+            if rule.target_rpe is not None:
+                item["target_rpe"] = rule.target_rpe
+            if rule.target_rir is not None:
+                item["target_rir"] = rule.target_rir
+            item["somatotype_rule_id"] = rule.pk
+            if rule.selection_reason:
+                existing_reason = str(item.get("selection_reason") or "")
+                if rule.selection_reason not in existing_reason:
+                    item["selection_reason"] = " ".join(
+                        filter(None, (existing_reason, rule.selection_reason))
+                    )
+
+        return {"rules_used": rules_used, "warnings": warnings, "reasons": reasons}
+
+    @classmethod
+    def apply_somatotype_rules_to_days(
+        cls,
+        days: list[dict[str, Any]],
+        exercise_by_id: Mapping[int, Exercise],
+        *,
+        athlete: Any,
+        goal: str,
+        experience_band: str,
+    ) -> dict[str, Any]:
+        context = cls.somatotype_context(
+            athlete=athlete,
+            goal=goal,
+            experience_band=experience_band,
+        )
+        detection = context["detection"]
+        session_rule = context["session_rule"]
+        rules_used: dict[int, SomatotypeTrainingRule] = {}
+        warnings: list[str] = []
+        reasons: list[str] = []
+        if session_rule is not None:
+            for day in days:
+                result = cls._apply_somatotype_training_rules(
+                    day.get("items", []),
+                    exercise_by_id,
+                    detection=detection,
+                    session_rule=session_rule,
+                    experience_band=experience_band,
+                )
+                rules_used.update(result["rules_used"])
+                warnings.extend(result["warnings"])
+                reasons.extend(result["reasons"])
+        return {
+            "detection": detection,
+            "session_rule": session_rule,
+            "rules_used": rules_used,
+            "warnings": list(dict.fromkeys(str(warning) for warning in warnings)),
+            "reasons": list(dict.fromkeys(str(reason) for reason in reasons)),
+        }
+
+    @classmethod
+    def _catalog_repetitions(
+        cls,
+        *,
+        goal: str,
+        method: str,
+        set_value: str,
+        cap: int | None = None,
+        rule: Any = None,
+    ) -> list[str]:
+        values = cls._lookup_values(ExerciseRepetitionType, "reps", goal, method)
+        values = cls._repetitions_compatible_with_sets(values, set_value, method)
+        allowed = []
+        for value in values:
+            if "ثانیه" in str(value or "") or re.search(r"\b(?:sec|second|min|minute)s?\b", str(value), re.I):
+                continue
+            bounds = cls._repetition_bounds(value)
+            if not bounds:
+                continue
+            low, high = bounds
+            if cap is not None and high > cap:
+                continue
+            if rule and (low < rule.reps_min or high > rule.reps_max):
+                continue
+            allowed.append(value)
+        return cls._ordered_catalog(allowed)
+
+    @classmethod
+    def _apply_one_sided_repetition_cap(
+        cls,
+        days: list[dict[str, Any]],
+        exercise_by_id: Mapping[int, Exercise],
+    ) -> tuple[list[str], int, int]:
+        """Keep one-sided movements at 15 reps or fewer in every generated set."""
+        capped_ids = cls._movement_rep_cap_ids(exercise_by_id.values())
+        warnings = []
+        adjusted = 0
+        removed = 0
+        for day in days:
+            safe_items = []
+            for item in day.get("items", []):
+                movement_fields = []
+                for exercise_key, reps_key, sets_key in (
+                    ("exercise", "reps", "sets"),
+                    ("superset_exercise", "superset_reps", "superset_sets"),
+                    ("third_exercise", "third_reps", "third_sets"),
+                ):
+                    if exercise_key == "exercise" and str(item.get("exercise_type") or "strength").lower() == "cardio":
+                        continue
+                    try:
+                        exercise = exercise_by_id.get(int(item.get(exercise_key) or 0))
+                    except (TypeError, ValueError):
+                        exercise = None
+                    if exercise is not None:
+                        movement_fields.append((exercise, exercise_key, reps_key, sets_key))
+                capped_fields = [field for field in movement_fields if field[0].pk in capped_ids]
+                if not capped_fields:
+                    safe_items.append(item)
+                    continue
+
+                goal = canonical_goal_key(item.get("goal") or "general") or "general"
+                original_method = str(item.get("training_method") or ExerciseTrainingMethod.NORMAL)
+                methods = [original_method]
+                if original_method != ExerciseTrainingMethod.NORMAL:
+                    methods.append(ExerciseTrainingMethod.NORMAL)
+                selected_method = None
+                selected_by_field = {}
+                for method in methods:
+                    tentative = {}
+                    valid = True
+                    for exercise, _exercise_key, reps_key, sets_key in capped_fields:
+                        if cls._movement_is_time_based(exercise):
+                            continue
+                        options = cls._catalog_repetitions(
+                            goal=goal,
+                            method=method,
+                            set_value=str(item.get(sets_key) or item.get("sets") or ""),
+                            cap=15,
+                        )
+                        current = str(item.get(reps_key) or item.get("reps") or "")
+                        if current in options:
+                            tentative[reps_key] = current
+                        elif options:
+                            tentative[reps_key] = options[0]
+                        else:
+                            valid = False
+                            break
+                    if valid:
+                        selected_method = method
+                        selected_by_field = tentative
+                        break
+
+                if selected_method is None:
+                    removed += 1
+                    warnings.append(_(
+                        "حرکت یک‌طرفه از روز «%(day)s» کنار گذاشته شد؛ در کتابخانه برای آن نسخهٔ تکرار سازگار با سقف ۱۵ ثبت نشده است."
+                    ) % {"day": day.get("name") or ""})
+                    continue
+
+                if selected_method != original_method:
+                    old_note = cls.METHOD_NOTES.get(original_method, "")
+                    if old_note:
+                        item["note"] = str(item.get("note") or "").replace(old_note, "").strip(" —–-")
+                    item["training_method"] = selected_method
+                    item["selection_reason"] = " ".join(filter(None, (
+                        str(item.get("selection_reason") or ""),
+                        str(_("روش چندبخشی با سقف ۱۵ تکرار سازگار نبود؛ نسخهٔ معمولی انتخاب شد.")),
+                    )))
+                    warnings.append(_(
+                        "برای حرکت یک‌طرفه در روز «%(day)s»، روش چندبخشی با سقف ۱۵ سازگار نبود و نسخهٔ معمولی جایگزین شد."
+                    ) % {"day": day.get("name") or ""})
+
+                for exercise, _exercise_key, reps_key, sets_key in movement_fields:
+                    if cls._movement_is_time_based(exercise):
+                        continue
+                    value = selected_by_field.get(reps_key)
+                    if value is None and selected_method != original_method:
+                        options = cls._catalog_repetitions(
+                            goal=goal,
+                            method=selected_method,
+                            set_value=str(item.get(sets_key) or item.get("sets") or ""),
+                            cap=15 if exercise.pk in capped_ids else None,
+                        )
+                        value = options[0] if options else None
+                    if value is not None:
+                        if str(item.get(reps_key) or "") != value:
+                            adjusted += 1
+                        item[reps_key] = value
+                        bounds = cls._repetition_bounds(value)
+                        if reps_key == "reps" and bounds:
+                            item["reps_min"], item["reps_max"] = bounds
+                safe_items.append(item)
+            day["items"] = safe_items
+        return list(dict.fromkeys(str(warning) for warning in warnings)), adjusted, removed
+
+    @staticmethod
+    def _rest_bounds(value: Any) -> tuple[int, int] | None:
+        text = normalize_digits(str(value or "")).casefold()
+        numbers = [int(number) for number in re.findall(r"\d+", text)]
+        if not numbers:
+            return None
+        multiplier = 60 if any(term in text for term in ("دقیقه", "minute", " min")) else 1
+        return min(numbers) * multiplier, max(numbers) * multiplier
+
+    @classmethod
+    def _apply_age_training_rules(
+        cls,
+        days: list[dict[str, Any]],
+        exercise_by_id: Mapping[int, Exercise],
+        *,
+        athlete: Any,
+        experience_band: str,
+        readiness: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        age = getattr(athlete, "age", None)
+        if age is None:
+            return {
+                "age": None,
+                "age_group": "general",
+                "rule_versions": ["default"],
+                "applied_rules": [],
+                "selection_reason": str(_("سن در پروفایل ثبت نشده است؛ نسخهٔ پیش‌فرض برنامه استفاده شد.")),
+                "review_warnings": [],
+            }
+        age_group = "youth" if age < 18 else "older_adult" if age >= 65 else "adult"
+        rules_used = {}
+        warnings = []
+        reasons = []
+        readiness_low = bool(readiness.get("low"))
+        capped_ids = cls._movement_rep_cap_ids(exercise_by_id.values())
+        warned_catalog_mismatch = set()
+
+        for day in days:
+            for item in day.get("items", []):
+                method = str(item.get("training_method") or ExerciseTrainingMethod.NORMAL)
+                goal = canonical_goal_key(item.get("goal") or "general") or "general"
+                rule = cls._age_rule_for(
+                    age=age,
+                    goal=goal,
+                    method=method,
+                    experience_band=experience_band,
+                    readiness_low=readiness_low,
+                )
+                if rule is None:
+                    continue
+                main_set_bounds = cls._set_count(item.get("sets"))
+                main_set_fits = bool(
+                    main_set_bounds
+                    and rule.sets_min <= main_set_bounds[0] <= main_set_bounds[1] <= rule.sets_max
+                )
+                method_sets = [
+                    value for value in cls._lookup_values(ExerciseSetType, "set_count", goal, method)
+                    if (bounds := cls._set_count(value))
+                    and rule.sets_min <= bounds[0] <= bounds[1] <= rule.sets_max
+                ]
+                if not main_set_fits and not method_sets and method != ExerciseTrainingMethod.NORMAL:
+                    normal_sets = [
+                        value for value in cls._lookup_values(ExerciseSetType, "set_count", goal, ExerciseTrainingMethod.NORMAL)
+                        if (bounds := cls._set_count(value))
+                        and rule.sets_min <= bounds[0] <= bounds[1] <= rule.sets_max
+                    ]
+                    if normal_sets:
+                        previous_method = method
+                        old_note = cls.METHOD_NOTES.get(previous_method, "")
+                        if old_note:
+                            item["note"] = str(item.get("note") or "").replace(old_note, "").strip(" —–-")
+                        item["training_method"] = ExerciseTrainingMethod.NORMAL
+                        method = ExerciseTrainingMethod.NORMAL
+                        item["sets"] = normal_sets[0]
+                        reason = str(_("نسخهٔ روش انتخابی با حجم قاعدهٔ سنی هماهنگ نبود؛ روش معمولی جایگزین شد."))
+                        item["selection_reason"] = " ".join(filter(None, (str(item.get("selection_reason") or ""), reason)))
+                        warnings.append(reason)
+                        normal_rule = cls._age_rule_for(
+                            age=age,
+                            goal=goal,
+                            method=method,
+                            experience_band=experience_band,
+                            readiness_low=readiness_low,
+                        )
+                        if normal_rule is not None:
+                            rule = normal_rule
+                rules_used[rule.pk] = rule
+                if rule.selection_reason and rule.selection_reason not in reasons:
+                    reasons.append(rule.selection_reason)
+                if rule.review_warning and rule.review_warning not in warnings:
+                    warnings.append(rule.review_warning)
+
+                set_fields = ("sets", "superset_sets", "third_sets")
+                for field in set_fields:
+                    current = str(item.get(field) or "")
+                    if not current:
+                        continue
+                    current_bounds = cls._set_count(current)
+                    if current_bounds and rule.sets_min <= current_bounds[0] <= current_bounds[1] <= rule.sets_max:
+                        continue
+                    options = []
+                    for value in cls._lookup_values(ExerciseSetType, "set_count", goal, method):
+                        bounds = cls._set_count(value)
+                        if bounds and rule.sets_min <= bounds[0] <= bounds[1] <= rule.sets_max:
+                            options.append(value)
+                    if options:
+                        item[field] = options[0]
+                    else:
+                        warning_key = (rule.pk, "sets", method)
+                        if warning_key not in warned_catalog_mismatch:
+                            warnings.append(_("برای روش انتخاب‌شده، ست سازگار با بازهٔ قاعدهٔ سنی در کتابخانه موجود نیست؛ مربی مقدار ست را بازبینی کند."))
+                            warned_catalog_mismatch.add(warning_key)
+
+                for exercise_key, reps_key, sets_key in (
+                    ("exercise", "reps", "sets"),
+                    ("superset_exercise", "superset_reps", "superset_sets"),
+                    ("third_exercise", "third_reps", "third_sets"),
+                ):
+                    try:
+                        exercise = exercise_by_id.get(int(item.get(exercise_key) or 0))
+                    except (TypeError, ValueError):
+                        exercise = None
+                    if exercise is None or cls._movement_is_time_based(exercise):
+                        continue
+                    cap = 15 if exercise.pk in capped_ids else None
+                    options = cls._catalog_repetitions(
+                        goal=goal,
+                        method=method,
+                        set_value=str(item.get(sets_key) or item.get("sets") or ""),
+                        cap=cap,
+                        rule=rule,
+                    )
+                    current = str(item.get(reps_key) or item.get("reps") or "")
+                    if current in options:
+                        continue
+                    if options:
+                        item[reps_key] = options[0]
+                        bounds = cls._repetition_bounds(options[0])
+                        if reps_key == "reps" and bounds:
+                            item["reps_min"], item["reps_max"] = bounds
+                    elif not cap:
+                        warning_key = (rule.pk, "reps", method)
+                        if warning_key not in warned_catalog_mismatch:
+                            warnings.append(_("برای روش انتخاب‌شده، تکرار سازگار با بازهٔ قاعدهٔ سنی در کتابخانه موجود نیست؛ نسخهٔ کتابخانه حفظ و بازبینی مربی پیشنهاد می‌شود."))
+                            warned_catalog_mismatch.add(warning_key)
+
+                for field in ("rest", "superset_rest", "third_rest"):
+                    current = str(item.get(field) or "")
+                    if not current:
+                        continue
+                    current_bounds = cls._rest_bounds(current)
+                    if current_bounds and rule.rest_seconds_min <= current_bounds[0] <= current_bounds[1] <= rule.rest_seconds_max:
+                        continue
+                    options = []
+                    for value in cls._lookup_values(ExerciseRestType, "rest_time", goal, method):
+                        bounds = cls._rest_bounds(value)
+                        if bounds and rule.rest_seconds_min <= bounds[0] <= bounds[1] <= rule.rest_seconds_max:
+                            options.append(value)
+                    if options:
+                        item[field] = options[0]
+                    else:
+                        warning_key = (rule.pk, "rest", method)
+                        if warning_key not in warned_catalog_mismatch:
+                            warnings.append(_("برای روش انتخاب‌شده، استراحت سازگار با بازهٔ قاعدهٔ سنی در کتابخانه موجود نیست؛ مربی استراحت را بازبینی کند."))
+                            warned_catalog_mismatch.add(warning_key)
+
+                if rule.target_rpe is not None:
+                    item["target_rpe"] = rule.target_rpe
+                if rule.target_rir is not None:
+                    item["target_rir"] = rule.target_rir
+                item["age_training_rule_id"] = rule.pk
+                if rule.selection_reason:
+                    existing_reason = str(item.get("selection_reason") or "")
+                    if rule.selection_reason not in existing_reason:
+                        item["selection_reason"] = " ".join(filter(None, (existing_reason, rule.selection_reason)))
+
+        if age_group in {"youth", "older_adult"} and not rules_used:
+            warnings.append(_("قاعدهٔ فعال و منطبق برای این گروه سنی پیدا نشد؛ نسخهٔ پیش‌فرض برنامه استفاده شد و بازبینی مربی لازم است."))
+        if age_group in {"youth", "older_adult"} and readiness_low:
+            warnings.append(_("آمادگی ثبت‌شده پایین است؛ کاهش حجم و شدت در کنار نسخهٔ سنی اعمال شد."))
+
+        applied = [
+            {
+                "id": rule.pk,
+                "age_group": rule.age_group,
+                "version": rule.rule_version,
+                "goal": rule.goal or None,
+                "method": rule.method or None,
+                "experience_band": rule.experience_band,
+                "readiness_band": rule.readiness_band,
+                "selection_reason": rule.selection_reason,
+                "updated_at": rule.updated_at.isoformat() if rule.updated_at else None,
+                "sets_min": rule.sets_min,
+                "sets_max": rule.sets_max,
+                "reps_min": rule.reps_min,
+                "reps_max": rule.reps_max,
+                "rest_seconds_min": rule.rest_seconds_min,
+                "rest_seconds_max": rule.rest_seconds_max,
+                "target_rpe": rule.target_rpe,
+                "target_rir": rule.target_rir,
+            }
+            for rule in rules_used.values()
+        ]
+        return {
+            "age": age,
+            "age_group": next(iter(rules_used.values())).age_group if rules_used else age_group,
+            "rule_versions": list(dict.fromkeys(rule.rule_version for rule in rules_used.values())) or ["default"],
+            "applied_rules": applied,
+            "selection_reason": "؛ ".join(dict.fromkeys(reasons)) or str(_("قاعدهٔ سنی اختصاصی اعمال نشد؛ نسخهٔ پیش‌فرض برنامه استفاده شد.")),
+            "review_warnings": list(dict.fromkeys(str(warning) for warning in warnings)),
+        }
+
     @classmethod
     def _annotate_movement_rules(
         cls,
@@ -3727,10 +4622,8 @@ class AutomaticProgramService:
         note = note.replace(pause_text, "")
         note = re.sub(r"\s+", " ", note).strip(" —–-")
         note_parts = [note]
-        if any(
-            ExercisePressureService.is_unilateral_name(f"{movement.name} {movement.name_en}")
-            for movement in movements
-        ):
+        capped_ids = cls._movement_rep_cap_ids(movements)
+        if any(movement.pk in capped_ids for movement in movements if movement.pk):
             note_parts.append(unilateral_text)
         if any(
             ExercisePressureService.is_isometric_name(f"{movement.name} {movement.name_en}")

@@ -18,6 +18,7 @@ from account.models import (
     CardioExercise,
     CoachRequest,
     Notification,
+    NotificationDismissal,
     User,
     WorkoutProgram,
 )
@@ -56,6 +57,39 @@ class ManagementApiTests(ApiTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["data"]["counts"]["programs"], 1)
+
+    def test_dashboard_notification_count_matches_the_visible_notifications_api_feed(self):
+        own = Notification.objects.create(user=self.user, title="اعلان شخصی", message="برای من")
+        global_notification = Notification.objects.create(
+            is_global=True,
+            title="اعلان عمومی حذف‌شده",
+            message="برای همه",
+        )
+        Notification.objects.create(
+            user=self.other_user,
+            title="اعلان کاربر دیگر",
+            message="خصوصی",
+        )
+        NotificationDismissal.objects.create(
+            user=self.user,
+            notification_key=f"notification:{global_notification.pk}",
+        )
+
+        dashboard = self.client.get(reverse("api:dashboard"), **self.headers)
+        notifications = self.client.get(reverse("api:notifications"), **self.headers)
+
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertEqual(notifications.status_code, 200)
+        visible_items = notifications.json()["data"]["items"]
+        self.assertEqual(dashboard.json()["data"]["counts"]["notifications"], len(visible_items))
+        self.assertEqual([item["id"] for item in visible_items], [own.pk])
+
+    def test_profile_dashboard_and_notifications_api_require_bearer_authentication(self):
+        dashboard = self.client.get(reverse("api:dashboard"))
+        notifications = self.client.get(reverse("api:notifications"))
+
+        self.assertEqual(dashboard.status_code, 401)
+        self.assertEqual(notifications.status_code, 401)
 
     def test_program_payload_exposes_mobile_screen_fields(self):
         WorkoutProgram.objects.create(

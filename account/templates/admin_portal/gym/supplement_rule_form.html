@@ -1,0 +1,22 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n %}
+
+{% block title %}{{ page_title }} | ایگوفیت{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen">
+    <header class="admin-screen__header admin-screen__header--split"><a class="admin-back-link" href="{% url 'register:admin_supplement_rules' item.pk %}" aria-label="{% trans 'بازگشت' %}">→</a><h1 class="admin-screen__title">{{ page_title }} · {{ item.name }}</h1></header>
+    <form method="post" class="admin-form-panel supplement-edit-form">
+        {% csrf_token %}
+        {% if form.non_field_errors %}<div class="admin-form-errors">{{ form.non_field_errors }}</div>{% endif %}
+        {% for field in form %}
+            <div class="field-group {% if field.field.widget.input_type == 'checkbox' %}admin-checkbox-field{% endif %}">
+                {% if field.field.widget.input_type == 'checkbox' %}<label for="{{ field.id_for_label }}">{{ field }} {{ field.label }}</label>{% else %}<label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% endif %}
+                {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
+                {% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}
+            </div>
+        {% endfor %}
+        <div class="supplement-form-actions"><button class="admin-primary-btn" type="submit">{% trans 'ذخیره قاعده' %}</button><a class="admin-secondary-btn" href="{% url 'register:admin_supplement_rules' item.pk %}">{% trans 'انصراف' %}</a></div>
+    </form>
+</section>
+{% endblock %}

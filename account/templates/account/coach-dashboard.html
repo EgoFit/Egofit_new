@@ -190,9 +190,31 @@
                             <span>{{ athlete.phone }}</span>
                         </div>
                     </div>
+                    {% if can_view_athlete_measurements and athlete.latest_somatotype_assessment %}
+                        <section class="analysis-panel analysis-somatotype coach-somatotype-summary" aria-label="{% trans 'نتیجه سوماتوتیپ' %}">
+                            <div class="analysis-explorer-head">
+                                <strong>{% trans 'سوماتوتیپ Heath–Carter' %}</strong>
+                                <span class="analysis-somatotype__date">{{ athlete.latest_somatotype_assessment.measured_on|date:'Y/m/d' }}</span>
+                            </div>
+                            {% if athlete.latest_somatotype_assessment.is_complete %}
+                                <div class="analysis-result-grid">
+                                    <article class="analysis-result-tile analysis-result-tile--endomorphy"><span class="analysis-result-tile__label">{% trans 'اندومورفی' %}</span><strong class="analysis-result-tile__value">{{ athlete.latest_somatotype_assessment.endomorphy }}</strong><span class="analysis-result-tile__unit">{% trans 'امتیاز' %}</span></article>
+                                    <article class="analysis-result-tile analysis-result-tile--mesomorphy"><span class="analysis-result-tile__label">{% trans 'مزومورفی' %}</span><strong class="analysis-result-tile__value">{{ athlete.latest_somatotype_assessment.mesomorphy }}</strong><span class="analysis-result-tile__unit">{% trans 'امتیاز' %}</span></article>
+                                    <article class="analysis-result-tile analysis-result-tile--ectomorphy"><span class="analysis-result-tile__label">{% trans 'اکتومورفی' %}</span><strong class="analysis-result-tile__value">{{ athlete.latest_somatotype_assessment.ectomorphy }}</strong><span class="analysis-result-tile__unit">{% trans 'امتیاز' %}</span></article>
+                                </div>
+                            {% else %}
+                                <p class="analysis-somatotype__incomplete">{{ athlete.latest_somatotype_assessment.get_status_display }}</p>
+                                {% if athlete.latest_somatotype_assessment.missing_measurement_labels %}<small>{% trans 'اندازه‌های لازم:' %} {{ athlete.latest_somatotype_assessment.missing_measurement_labels|join:'، ' }}</small>{% endif %}
+                            {% endif %}
+                        </section>
+                    {% elif can_view_athlete_measurements %}
+                        <p class="admin-screen__lead">{% trans 'ارزیابی Heath–Carter ثبت نشده است.' %}</p>
+                    {% endif %}
                     <div class="admin-result-card__links">
                         <a href="{% url 'register:admin_user_hub' athlete.id %}">{% trans 'پرونده شاگرد' %}</a>
                         <a href="{% url 'register:admin_user_analysis' athlete.id %}">{% trans 'آنالیز' %}</a>
+                        {% if can_view_athlete_measurements %}<a href="{% url 'register:admin_nutrition_plan' athlete.id %}">{% trans 'برنامه تغذیه' %}</a>{% endif %}
+                        {% if can_view_athlete_measurements %}<a href="{% url 'register:admin_somatotype' athlete.id %}">{% trans 'ثبت ارزیابی Heath–Carter' %}</a>{% endif %}
                     </div>
                 </article>
             {% empty %}

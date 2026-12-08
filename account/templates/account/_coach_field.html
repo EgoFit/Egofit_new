@@ -1,8 +1,16 @@
 {% load i18n %}{% comment %}Renders one coach-request field group with a required asterisk. Expects `field`.{% endcomment %}
 <div class="field-group coach-measure-field">
-    <label for="{{ field.id_for_label }}">
-        {{ field.label }}{% if field.field.required %} <span class="coach-req" aria-hidden="true">*</span>{% endif %}
-    </label>
+    <div class="coach-measure-field__label-row">
+        <label for="{{ field.id_for_label }}">
+            {{ field.label }}{% if field.field.required %} <span class="coach-req" aria-hidden="true">*</span>{% endif %}
+        </label>
+        {% if field.help_text %}
+            <span class="coach-measure-help">
+                <button type="button" class="coach-measure-help__trigger" aria-label="{% trans 'روش اندازه‌گیری' %}: {{ field.label }}" aria-describedby="{{ field.auto_id }}-help" title="{% trans 'روش اندازه‌گیری' %}">؟</button>
+                <span id="{{ field.auto_id }}-help" class="coach-measure-help__bubble" role="tooltip">{{ field.help_text }}</span>
+            </span>
+        {% endif %}
+    </div>
     {{ field }}
     {{ field.errors }}
 </div>

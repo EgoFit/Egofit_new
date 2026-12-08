@@ -1,0 +1,543 @@
+{% extends 'coach_portal/_shell.html' %}
+{% load i18n %}
+
+{% block title %}{% blocktrans %}{{ page_title }} | ایگوفیت{% endblocktrans %}{% endblock %}
+
+{% block coach_content %}
+<section class="admin-screen admin-program-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <a href="{% url 'register:coach_athlete_programs' target_user.id %}" class="admin-back-link" aria-label="{% trans 'بازگشت' %}">→</a>
+        <h1 class="admin-screen__title">{{ page_title }}</h1>
+    </header>
+
+    <article class="admin-user-summary">
+        <div>
+            <span>{% trans 'برنامه برای ورزشکار' %}</span>
+            <strong>{{ target_user.fullname }}</strong>
+            <small>{{ target_user.phone }}</small>
+        </div>
+        {% if program %}
+            <a href="{% url 'register:coach_athlete_program_pdf' target_user.id program.pk %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'دریافت PDF' %}</a>
+        {% endif %}
+    </article>
+
+    <form method="post" class="admin-program-editor" id="program-editor">
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+            <div class="admin-form-errors">
+                {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+            </div>
+        {% endif %}
+        {% if payload_form.non_field_errors %}
+            <div class="admin-form-errors">
+                {% for error in payload_form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+            </div>
+        {% endif %}
+
+        <section class="admin-form-panel">
+            <h2>{% trans 'اطلاعات برنامه' %}</h2>
+            <div class="admin-form-grid admin-form-grid--cols2">
+                <div class="field-group">
+                    <label for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
+                    {{ form.title }}{{ form.title.errors }}
+                </div>
+                <div class="field-group admin-checkbox-field">
+                    <label for="{{ form.is_published.id_for_label }}">{{ form.is_published }} {{ form.is_published.label }}</label>
+                    {{ form.is_published.errors }}
+                </div>
+                <div class="field-group admin-checkbox-field">
+                    <label for="{{ form.requires_payment.id_for_label }}">{{ form.requires_payment }} {{ form.requires_payment.label }}</label>
+                    {{ form.requires_payment.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.price.id_for_label }}">{{ form.price.label }}</label>
+                    {{ form.price }}{{ form.price.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.start_date.id_for_label }}">{{ form.start_date.label }}</label>
+                    {{ form.start_date }}{{ form.start_date.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.end_date.id_for_label }}">{{ form.end_date.label }}</label>
+                    {{ form.end_date }}{{ form.end_date.errors }}
+                </div>
+                <div class="field-group admin-form-grid__full">
+                    <label for="{{ form.notes.id_for_label }}">{{ form.notes.label }}</label>
+                    {{ form.notes }}{{ form.notes.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.supplements_note.id_for_label }}">{{ form.supplements_note.label }}</label>
+                    {{ form.supplements_note }}{{ form.supplements_note.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.warmup_notes.id_for_label }}">{{ form.warmup_notes.label }}</label>
+                    {{ form.warmup_notes }}{{ form.warmup_notes.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.cooldown_notes.id_for_label }}">{{ form.cooldown_notes.label }}</label>
+                    {{ form.cooldown_notes }}{{ form.cooldown_notes.errors }}
+                </div>
+            </div>
+        </section>
+
+        <section class="admin-form-panel">
+            <div class="admin-program-section-head">
+                <div>
+                    <h2>{% trans 'روزها و حرکت‌ها' %}</h2>
+                    <p>{% trans 'برای هر ردیف می‌توانید تا سه حرکت را از کتابخانه انتخاب کنید.' %}</p>
+                </div>
+                <button type="button" class="admin-secondary-btn admin-secondary-btn--small" id="add-day">+ {% trans 'روز جدید' %}</button>
+            </div>
+            <div id="program-days" class="admin-program-days"></div>
+        </section>
+
+        <section class="admin-form-panel">
+            <div class="admin-program-section-head">
+                <div>
+                    <h2>{% trans 'حرکت‌های اصلاحی' %}</h2>
+                    <p>{% trans 'حرکت‌های اصلاحی از کتابخانه انتخاب می‌شوند و در گرم کردن یا سرد کردن نمایش داده می‌شوند.' %}</p>
+                </div>
+                <button type="button" class="admin-secondary-btn admin-secondary-btn--small" id="add-corrective">+ {% trans 'افزودن حرکت اصلاحی' %}</button>
+            </div>
+            <div id="program-correctives" class="admin-program-correctives"></div>
+        </section>
+
+        {{ payload_form.days_json }}
+        {{ payload_form.correctives_json }}
+        <button type="submit" class="admin-primary-btn">{% trans 'ذخیره برنامه' %}</button>
+    </form>
+</section>
+
+{{ program_payload|json_script:"program-payload" }}
+{{ goal_catalog|json_script:"goal-catalog" }}
+{{ exercise_catalog|json_script:"exercise-catalog" }}
+{{ cardio_catalog|json_script:"cardio-catalog" }}
+{{ body_part_catalog|json_script:"body-part-catalog" }}
+{{ set_catalog|json_script:"set-catalog" }}
+{{ set_goal_catalog|json_script:"set-goal-catalog" }}
+{{ repetition_catalog|json_script:"repetition-catalog" }}
+{{ repetition_goal_catalog|json_script:"repetition-goal-catalog" }}
+{{ rest_catalog|json_script:"rest-catalog" }}
+{{ rest_goal_catalog|json_script:"rest-goal-catalog" }}
+{{ corrective_catalog|json_script:"corrective-catalog" }}
+{% endblock %}
+
+{% block coach_page_js %}
+    {{ block.super }}
+    <script>
+        (function () {
+            var toggle = document.getElementById("{{ form.requires_payment.id_for_label }}");
+            var price = document.getElementById("{{ form.price.id_for_label }}");
+            if (!toggle || !price) return;
+            function syncPaymentFields() {
+                price.disabled = !toggle.checked;
+                price.required = toggle.checked;
+                if (!toggle.checked) price.value = "0";
+            }
+            toggle.addEventListener("change", syncPaymentFields);
+            syncPaymentFields();
+        }());
+
+        (function () {
+            const payload = JSON.parse(document.getElementById("program-payload").textContent || "{}");
+            const goals = JSON.parse(document.getElementById("goal-catalog").textContent || "[]");
+            const exercises = JSON.parse(document.getElementById("exercise-catalog").textContent || "[]");
+            const cardioExercises = JSON.parse(document.getElementById("cardio-catalog").textContent || "[]");
+            const bodyParts = JSON.parse(document.getElementById("body-part-catalog").textContent || "[]");
+            const sets = JSON.parse(document.getElementById("set-catalog").textContent || "[]");
+            const setGoals = JSON.parse(document.getElementById("set-goal-catalog").textContent || "[]");
+            const repetitions = JSON.parse(document.getElementById("repetition-catalog").textContent || "[]");
+            const repetitionGoals = JSON.parse(document.getElementById("repetition-goal-catalog").textContent || "[]");
+            const rests = JSON.parse(document.getElementById("rest-catalog").textContent || "[]");
+            const restGoals = JSON.parse(document.getElementById("rest-goal-catalog").textContent || "[]");
+            const correctives = JSON.parse(document.getElementById("corrective-catalog").textContent || "[]");
+            const daysRoot = document.getElementById("program-days");
+            const correctivesRoot = document.getElementById("program-correctives");
+            const daysInput = document.getElementById("id_days_json");
+            const correctivesInput = document.getElementById("id_correctives_json");
+            const editor = document.getElementById("program-editor");
+            const state = {
+                days: Array.isArray(payload.days) && payload.days.length ? payload.days : [
+                    {name: "روز اول", notes: "", items: []}
+                ],
+                correctives: Array.isArray(payload.correctives) ? payload.correctives : []
+            };
+
+            function escapeHtml(value) {
+                return String(value || "").replace(/[&<>"']/g, function (char) {
+                    return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"}[char];
+                });
+            }
+
+            function bodyPartOptions(selected, allowCardio) {
+                let html = '<option value="">همه بخش‌های بدن</option>';
+                if (allowCardio) {
+                    const isSelected = String(selected || "") === "cardio" ? " selected" : "";
+                    html += '<option value="cardio"' + isSelected + '>هوازی</option>';
+                }
+                bodyParts.forEach(function (bodyPart) {
+                    const isSelected = String(bodyPart.id) === String(selected || "") ? " selected" : "";
+                    html += '<option value="' + escapeHtml(bodyPart.id) + '"' + isSelected + '>' +
+                        escapeHtml([bodyPart.parent, bodyPart.name].filter(Boolean).join(' › ')) + '</option>';
+                });
+                return html;
+            }
+
+            function exerciseOptions(selected, allowEmpty, emptyLabel, bodyPartFilter) {
+                let html = allowEmpty
+                    ? '<option value="">' + escapeHtml(emptyLabel || "بدون سوپرست") + '</option>'
+                    : '<option value="">حرکت را انتخاب کنید</option>';
+                const catalog = bodyPartFilter === "cardio"
+                    ? cardioExercises
+                    : exercises.filter(function (exercise) {
+                    return !bodyPartFilter || String(exercise.body_part_id) === String(bodyPartFilter);
+                });
+                catalog.forEach(function (exercise) {
+                    const isSelected = String(exercise.id) === String(selected || "") ? " selected" : "";
+                    html += '<option value="' + exercise.id + '"' + isSelected + '>' +
+                        escapeHtml(exercise.name + (exercise.performance_type_label ? " — " + exercise.performance_type_label : [exercise.body_part_parent, exercise.body_part, exercise.muscle].filter(Boolean).join(" — "))) + '</option>';
+                });
+                return html;
+            }
+
+            function selectedExerciseOption(selected, allowEmpty, emptyLabel, bodyPartFilter) {
+                let html = allowEmpty
+                    ? '<option value="">' + escapeHtml(emptyLabel || "بدون سوپرست") + '</option>'
+                    : '<option value="">حرکت را انتخاب کنید</option>';
+                const selectedId = String(selected || "");
+                if (!selectedId) return html;
+                const catalog = bodyPartFilter === "cardio"
+                    ? cardioExercises
+                    : exercises.filter(function (exercise) {
+                        return !bodyPartFilter || String(exercise.body_part_id) === String(bodyPartFilter);
+                    });
+                const selectedExercise = catalog.find(function (exercise) {
+                    return String(exercise.id) === selectedId;
+                });
+                const label = selectedExercise
+                    ? selectedExercise.name + (selectedExercise.performance_type_label
+                        ? " — " + selectedExercise.performance_type_label
+                        : [selectedExercise.body_part_parent, selectedExercise.body_part, selectedExercise.muscle].filter(Boolean).join(" — "))
+                    : selectedId;
+                return html + '<option value="' + escapeHtml(selectedId) + '" selected>' +
+                    escapeHtml(label) + '</option>';
+            }
+
+            function exercisePickerMarkup(selected, allowEmpty, emptyLabel, bodyPartFilter, exerciseKey, label, className) {
+                return '<div class="program-item-exercise-picker ' + (className || '') + '">' +
+                    '<label class="program-item-body-part-filter"><span>فیلتر بخش بدن</span><select class="program-item-body-part-filter-select" data-exercise-key="' + escapeHtml(exerciseKey) + '">' + bodyPartOptions(bodyPartFilter, exerciseKey === "program-item-exercise") + '</select></label>' +
+                    '<label><span>' + escapeHtml(label) + '</span><select class="' + escapeHtml(exerciseKey) + '" data-loaded="false" data-allow-empty="' + (allowEmpty ? 'true' : 'false') + '" data-empty-label="' + escapeHtml(emptyLabel || '') + '">' + selectedExerciseOption(selected, allowEmpty, emptyLabel, bodyPartFilter) + '</select></label>' +
+                    '</div>';
+            }
+
+            function normalizeGoal(value) {
+                return String(value || "").trim().toLowerCase().replace(/[\u200c\s-]+/g, "_");
+            }
+
+            function goalOptions(selected) {
+                let html = '<option value="">هدف حرکت را انتخاب کنید</option>';
+                const selectedValue = String(selected || "");
+                let selectedExists = false;
+                goals.forEach(function (goal) {
+                    const value = String(goal.value || "");
+                    const isSelected = value === selectedValue ? " selected" : "";
+                    selectedExists = selectedExists || value === selectedValue;
+                    html += '<option value="' + escapeHtml(value) + '"' + isSelected + '>' +
+                        escapeHtml(goal.label || value) + '</option>';
+                });
+                if (selectedValue && !selectedExists) {
+                    html += '<option value="' + escapeHtml(selectedValue) + '" selected>' +
+                        escapeHtml(selectedValue) + '</option>';
+                }
+                return html;
+            }
+
+            function selectedGoal(selected) {
+                const selectedValue = String(selected || "");
+                return goals.find(function (goal) {
+                    return String(goal.value || "") === selectedValue;
+                }) || null;
+            }
+
+            function lookupItemsForGoal(items, selectedGoalValue, goalItems) {
+                if (!selectedGoalValue) return items;
+                const goal = selectedGoal(selectedGoalValue);
+                if (!goal) return items;
+                const accepted = [goal.value].concat(goal.aliases || []).map(normalizeGoal);
+                const isGeneral = accepted.indexOf("general") !== -1 || accepted.indexOf("تناسب_عمومی") !== -1;
+                return items.filter(function (item, index) {
+                    const itemGoal = normalizeGoal((goalItems[index] || {}).goal);
+                    return accepted.indexOf(itemGoal) !== -1 || (isGeneral && !itemGoal);
+                });
+            }
+
+            function lookupOptions(items, selected, allowEmpty, emptyLabel, selectedGoalValue, goalItems) {
+                items = lookupItemsForGoal(items, selectedGoalValue, goalItems || []);
+                let html = allowEmpty ? '<option value="">' + escapeHtml(emptyLabel) + '</option>' : "";
+                const selectedValue = String(selected || "");
+                let selectedExists = false;
+                items.forEach(function (item) {
+                    const value = String(item.value || "");
+                    const isSelected = value === selectedValue ? " selected" : "";
+                    selectedExists = selectedExists || value === selectedValue;
+                    html += '<option value="' + escapeHtml(value) + '"' + isSelected + '>' +
+                        escapeHtml(item.label || value) + '</option>';
+                });
+                if (selectedValue && !selectedExists && !selectedGoalValue) {
+                    html += '<option value="' + escapeHtml(selectedValue) + '" selected>' +
+                        escapeHtml(selectedValue) + '</option>';
+                }
+                return html;
+            }
+
+            function movementValue(item, key, fallbackKey) {
+                return item[key] === null || item[key] === undefined
+                    ? (item[fallbackKey] || "")
+                    : item[key];
+            }
+
+            function correctiveOptions(selected) {
+                let html = '<option value="">حرکت اصلاحی را انتخاب کنید</option>';
+                correctives.forEach(function (item) {
+                    const isSelected = String(item.id) === String(selected || "") ? " selected" : "";
+                    html += '<option value="' + item.id + '"' + isSelected + '>' + escapeHtml(item.name) + '</option>';
+                });
+                return html;
+            }
+
+            function render() {
+                daysRoot.innerHTML = state.days.map(function (day, dayIndex) {
+                    const items = Array.isArray(day.items) ? day.items : [];
+                    const dayBodyId = "program-day-body-" + dayIndex;
+                    return '<article class="admin-program-day" data-day-index="' + dayIndex + '" data-day-id="' + escapeHtml(day.id || "") + '">' +
+                        '<div class="admin-program-day__head">' +
+                        '<button type="button" class="admin-program-day__toggle" aria-label="نمایش/جمع کردن روز" aria-expanded="true" aria-controls="' + dayBodyId + '">' +
+                        '<span class="admin-program-day__toggle-icon" aria-hidden="true">⌄</span>' +
+                        '</button>' +
+                        '<input class="program-day-name admin-program-day__name" value="' + escapeHtml(day.name || ("روز " + (dayIndex + 1))) + '" placeholder="عنوان روز">' +
+                        '<button type="button" class="admin-secondary-btn admin-secondary-btn--small remove-day">حذف روز</button>' +
+                        '</div>' +
+                        '<div class="admin-program-day__body" id="' + dayBodyId + '">' +
+                        '<textarea class="program-day-notes admin-program-day__notes" rows="2" placeholder="توضیحات روز">' + escapeHtml(day.notes) + '</textarea>' +
+                        '<div class="admin-program-items">' +
+                        items.map(function (item, itemIndex) {
+                            const supersetBodyId = "program-item-" + dayIndex + "-" + itemIndex + "-superset";
+                            const thirdBodyId = "program-item-" + dayIndex + "-" + itemIndex + "-third";
+                            return '<div class="admin-program-item' + (item.exercise_type === "cardio" ? " admin-program-item--cardio" : "") + '" data-item-index="' + itemIndex + '" data-training-method="' + escapeHtml(item.training_method || "normal") + '">' +
+                                '<div class="admin-program-item__top"><strong>حرکت ' + (itemIndex + 1) + '</strong><button type="button" class="admin-secondary-btn admin-secondary-btn--small remove-item">حذف</button></div>' +
+                                '<div class="admin-program-item__grid">' +
+                                exercisePickerMarkup(item.exercise, false, "", item.body_part_filter, "program-item-exercise", "حرکت اصلی", "program-item-exercise-picker--main") +
+                                '<label>هدف حرکت<select class="program-item-goal">' + goalOptions(item.goal) + '</select></label>' +
+                                '<div class="admin-program-item__config-label">تنظیمات حرکت اصلی</div>' +
+                                '<label>ست حرکت اصلی<select class="program-item-sets">' + lookupOptions(sets, item.sets, false, "", item.goal, setGoals) + '</select></label>' +
+                                '<label>تکرار حرکت اصلی<select class="program-item-reps">' + lookupOptions(repetitions, item.reps, false, "", item.goal, repetitionGoals) + '</select></label>' +
+                                '<label>استراحت حرکت اصلی<select class="program-item-rest">' + lookupOptions(rests, item.rest, true, "بدون استراحت", item.goal, restGoals) + '</select></label>' +
+                                '<section class="admin-program-movement admin-program-movement--collapsed">' +
+                                '<button type="button" class="admin-program-movement__toggle" aria-expanded="false" aria-controls="' + supersetBodyId + '">' +
+                                '<span><strong>حرکت دوم سوپرست</strong><small>برای افزودن یا ویرایش حرکت دوم باز کنید</small></span>' +
+                                '<span class="admin-program-movement__toggle-icon" aria-hidden="true">⌄</span>' +
+                                '</button>' +
+                                '<div class="admin-program-movement__body" id="' + supersetBodyId + '" hidden>' +
+                                '<div class="admin-program-movement__wide">' + exercisePickerMarkup(item.superset_exercise, true, "بدون سوپرست", item.superset_body_part_filter, "program-item-superset", "حرکت دوم سوپرست", "") + '</div>' +
+                                '<div class="admin-program-item__config-label">تنظیمات حرکت دوم</div>' +
+                                '<label>ست حرکت دوم<select class="program-item-superset-sets">' + lookupOptions(sets, movementValue(item, "superset_sets", "sets"), false, "", item.goal, setGoals) + '</select></label>' +
+                                '<label>تکرار حرکت دوم<select class="program-item-superset-reps">' + lookupOptions(repetitions, movementValue(item, "superset_reps", "reps"), false, "", item.goal, repetitionGoals) + '</select></label>' +
+                                '<label>استراحت حرکت دوم<select class="program-item-superset-rest">' + lookupOptions(rests, movementValue(item, "superset_rest", "rest"), true, "بدون استراحت", item.goal, restGoals) + '</select></label>' +
+                                '</div></section>' +
+                                '<section class="admin-program-movement admin-program-movement--collapsed">' +
+                                '<button type="button" class="admin-program-movement__toggle" aria-expanded="false" aria-controls="' + thirdBodyId + '">' +
+                                '<span><strong>حرکت سوم</strong><small>برای افزودن یا ویرایش حرکت سوم باز کنید</small></span>' +
+                                '<span class="admin-program-movement__toggle-icon" aria-hidden="true">⌄</span>' +
+                                '</button>' +
+                                '<div class="admin-program-movement__body" id="' + thirdBodyId + '" hidden>' +
+                                '<div class="admin-program-movement__wide">' + exercisePickerMarkup(item.third_exercise, true, "بدون حرکت سوم", item.third_body_part_filter, "program-item-third", "حرکت سوم", "") + '</div>' +
+                                '<div class="admin-program-item__config-label">تنظیمات حرکت سوم</div>' +
+                                '<label>ست حرکت سوم<select class="program-item-third-sets">' + lookupOptions(sets, movementValue(item, "third_sets", "sets"), false, "", item.goal, setGoals) + '</select></label>' +
+                                '<label>تکرار حرکت سوم<select class="program-item-third-reps">' + lookupOptions(repetitions, movementValue(item, "third_reps", "reps"), false, "", item.goal, repetitionGoals) + '</select></label>' +
+                                '<label>استراحت حرکت سوم<select class="program-item-third-rest">' + lookupOptions(rests, movementValue(item, "third_rest", "rest"), true, "بدون استراحت", item.goal, restGoals) + '</select></label>' +
+                                '</div></section>' +
+                                '<label class="admin-program-item__wide">نکته<input class="program-item-note" value="' + escapeHtml(item.note || "") + '" placeholder="نکته یا توضیح حرکت"></label>' +
+                                '</div></div>';
+                        }).join("") +
+                        '</div><button type="button" class="admin-secondary-btn admin-secondary-btn--small add-item">+ افزودن حرکت</button>' +
+                        '</div></article>';
+                }).join("");
+
+                correctivesRoot.innerHTML = state.correctives.map(function (item, index) {
+                    return '<div class="admin-program-corrective" data-corrective-index="' + index + '">' +
+                        '<select class="program-corrective-exercise">' + correctiveOptions(item.corrective_exercise) + '</select>' +
+                        '<select class="program-corrective-phase"><option value="warmup"' + (item.phase === "warmup" ? " selected" : "") + '>حین گرم کردن</option><option value="cooldown"' + (item.phase === "cooldown" ? " selected" : "") + '>حین سرد کردن</option></select>' +
+                        '<select class="program-corrective-sets">' + lookupOptions(sets, item.sets, true, "بدون ست") + '</select>' +
+                        '<select class="program-corrective-reps">' + lookupOptions(repetitions, item.reps, true, "تکرار/مدت") + '</select>' +
+                        '<input class="program-corrective-note" value="' + escapeHtml(item.note || "") + '" placeholder="نکته">' +
+                        '<button type="button" class="admin-secondary-btn admin-secondary-btn--small remove-corrective">حذف</button>' +
+                        '</div>';
+                }).join("");
+            }
+
+            function collect() {
+                state.days = Array.from(daysRoot.querySelectorAll(".admin-program-day")).map(function (dayElement) {
+                    return {
+                        id: dayElement.dataset.dayId || null,
+                        name: dayElement.querySelector(".program-day-name").value.trim(),
+                        notes: dayElement.querySelector(".program-day-notes").value.trim(),
+                        items: Array.from(dayElement.querySelectorAll(".admin-program-item")).map(function (itemElement) {
+                            return {
+                                training_method: itemElement.dataset.trainingMethod || "normal",
+                                exercise: itemElement.querySelector(".program-item-exercise").value,
+                                exercise_type: itemElement.querySelector(".program-item-body-part-filter-select[data-exercise-key='program-item-exercise']").value === "cardio" ? "cardio" : "strength",
+                                body_part_filter: itemElement.querySelector(".program-item-body-part-filter-select[data-exercise-key='program-item-exercise']").value,
+                                goal: itemElement.querySelector(".program-item-goal").value,
+                                superset_exercise: itemElement.querySelector(".program-item-superset").value,
+                                superset_body_part_filter: itemElement.querySelector(".program-item-body-part-filter-select[data-exercise-key='program-item-superset']").value,
+                                third_exercise: itemElement.querySelector(".program-item-third").value,
+                                third_body_part_filter: itemElement.querySelector(".program-item-body-part-filter-select[data-exercise-key='program-item-third']").value,
+                                sets: itemElement.querySelector(".program-item-sets").value,
+                                reps: itemElement.querySelector(".program-item-reps").value,
+                                rest: itemElement.querySelector(".program-item-rest").value,
+                                superset_sets: itemElement.querySelector(".program-item-superset-sets").value,
+                                superset_reps: itemElement.querySelector(".program-item-superset-reps").value,
+                                superset_rest: itemElement.querySelector(".program-item-superset-rest").value,
+                                third_sets: itemElement.querySelector(".program-item-third-sets").value,
+                                third_reps: itemElement.querySelector(".program-item-third-reps").value,
+                                third_rest: itemElement.querySelector(".program-item-third-rest").value,
+                                note: itemElement.querySelector(".program-item-note").value.trim()
+                            };
+                        })
+                    };
+                });
+                state.correctives = Array.from(correctivesRoot.querySelectorAll(".admin-program-corrective")).map(function (element) {
+                    return {
+                        corrective_exercise: element.querySelector(".program-corrective-exercise").value,
+                        phase: element.querySelector(".program-corrective-phase").value,
+                        sets: element.querySelector(".program-corrective-sets").value,
+                        reps: element.querySelector(".program-corrective-reps").value,
+                        note: element.querySelector(".program-corrective-note").value.trim()
+                    };
+                });
+                daysInput.value = JSON.stringify(state.days);
+                correctivesInput.value = JSON.stringify(state.correctives);
+            }
+
+            document.getElementById("add-day").addEventListener("click", function () {
+                collect();
+                state.days.push({name: "روز " + (state.days.length + 1), notes: "", items: []});
+                render();
+            });
+            document.getElementById("add-corrective").addEventListener("click", function () {
+                collect();
+                state.correctives.push({corrective_exercise: "", phase: "warmup", sets: "", reps: "", note: ""});
+                render();
+            });
+            daysRoot.addEventListener("click", function (event) {
+                const disclosureToggle = event.target.closest(".admin-program-day__toggle, .admin-program-movement__toggle");
+                if (disclosureToggle) {
+                    const target = document.getElementById(disclosureToggle.getAttribute("aria-controls"));
+                    if (!target) return;
+                    const isExpanded = disclosureToggle.getAttribute("aria-expanded") === "true";
+                    disclosureToggle.setAttribute("aria-expanded", String(!isExpanded));
+                    target.hidden = isExpanded;
+                    disclosureToggle.closest(".admin-program-day, .admin-program-movement").classList.toggle("is-collapsed", isExpanded);
+                    return;
+                }
+                const day = event.target.closest(".admin-program-day");
+                if (!day) return;
+                const action = event.target.closest(".add-item, .remove-item, .remove-day");
+                if (!action) return;
+                collect();
+                const dayIndex = Number(day.dataset.dayIndex);
+                if (action.classList.contains("remove-day")) {
+                    if (state.days.length > 1) state.days.splice(dayIndex, 1);
+                } else if (action.classList.contains("add-item")) {
+                    state.days[dayIndex].items.push({
+                        exercise: "",
+                        exercise_type: "strength",
+                        body_part_filter: "",
+                        superset_exercise: "",
+                        superset_body_part_filter: "",
+                        third_exercise: "",
+                        third_body_part_filter: "",
+                        sets: "",
+                        reps: "",
+                        rest: "",
+                        superset_sets: "",
+                        superset_reps: "",
+                        superset_rest: "",
+                        third_sets: "",
+                        third_reps: "",
+                        third_rest: "",
+                        note: ""
+                    });
+                } else if (action.classList.contains("remove-item")) {
+                    const itemIndex = Number(action.closest(".admin-program-item").dataset.itemIndex);
+                    state.days[dayIndex].items.splice(itemIndex, 1);
+                }
+                render();
+            });
+            daysRoot.addEventListener("focusin", function (event) {
+                const select = event.target.closest(".program-item-exercise, .program-item-superset, .program-item-third");
+                if (!select || select.dataset.loaded === "true") return;
+                const picker = select.closest(".program-item-exercise-picker");
+                const filter = picker && picker.querySelector(".program-item-body-part-filter-select");
+                const selected = select.value;
+                select.innerHTML = exerciseOptions(
+                    selected,
+                    select.dataset.allowEmpty === "true",
+                    select.dataset.emptyLabel || "",
+                    filter ? filter.value : ""
+                );
+                select.value = selected;
+                select.dataset.loaded = "true";
+            });
+            daysRoot.addEventListener("change", function (event) {
+                if (event.target.matches(".program-item-body-part-filter-select")) {
+                    collect();
+                    const itemElement = event.target.closest(".admin-program-item");
+                    const dayElement = event.target.closest(".admin-program-day");
+                    const item = state.days[Number(dayElement.dataset.dayIndex)].items[Number(itemElement.dataset.itemIndex)];
+                    const exerciseKey = {
+                        "program-item-exercise": "exercise",
+                        "program-item-superset": "superset_exercise",
+                        "program-item-third": "third_exercise",
+                    }[event.target.dataset.exerciseKey];
+                    const filterKey = exerciseKey === "exercise" ? "body_part_filter" : exerciseKey.replace("_exercise", "") + "_body_part_filter";
+                    item[filterKey] = event.target.value;
+                    item[exerciseKey] = "";
+                    if (exerciseKey === "exercise") {
+                        item.exercise_type = event.target.value === "cardio" ? "cardio" : "strength";
+                        if (item.exercise_type === "cardio") {
+                            item.goal = "cardio";
+                            ["sets", "reps", "rest"].forEach(function (key) { item[key] = ""; });
+                            item.superset_exercise = "";
+                            item.third_exercise = "";
+                            ["superset_sets", "superset_reps", "superset_rest", "third_sets", "third_reps", "third_rest"].forEach(function (key) {
+                                item[key] = "";
+                            });
+                        }
+                    }
+                    render();
+                    return;
+                }
+                if (!event.target.matches(".program-item-goal")) return;
+                collect();
+                const itemElement = event.target.closest(".admin-program-item");
+                const dayElement = event.target.closest(".admin-program-day");
+                const item = state.days[Number(dayElement.dataset.dayIndex)].items[Number(itemElement.dataset.itemIndex)];
+                item.goal = event.target.value;
+                [
+                    "sets", "reps", "rest", "superset_sets", "superset_reps", "superset_rest",
+                    "third_sets", "third_reps", "third_rest"
+                ].forEach(function (key) { item[key] = ""; });
+                render();
+            });
+            correctivesRoot.addEventListener("click", function (event) {
+                if (!event.target.closest(".remove-corrective")) return;
+                collect();
+                state.correctives.splice(Number(event.target.closest(".admin-program-corrective").dataset.correctiveIndex), 1);
+                render();
+            });
+            editor.addEventListener("submit", collect);
+            render();
+        })();
+    </script>
+{% endblock %}

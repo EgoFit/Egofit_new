@@ -46,9 +46,27 @@ class CoachPortalAccessTests(TestCase):
             password="test-pass-123",
             coach=cls.other_coach,
         )
+        cls.dual_role_coach = User.objects.create_user(
+            fullname="Dual Role Coach",
+            phone="09121000006",
+            password="test-pass-123",
+            is_admin=True,
+            is_coach=True,
+            is_superuser=True,
+        )
+        cls.dual_role_athlete = User.objects.create_user(
+            fullname="Dual Role Athlete",
+            phone="09121000007",
+            coach=cls.dual_role_coach,
+        )
 
     def test_admin_reaches_full_portal(self):
         self.client.force_login(self.admin)
+        shell = self.client.get(reverse("register:admin_search"))
+        self.assertEqual(shell.status_code, 200)
+        self.assertContains(shell, "admin-portal.css")
+        self.assertContains(shell, "admin-portal-theme.css")
+        self.assertNotContains(shell, "coach-portal.css")
         for name, args in (
             ("register:admin_search", []),
             ("register:admin_user_list", []),
@@ -64,22 +82,35 @@ class CoachPortalAccessTests(TestCase):
 
     def test_coach_sees_only_own_roster(self):
         self.client.force_login(self.coach)
-        response = self.client.get(reverse("register:admin_search"))
+        response = self.client.get(reverse("register:coach_athlete_search"))
         self.assertEqual(response.status_code, 200)
         body = response.content.decode()
+        self.assertIn("coach-portal.css", body)
+        self.assertNotIn("admin-portal.css", body)
         self.assertIn("Own Athlete", body)
         self.assertNotIn("Foreign Athlete", body)
+
+    def test_old_shared_roster_and_athlete_routes_redirect_to_coach_routes(self):
+        self.client.force_login(self.coach)
+        self.assertRedirects(
+            self.client.get(reverse("register:admin_search")),
+            reverse("register:coach_athlete_search"),
+        )
+        self.assertRedirects(
+            self.client.get(reverse("register:admin_user_hub", args=[self.athlete.pk])),
+            reverse("register:coach_athlete_hub", args=[self.athlete.pk]),
+        )
 
     def test_coach_can_open_own_athlete(self):
         self.client.force_login(self.coach)
         for name in (
-            "register:admin_user_hub",
-            "register:admin_user_analysis",
-            "register:admin_circumference",
-            "register:admin_caliper",
-            "register:admin_health",
-            "register:admin_program_list",
-            "register:admin_upload",
+            "register:coach_athlete_hub",
+            "register:coach_athlete_analysis",
+            "register:coach_athlete_circumference",
+            "register:coach_athlete_caliper",
+            "register:coach_athlete_health",
+            "register:coach_athlete_programs",
+            "register:coach_athlete_upload",
         ):
             with self.subTest(url=name):
                 response = self.client.get(reverse(name, args=[self.athlete.pk]))
@@ -88,10 +119,10 @@ class CoachPortalAccessTests(TestCase):
     def test_coach_cannot_open_foreign_athlete(self):
         self.client.force_login(self.coach)
         for name in (
-            "register:admin_user_hub",
-            "register:admin_user_analysis",
-            "register:admin_circumference",
-            "register:admin_program_list",
+            "register:coach_athlete_hub",
+            "register:coach_athlete_analysis",
+            "register:coach_athlete_circumference",
+            "register:coach_athlete_programs",
         ):
             with self.subTest(url=name):
                 response = self.client.get(
@@ -111,6 +142,20 @@ class CoachPortalAccessTests(TestCase):
                 response = self.client.get(reverse(name))
                 self.assertEqual(response.status_code, 302)
 
+    def test_dual_role_coach_route_still_scopes_to_owned_athletes(self):
+        self.client.force_login(self.dual_role_coach)
+        own_response = self.client.get(
+            reverse("register:coach_athlete_hub", args=[self.dual_role_athlete.pk])
+        )
+        self.assertEqual(own_response.status_code, 200)
+        self.assertContains(own_response, "Dual Role Athlete")
+        self.assertNotContains(own_response, "admin-portal.css")
+
+        foreign_response = self.client.get(
+            reverse("register:coach_athlete_hub", args=[self.athlete.pk])
+        )
+        self.assertEqual(foreign_response.status_code, 404)
+
     def test_admin_can_enable_automatic_programming_for_one_coach(self):
         self.assertFalse(self.coach.can_use_automatic_programming)
         self.client.force_login(self.admin)
@@ -129,7 +174,7 @@ class CoachPortalAccessTests(TestCase):
         self.assertFalse(self.other_coach.can_use_automatic_programming)
 
         self.client.force_login(self.coach)
-        response = self.client.get(reverse("register:admin_automatic_programming"))
+        response = self.client.get(reverse("register:coach_automatic_programming"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Own Athlete")
         self.assertNotContains(response, "Foreign Athlete")
@@ -139,7 +184,7 @@ class CoachPortalAccessTests(TestCase):
         self.coach.save(update_fields=["can_use_automatic_programming"])
         self.client.force_login(self.coach)
         response = self.client.post(
-            reverse("register:admin_automatic_programming"),
+            reverse("register:coach_automatic_programming"),
             {"action": "generate", "user": self.foreign_athlete.pk},
         )
         self.assertEqual(response.status_code, 200)
@@ -151,6 +196,13 @@ class CoachPortalAccessTests(TestCase):
             {"fullname": self.coach.fullname, "password": "test-pass-123"},
         )
         self.assertRedirects(response, reverse("register:coach_dashboard"))
+
+    def test_dual_role_login_lands_in_admin_portal(self):
+        response = self.client.post(
+            reverse("register:pass_login"),
+            {"fullname": self.dual_role_coach.fullname, "password": "test-pass-123"},
+        )
+        self.assertRedirects(response, reverse("register:admin_search"))
 
     def test_athlete_never_reaches_staff_portal(self):
         self.client.force_login(self.athlete)
@@ -260,7 +312,7 @@ class CoachPortalSelfServiceTests(TestCase):
         athlete = User.objects.get(phone="09121110006")
         self.assertRedirects(
             response,
-            reverse("register:admin_user_hub", kwargs={"user_id": athlete.pk}),
+            reverse("register:coach_athlete_hub", kwargs={"user_id": athlete.pk}),
         )
         self.assertEqual(athlete.coach_id, self.coach.pk)
         self.assertFalse(athlete.is_admin)

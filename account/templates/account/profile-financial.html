@@ -1,47 +1,133 @@
 {% extends 'account/_shell.html' %}
-{% load my_tags %}
-{% load i18n %}
+{% load i18n my_tags %}
 
 {% block title %}{% blocktrans %}مالی و سفارش‌ها | ایگوفیت{% endblocktrans %}{% endblock %}
 
 {% block account_content %}
-<section class="profile-screen">
-    <header class="profile-screen__header">
-        <h2 class="profile-screen__title">{{ account_title }}</h2>
+<section class="profile-screen profile-financial-screen">
+    <header class="profile-screen__header profile-financial-heading">
+        <div>
+            <span class="profile-financial-eyebrow">{% trans 'حساب کاربری' %}</span>
+            <h1 class="profile-screen__title">{{ account_title }}</h1>
+        </div>
+        <p class="profile-financial-heading__lead">{{ account_description }}</p>
     </header>
-    <p class="profile-screen__lead">{{ account_description }}</p>
 
-    <section class="profile-panel-card">
-        <div class="timeline-list">
+    <section class="profile-financial-summary" aria-label="{% trans 'خلاصهٔ سفارش‌ها' %}">
+        <article class="profile-financial-summary__card profile-financial-summary__card--paid">
+            <span>{% trans 'مجموع پرداخت موفق' %}</span>
+            <strong>{{ order_summary.paid_total }}</strong>
+            <small>{% trans 'تومان' %}</small>
+        </article>
+        <article class="profile-financial-summary__card">
+            <span>{% trans 'سفارش‌های پرداخت‌شده' %}</span>
+            <strong>{{ order_summary.paid_orders }}</strong>
+            <small>{% trans 'سفارش' %}</small>
+        </article>
+        <article class="profile-financial-summary__card">
+            <span>{% trans 'در انتظار پرداخت' %}</span>
+            <strong>{{ order_summary.awaiting_orders }}</strong>
+            <small>{% trans 'سفارش' %}</small>
+        </article>
+        <article class="profile-financial-summary__card profile-financial-summary__card--failed">
+            <span>{% trans 'پرداخت ناموفق' %}</span>
+            <strong>{{ order_summary.failed_orders }}</strong>
+            <small>{% trans 'سفارش' %}</small>
+        </article>
+    </section>
+
+    <section class="profile-financial-panel" aria-labelledby="financial-history-title">
+        <div class="profile-financial-panel__heading">
+            <div>
+                <span class="profile-financial-eyebrow">{% trans 'گزارش شخصی' %}</span>
+                <h2 id="financial-history-title">{% trans 'تاریخچهٔ سفارش‌ها' %}</h2>
+                <p>{% blocktrans with count=order_summary.total_orders %}{{ count }} سفارش در بازهٔ انتخاب‌شده{% endblocktrans %}</p>
+            </div>
+            <a class="profile-financial-reset" href="{% url 'register:profile_financial' %}">{% trans 'پاک‌کردن فیلترها' %}</a>
+        </div>
+
+        <form class="profile-financial-filters" method="get" action="{% url 'register:profile_financial' %}">
+            <label class="profile-financial-field" for="financial-from-date">
+                <span>{% trans 'از تاریخ' %}</span>
+                <input id="financial-from-date" type="date" name="from_date" value="{{ order_filter_from_date }}">
+            </label>
+            <label class="profile-financial-field" for="financial-to-date">
+                <span>{% trans 'تا تاریخ' %}</span>
+                <input id="financial-to-date" type="date" name="to_date" value="{{ order_filter_to_date }}">
+            </label>
+            <label class="profile-financial-field" for="financial-status">
+                <span>{% trans 'وضعیت پرداخت' %}</span>
+                <select id="financial-status" name="status">
+                    <option value="">{% trans 'همهٔ وضعیت‌ها' %}</option>
+                    {% for value, label in order_status_choices %}
+                        <option value="{{ value }}" {% if value == order_filter_status %}selected{% endif %}>
+                            {% if value == 'paid' %}{% trans 'پرداخت‌شده' %}{% elif value == 'pending' %}{% trans 'در انتظار پرداخت' %}{% elif value == 'payment_initiated' %}{% trans 'در حال پرداخت' %}{% elif value == 'failed' %}{% trans 'ناموفق' %}{% else %}{{ label }}{% endif %}
+                        </option>
+                    {% endfor %}
+                </select>
+            </label>
+            <button class="profile-financial-submit" type="submit">{% trans 'اعمال فیلتر' %}</button>
+        </form>
+
+        {% for error in order_filter_errors %}
+            <p class="profile-financial-error" role="alert">{{ error }}</p>
+        {% endfor %}
+
+        <div class="profile-financial-orders" aria-live="polite">
             {% for order in orders %}
-                <article class="timeline-item">
-                    <div class="flex items-center justify-between gap-3">
-                        <strong>#{{ order.id }}</strong>
-                        <span class="account-chip {% if order.is_paid %}is-active{% endif %}">
-                            {% if order.is_paid %}{% trans 'موفق' %}{% else %}{% trans 'در انتظار پرداخت' %}{% endif %}
+                <article class="profile-financial-order">
+                    <div class="profile-financial-order__top">
+                        <div class="profile-financial-order__identity">
+                            <span class="profile-financial-order__label">{% trans 'شماره سفارش' %}</span>
+                            <strong dir="ltr">{{ order.order_number|default:order.id }}</strong>
+                        </div>
+                        <span class="profile-financial-status profile-financial-status--{{ order.status }}">
+                            {% if order.is_paid %}{% trans 'پرداخت‌شده' %}{% elif order.status == 'payment_initiated' %}{% trans 'در حال پرداخت' %}{% elif order.status == 'failed' %}{% trans 'ناموفق' %}{% else %}{% trans 'در انتظار پرداخت' %}{% endif %}
                         </span>
                     </div>
-
-                    <p class="mt-2">
+                    <div class="profile-financial-order__products">
                         {% for item in order.items.all %}
-                            <span class="block leading-7">{{ item.product.title }}</span>
+                            <span>{{ item.product.title }}</span>
                         {% empty %}
-                            <span>{% trans 'بدون آیتم' %}</span>
+                            {% if order.course %}<span>{{ order.course.title }}</span>{% else %}<span>{% trans 'بدون قلم سفارش' %}</span>{% endif %}
                         {% endfor %}
-                    </p>
-
-                    <div class="mt-4 flex items-center justify-between gap-3">
-                        <strong>{% blocktrans with price=order.total_price %}{{ price }} تومان{% endblocktrans %}</strong>
-                        <span>{{ order.created_at|to_jalali }}</span>
+                    </div>
+                    <div class="profile-financial-order__bottom">
+                        <span class="profile-financial-order__date">{{ order.created_at|to_jalali }}</span>
+                        <strong class="profile-financial-order__price">{{ order.total_price }} <small>{% trans 'تومان' %}</small></strong>
+                        <a class="profile-financial-order__link" href="{% url 'cart:order_detail' order.id %}">{% trans 'مشاهدهٔ جزئیات' %}<span aria-hidden="true">←</span></a>
                     </div>
                 </article>
             {% empty %}
-                <div class="empty-state">
-                    <h3>{% trans 'تراکنشی ثبت نشده است' %}</h3>
-                    <p>{% trans 'پس از خرید دوره‌ها، سابقه پرداخت شما در اینجا نمایش داده می‌شود.' %}</p>
+                <div class="profile-financial-empty">
+                    <span class="profile-financial-empty__icon" aria-hidden="true">◷</span>
+                    <h3>{% if order_summary.total_orders %}{% trans 'سفارشی با این فیلتر پیدا نشد' %}{% else %}{% trans 'هنوز سفارشی ثبت نشده است' %}{% endif %}</h3>
+                    <p>{% if order_summary.total_orders %}{% trans 'بازهٔ زمانی یا وضعیت پرداخت را تغییر دهید تا سفارش‌های مرتبط نمایش داده شوند.' %}{% else %}{% trans 'بعد از ثبت سفارش، وضعیت پرداخت و جزئیات آن در اینجا در دسترس خواهد بود.' %}{% endif %}</p>
                 </div>
             {% endfor %}
         </div>
+
+        {% if orders_page.has_other_pages %}
+            <nav class="profile-financial-pagination" aria-label="{% trans 'صفحه‌بندی سفارش‌ها' %}">
+                {% if orders_page.has_previous %}
+                    <form method="get" action="{% url 'register:profile_financial' %}">
+                        <input type="hidden" name="from_date" value="{{ order_filter_from_date }}">
+                        <input type="hidden" name="to_date" value="{{ order_filter_to_date }}">
+                        <input type="hidden" name="status" value="{{ order_filter_status }}">
+                        <button type="submit" name="page" value="{{ orders_page.previous_page_number }}">{% trans 'صفحهٔ قبل' %}</button>
+                    </form>
+                {% endif %}
+                <span>{% blocktrans with current=orders_page.number total=orders_page.paginator.num_pages %}صفحهٔ {{ current }} از {{ total }}{% endblocktrans %}</span>
+                {% if orders_page.has_next %}
+                    <form method="get" action="{% url 'register:profile_financial' %}">
+                        <input type="hidden" name="from_date" value="{{ order_filter_from_date }}">
+                        <input type="hidden" name="to_date" value="{{ order_filter_to_date }}">
+                        <input type="hidden" name="status" value="{{ order_filter_status }}">
+                        <button type="submit" name="page" value="{{ orders_page.next_page_number }}">{% trans 'صفحهٔ بعد' %}</button>
+                    </form>
+                {% endif %}
+            </nav>
+        {% endif %}
     </section>
 </section>
 {% endblock %}

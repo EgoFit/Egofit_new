@@ -22,7 +22,11 @@ from account.admin_forms import (
     AdminClientDocumentForm,
     AdminClientMediaForm,
     AdminHealthRecordForm,
+    SomatotypeAssessmentForm,
     AutomaticProgrammingForm,
+    NutritionFoodItemForm,
+    SupplementCatalogItemForm,
+    SupplementRecommendationRuleForm,
     WorkoutProgramForm,
 )
 from account.froms import (
@@ -45,6 +49,15 @@ from account.models import (
     WorkoutPerformanceRecord,
     WorkoutProgramPayment,
     TrainingAdjustmentRecommendation,
+    SomatotypeAssessment,
+    NutritionPreferenceProfile,
+    NutritionFoodItem,
+    NutritionRecommendationPlan,
+    NutritionRecommendationItem,
+    SupplementCatalogItem,
+    SupplementBrandProduct,
+    SupplementRecommendationRule,
+    WorkoutProgramSupplement,
 )
 from account.access_control import has_admin_permission, has_coach_capability
 from account.services.admin_portal_service import AdminPortalService
@@ -54,8 +67,17 @@ from account.services.exercise_suggestion_service import ExerciseSuggestionServi
 from account.services.gym_program_service import GymProgramService
 from account.services.automatic_program_service import AutomaticProgramService
 from account.services.exercise_preference_service import ExercisePreferenceService
+from account.services.nutrition_guidance_service import NutritionGuidanceService
+from account.services.nutrition_plan_service import NutritionPlanService
 from account.services.program_template_service import ProgramTemplateService
 from account.services.training_recommendation_review_service import TrainingRecommendationReviewService
+from account.services.somatotype_service import (
+    FORMULA_VERSION,
+    convert_measurements_to_metric,
+    program_somatotype_metadata,
+    serialize_assessment,
+)
+from account.services.supplement_service import SupplementRecommendationService
 from account.validators import validate_image_upload, validate_strong_password, validate_video_upload
 from api.auth import revoke_user_tokens
 from api.decorators import api_auth_required, api_endpoint, api_methods
@@ -293,12 +315,16 @@ def _analysis_payload(user, *, start=None, end=None, coach_scope=False):
     )
     health_queryset = UserHealthRecord.objects.filter(user=user)
     performance_queryset = WorkoutPerformanceRecord.objects.filter(user=user)
+    somatotype_queryset = SomatotypeAssessment.objects.filter(user=user)
     if range_start:
         health_queryset = health_queryset.filter(recorded_at__gte=range_start)
         performance_queryset = performance_queryset.filter(recorded_on__gte=range_start)
     if range_end:
         health_queryset = health_queryset.filter(recorded_at__lte=range_end)
         performance_queryset = performance_queryset.filter(recorded_on__lte=range_end)
+        somatotype_queryset = somatotype_queryset.filter(measured_on__lte=range_end)
+    if range_start:
+        somatotype_queryset = somatotype_queryset.filter(measured_on__gte=range_start)
     if coach_scope:
         health_queryset = health_queryset.filter(
             category__in=(UserHealthRecord.CategoryChoices.INJURY, UserHealthRecord.CategoryChoices.ABNORMALITY),
@@ -335,6 +361,12 @@ def _analysis_payload(user, *, start=None, end=None, coach_scope=False):
                 "training_restriction": item.training_restriction,
                 "training_restriction_notes": item.training_restriction_notes,
             })
+    somatotype_assessments = [serialize_assessment(item) for item in somatotype_queryset[:50]]
+    nutrition_preferences = NutritionPreferenceProfile.objects.filter(user=user).first()
+    nutrition_guidance = NutritionGuidanceService.build(
+        user,
+        somatotype=somatotype_queryset.first(),
+    )
     return {
         "profile": {
             "weight_kg": json_value(user.weight_kg),
@@ -355,6 +387,26 @@ def _analysis_payload(user, *, start=None, end=None, coach_scope=False):
             {"id": row.pk, **{key: json_value(getattr(row, key)) for key in caliper_fields}}
             for row in caliper_queryset[:100]
         ],
+        "somatotype_assessments": somatotype_assessments,
+        "nutrition_preferences": {
+            "goal": nutrition_preferences.goal,
+            "goal_label": nutrition_preferences.get_goal_display(),
+            "energy_goal": nutrition_preferences.energy_goal,
+            "energy_goal_label": nutrition_preferences.get_energy_goal_display(),
+            "dietary_pattern": nutrition_preferences.dietary_pattern,
+            "dietary_pattern_label": nutrition_preferences.get_dietary_pattern_display(),
+            "meals_per_day": nutrition_preferences.meals_per_day,
+            "training_time": nutrition_preferences.training_time,
+            "max_prep_minutes": nutrition_preferences.max_prep_minutes,
+            "budget_level": nutrition_preferences.budget_level,
+            "food_preferences": nutrition_preferences.food_preferences,
+            "disliked_foods": nutrition_preferences.disliked_foods,
+            "dietary_exclusions": nutrition_preferences.dietary_exclusions,
+            "structured_exclusions": nutrition_preferences.structured_exclusions_list,
+            "cuisine_preferences": nutrition_preferences.cuisine_preferences_list,
+            "updated_at": json_value(nutrition_preferences.updated_at),
+        } if nutrition_preferences else None,
+        "nutrition_guidance": nutrition_guidance,
         "health_records": health_payload,
         "workout_performance": list(
             performance_queryset
@@ -382,14 +434,18 @@ def _create_program(request, target_user, *, coach_mode=False):
     allowed = {
         "title", "program_type", "start_date", "end_date", "notes", "supplements_note",
         "warmup_notes", "cooldown_notes", "is_published", "requires_payment", "price", "days", "correctives",
+        "supplements",
     }
     unknown = set(data) - allowed
     if unknown:
         raise ValidationError({"fields": f"Unsupported fields: {', '.join(sorted(unknown))}"})
     days = data.get("days", [])
     correctives = data.get("correctives", [])
+    supplements = data.get("supplements")
     if not isinstance(days, list) or not isinstance(correctives, list):
         raise ValidationError({"days": "days and correctives must be arrays."})
+    if supplements is not None and not isinstance(supplements, list):
+        raise ValidationError({"supplements": "supplements must be an array."})
     form_data = {key: data[key] for key in (
         "title", "program_type", "start_date", "end_date", "is_published", "requires_payment", "price",
         "notes", "supplements_note", "warmup_notes", "cooldown_notes",
@@ -412,9 +468,656 @@ def _create_program(request, target_user, *, coach_mode=False):
         prescribed_by=request.user,
         days_payload=days,
         correctives_payload=correctives,
+        supplements_payload=supplements,
     )
     _audit(request.user, "workout_program.create", object_type="workout_program", object_id=program.pk)
     return program
+
+
+SUPPLEMENT_ITEM_FIELDS = (
+    "name", "name_en", "active_ingredient", "category", "use_family", "ais_group", "form", "dietary_compatibility",
+    "ketogenic_compatibility", "serving_description", "net_carbs_g_per_serving",
+    "evidence_level", "evidence_summary", "evidence_sources", "safety_notes",
+    "contraindications", "drug_interactions", "product_verification",
+    "is_active", "is_reviewed",
+)
+SUPPLEMENT_RULE_FIELDS = (
+    "goal", "dose_min", "dose_max", "suggested_dose", "dose_unit", "frequency",
+    "timing", "rationale", "duration", "monitoring_notes", "age_min", "age_max", "requires_human_review",
+    "is_auto_suggested", "is_active",
+)
+
+
+def _supplement_usage_count(item):
+    return WorkoutProgramSupplement.objects.filter(
+        supplement=item
+    ).values("program_id").distinct().count()
+
+
+def _serialize_supplement_rule(rule):
+    return {
+        "id": rule.pk,
+        "supplement_id": rule.supplement_id,
+        "goal": rule.goal,
+        "goal_label": rule.get_goal_display(),
+        "dose_min": json_value(rule.dose_min),
+        "dose_max": json_value(rule.dose_max),
+        "suggested_dose": json_value(rule.suggested_dose),
+        "dose_unit": rule.dose_unit,
+        "dose_unit_label": rule.get_dose_unit_display(),
+        "frequency": rule.frequency,
+        "timing": rule.timing,
+        "rationale": rule.rationale,
+        "duration": rule.duration,
+        "monitoring_notes": rule.monitoring_notes,
+        "age_min": rule.age_min,
+        "age_max": rule.age_max,
+        "requires_human_review": rule.requires_human_review,
+        "is_auto_suggested": bool(
+            rule.is_auto_suggested
+            and rule.supplement.ais_group == SupplementCatalogItem.AISGroup.A
+        ),
+        "ais_group": rule.supplement.ais_group,
+        "ais_group_label": rule.supplement.get_ais_group_display(),
+        "review_required": bool(
+            rule.requires_human_review
+            or rule.supplement.ais_group in (SupplementCatalogItem.AISGroup.B, SupplementCatalogItem.AISGroup.C)
+            or SupplementRecommendationService.safety_missing_fields(rule.supplement)
+        ),
+        "is_active": rule.is_active,
+        "used_in_programs": WorkoutProgramSupplement.objects.filter(
+            rule=rule
+        ).values("program_id").distinct().count(),
+    }
+
+
+def _serialize_supplement_item(item, *, include_rules=True, verified_products_only=False):
+    products = item.brand_products.select_related("brand").order_by("brand__name", "name_en")
+    if verified_products_only:
+        products = products.filter(registry_status=SupplementBrandProduct.RegistryStatus.VERIFIED)
+    payload = {
+        "id": item.pk,
+        "name": item.name,
+        "name_en": item.name_en,
+        "active_ingredient": item.active_ingredient,
+        "category": item.category,
+        "category_label": item.get_category_display(),
+        "use_family": item.use_family,
+        "use_family_label": item.get_use_family_display(),
+        "ais_group": item.ais_group,
+        "ais_group_label": item.get_ais_group_display(),
+        "form": item.form,
+        "form_label": item.get_form_display(),
+        "dietary_compatibility": item.dietary_compatibility,
+        "dietary_compatibility_label": item.get_dietary_compatibility_display(),
+        "ketogenic_compatibility": item.ketogenic_compatibility,
+        "ketogenic_compatibility_label": item.get_ketogenic_compatibility_display(),
+        "serving_description": item.serving_description,
+        "net_carbs_g_per_serving": json_value(item.net_carbs_g_per_serving),
+        "evidence_level": item.evidence_level,
+        "evidence_level_label": item.get_evidence_level_display(),
+        "evidence_summary": item.evidence_summary,
+        "evidence_sources": item.evidence_sources,
+        "safety_notes": item.safety_notes,
+        "contraindications": item.contraindications,
+        "drug_interactions": item.drug_interactions,
+        "product_verification": item.product_verification,
+        "is_active": item.is_active,
+        "is_reviewed": item.is_reviewed,
+        "reviewed_by_id": item.reviewed_by_id,
+        "reviewed_at": json_value(item.reviewed_at),
+        "used_in_programs": _supplement_usage_count(item),
+        "created_at": json_value(item.created_at),
+        "updated_at": json_value(item.updated_at),
+        "brand_products": [
+            {
+                "id": product.pk,
+                "brand": product.brand.name,
+                "name": product.name_fa or product.name_en,
+                "name_en": product.name_en,
+                "product_type": product.product_type,
+                "product_type_label": product.get_product_type_display() if product.product_type else "",
+                "registry_month": product.registry_month,
+                "registry_status": product.registry_status,
+            }
+            for product in products
+        ],
+    }
+    if include_rules:
+        payload["rules"] = [
+            _serialize_supplement_rule(rule)
+            for rule in item.recommendation_rules.all()
+        ]
+    return payload
+
+
+def _merged_model_data(instance, data, fields):
+    merged = {field: getattr(instance, field) for field in fields}
+    merged.update({key: value for key, value in data.items() if key in fields})
+    return merged
+
+
+def _save_supplement_item(request, *, instance=None):
+    data = request_data(request)
+    unknown = set(data) - set(SUPPLEMENT_ITEM_FIELDS)
+    if unknown:
+        raise ValidationError({"fields": f"Unsupported fields: {', '.join(sorted(unknown))}"})
+    form_data = _merged_model_data(instance, data, SUPPLEMENT_ITEM_FIELDS) if instance else data
+    if instance is None:
+        form_data.setdefault("ais_group", SupplementCatalogItem.AISGroup.UNCLASSIFIED)
+        form_data.setdefault("use_family", SupplementCatalogItem.UseFamily.OTHER)
+    form = SupplementCatalogItemForm(form_data, instance=instance)
+    if not form.is_valid():
+        raise ValidationError(form.errors)
+    item = form.save(commit=False)
+    if item.is_reviewed:
+        item.reviewed_by = request.user
+        item.reviewed_at = timezone.now()
+    else:
+        item.reviewed_by = None
+        item.reviewed_at = None
+    item.full_clean()
+    item.save()
+    _audit(
+        request.user,
+        "supplement.update" if instance else "supplement.create",
+        object_type="supplement",
+        object_id=item.pk,
+    )
+    return item
+
+
+def _save_supplement_rule(request, *, supplement, instance=None):
+    data = request_data(request)
+    unknown = set(data) - set(SUPPLEMENT_RULE_FIELDS)
+    if unknown:
+        raise ValidationError({"fields": f"Unsupported fields: {', '.join(sorted(unknown))}"})
+    form_data = _merged_model_data(instance, data, SUPPLEMENT_RULE_FIELDS) if instance else data
+    form = SupplementRecommendationRuleForm(form_data, instance=instance, supplement=supplement)
+    if not form.is_valid():
+        raise ValidationError(form.errors)
+    rule = form.save(commit=False)
+    rule.supplement = supplement
+    rule.full_clean()
+    rule.save()
+    _audit(
+        request.user,
+        "supplement_rule.update" if instance else "supplement_rule.create",
+        object_type="supplement_rule",
+        object_id=rule.pk,
+    )
+    return rule
+
+
+@api_endpoint
+@api_methods("GET", "POST")
+@api_auth_required
+@api_admin_permission_required("manage_exercise_library")
+def admin_supplements(request):
+    if request.method == "POST":
+        item = _save_supplement_item(request)
+        return ok({"item": _serialize_supplement_item(item)}, status=201)
+    queryset = SupplementCatalogItem.objects.prefetch_related("recommendation_rules").order_by("name", "pk")
+    query = (request.GET.get("q") or "").strip()[:120]
+    goal = (request.GET.get("goal") or "").strip()
+    status = (request.GET.get("status") or "").strip()
+    if query:
+        queryset = queryset.filter(Q(name__icontains=query) | Q(name_en__icontains=query) | Q(active_ingredient__icontains=query))
+    if goal in SupplementRecommendationRule.Goal.values:
+        queryset = queryset.filter(recommendation_rules__goal=goal).distinct()
+    if status == "active":
+        queryset = queryset.filter(is_active=True)
+    elif status == "inactive":
+        queryset = queryset.filter(is_active=False)
+    ais_group = (request.GET.get("ais_group") or "").strip()
+    use_family = (request.GET.get("use_family") or "").strip()
+    if ais_group in SupplementCatalogItem.AISGroup.values:
+        queryset = queryset.filter(ais_group=ais_group)
+    if use_family in SupplementCatalogItem.UseFamily.values:
+        queryset = queryset.filter(use_family=use_family)
+    return ok(_page(request, queryset, lambda item: _serialize_supplement_item(item)))
+
+
+@api_endpoint
+@api_methods("GET", "PATCH", "DELETE")
+@api_auth_required
+@api_admin_permission_required("manage_exercise_library")
+def admin_supplement_detail(request, supplement_id):
+    item = get_object_or_404(
+        SupplementCatalogItem.objects.prefetch_related("recommendation_rules"),
+        pk=supplement_id,
+    )
+    if request.method == "GET":
+        return ok({"item": _serialize_supplement_item(item)})
+    if request.method == "PATCH":
+        item = _save_supplement_item(request, instance=item)
+        item = SupplementCatalogItem.objects.prefetch_related("recommendation_rules").get(pk=item.pk)
+        return ok({"item": _serialize_supplement_item(item)})
+    used_in_programs = _supplement_usage_count(item)
+    item.is_active = False
+    item.recommendation_rules.update(is_active=False, is_auto_suggested=False)
+    item.save(update_fields=["is_active", "updated_at"])
+    _audit(request.user, "supplement.deactivate", object_type="supplement", object_id=item.pk)
+    return ok({
+        "deactivated": True,
+        "used_in_programs": used_in_programs,
+        "message": (
+            "The supplement was deactivated; existing program snapshots were preserved."
+            if used_in_programs
+            else "The supplement was deactivated."
+        ),
+    })
+
+
+@api_endpoint
+@api_methods("GET", "POST")
+@api_auth_required
+@api_admin_permission_required("manage_exercise_library")
+def admin_supplement_rules(request, supplement_id):
+    supplement = get_object_or_404(SupplementCatalogItem, pk=supplement_id)
+    if request.method == "POST":
+        rule = _save_supplement_rule(request, supplement=supplement)
+        return ok({"rule": _serialize_supplement_rule(rule)}, status=201)
+    rules = supplement.recommendation_rules.order_by("goal", "pk")
+    return ok({
+        "supplement": _serialize_supplement_item(supplement, include_rules=False),
+        "items": [_serialize_supplement_rule(rule) for rule in rules],
+    })
+
+
+@api_endpoint
+@api_methods("GET", "PATCH", "DELETE")
+@api_auth_required
+@api_admin_permission_required("manage_exercise_library")
+def admin_supplement_rule_detail(request, supplement_id, rule_id):
+    supplement = get_object_or_404(SupplementCatalogItem, pk=supplement_id)
+    rule = get_object_or_404(SupplementRecommendationRule, pk=rule_id, supplement=supplement)
+    if request.method == "GET":
+        return ok({"rule": _serialize_supplement_rule(rule)})
+    if request.method == "PATCH":
+        rule = _save_supplement_rule(request, supplement=supplement, instance=rule)
+        return ok({"rule": _serialize_supplement_rule(rule)})
+    used_in_programs = WorkoutProgramSupplement.objects.filter(
+        rule=rule
+    ).values("program_id").distinct().count()
+    rule.is_active = False
+    rule.is_auto_suggested = False
+    rule.save(update_fields=["is_active", "is_auto_suggested", "updated_at"])
+    _audit(request.user, "supplement_rule.deactivate", object_type="supplement_rule", object_id=rule.pk)
+    return ok({
+        "deactivated": True,
+        "used_in_programs": used_in_programs,
+        "message": "The rule was deactivated; existing program snapshots were preserved.",
+    })
+
+
+@api_endpoint
+@api_methods("GET")
+@api_auth_required
+@api_coach_capability_required("coach_use_automatic_programming")
+@api_coach_required
+def coach_supplements(request):
+    rules = SupplementRecommendationRule.objects.filter(
+        is_active=True,
+        supplement__is_active=True,
+        supplement__is_reviewed=True,
+        supplement__ais_group__in=(
+            SupplementCatalogItem.AISGroup.A,
+            SupplementCatalogItem.AISGroup.B,
+            SupplementCatalogItem.AISGroup.C,
+        ),
+    ).select_related("supplement").order_by("supplement__name", "goal", "pk")
+    goal = (request.GET.get("goal") or "").strip()
+    if goal in SupplementRecommendationRule.Goal.values:
+        rules = rules.filter(goal=goal)
+    return ok({
+        "items": [
+            {
+                **_serialize_supplement_rule(rule),
+                "supplement": _serialize_supplement_item(
+                    rule.supplement, include_rules=False, verified_products_only=True
+                ),
+            }
+            for rule in rules
+        ]
+    })
+
+
+NUTRITION_FOOD_FIELDS = (
+    "name", "name_en", "category", "serving_description", "serving_grams", "note", "evidence_sources",
+    "calories_kcal", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_alcohols_g", "micronutrients",
+    "meal_slots", "dietary_patterns", "goal_tags", "somatotype_tags",
+    "exclusion_tags", "cuisine_tags",
+    "endomorphy_multiplier", "mesomorphy_multiplier", "ectomorphy_multiplier",
+    "is_active", "is_reviewed",
+)
+
+
+def _serialize_nutrition_food(item):
+    return {
+        "id": item.pk,
+        "name": item.name,
+        "name_en": item.name_en,
+        "category": item.category,
+        "category_label": item.get_category_display(),
+        "serving_description": item.serving_description,
+        "serving_grams": json_value(item.serving_grams),
+        "note": item.note,
+        "evidence_sources": item.evidence_sources,
+        "calories_kcal": json_value(item.calories_kcal),
+        "protein_g": json_value(item.protein_g),
+        "carbs_g": json_value(item.carbs_g),
+        "fat_g": json_value(item.fat_g),
+        "fiber_g": json_value(item.fiber_g),
+        "sugar_alcohols_g": json_value(item.sugar_alcohols_g),
+        "net_carbs_g": json_value(item.net_carbs_g),
+        "micronutrients": item.micronutrients or {},
+        "meal_slots": item.meal_slots or [],
+        "dietary_patterns": item.dietary_patterns or [],
+        "goal_tags": item.goal_tags or [],
+        "somatotype_tags": item.somatotype_tags or [],
+        "exclusion_tags": item.exclusion_tags or [],
+        "cuisine_tags": item.cuisine_tags or [],
+        "endomorphy_multiplier": json_value(item.endomorphy_multiplier),
+        "mesomorphy_multiplier": json_value(item.mesomorphy_multiplier),
+        "ectomorphy_multiplier": json_value(item.ectomorphy_multiplier),
+        "source": item.source,
+        "is_active": item.is_active,
+        "is_reviewed": item.is_reviewed,
+        "reviewed_at": json_value(item.reviewed_at),
+        "created_at": json_value(item.created_at),
+        "updated_at": json_value(item.updated_at),
+    }
+
+
+def _save_nutrition_food(request, *, instance=None):
+    data = request_data(request)
+    if isinstance(data.get("micronutrients"), dict):
+        data["micronutrients"] = json.dumps(data["micronutrients"], ensure_ascii=False)
+    unknown = set(data) - set(NUTRITION_FOOD_FIELDS)
+    if unknown:
+        raise ValidationError({"fields": f"Unsupported fields: {', '.join(sorted(unknown))}"})
+    form_data = _merged_model_data(instance, data, NUTRITION_FOOD_FIELDS) if instance else data
+    form = NutritionFoodItemForm(form_data, instance=instance)
+    if not form.is_valid():
+        raise ValidationError(form.errors)
+    item = form.save(commit=False)
+    if item.is_reviewed:
+        if not item.evidence_sources.strip():
+            raise ValidationError({"evidence_sources": "A reviewed food requires its data source."})
+        item.reviewed_by = request.user
+        item.reviewed_at = timezone.now()
+    else:
+        item.reviewed_by = None
+        item.reviewed_at = None
+    if item.created_by_id is None:
+        item.created_by = request.user
+    item.full_clean()
+    item.save()
+    _audit(
+        request.user,
+        "nutrition_food.update" if instance else "nutrition_food.create",
+        object_type="nutrition_food",
+        object_id=item.pk,
+    )
+    return item
+
+
+@api_endpoint
+@api_methods("GET", "POST")
+@api_auth_required
+@api_admin_permission_required("manage_exercise_library")
+def admin_nutrition_foods(request):
+    if request.method == "POST":
+        item = _save_nutrition_food(request)
+        return ok({"item": _serialize_nutrition_food(item)}, status=201)
+    queryset = NutritionFoodItem.objects.order_by("name", "pk")
+    query = (request.GET.get("q") or "").strip()[:120]
+    status = (request.GET.get("status") or "").strip()
+    if query:
+        queryset = queryset.filter(Q(name__icontains=query) | Q(name_en__icontains=query))
+    if status == "active":
+        queryset = queryset.filter(is_active=True)
+    elif status == "inactive":
+        queryset = queryset.filter(is_active=False)
+    elif status == "unreviewed":
+        queryset = queryset.filter(is_reviewed=False)
+    return ok(_page(request, queryset, _serialize_nutrition_food))
+
+
+@api_endpoint
+@api_methods("GET", "PATCH", "DELETE")
+@api_auth_required
+@api_admin_permission_required("manage_exercise_library")
+def admin_nutrition_food_detail(request, food_id):
+    item = get_object_or_404(NutritionFoodItem, pk=food_id)
+    if request.method == "GET":
+        return ok({"item": _serialize_nutrition_food(item)})
+    if request.method == "PATCH":
+        item = _save_nutrition_food(request, instance=item)
+        return ok({"item": _serialize_nutrition_food(item)})
+    item.is_active = False
+    item.save(update_fields=["is_active", "updated_at"])
+    _audit(request.user, "nutrition_food.deactivate", object_type="nutrition_food", object_id=item.pk)
+    return ok({"deactivated": True, "message": "The food item was deactivated; saved plans were preserved."})
+
+
+@api_endpoint
+@api_methods("GET")
+@api_auth_required
+@api_coach_capability_required("coach_view_health_records")
+@api_coach_required
+def coach_nutrition_foods(request):
+    queryset = NutritionFoodItem.objects.filter(is_active=True).order_by("name", "pk")
+    query = (request.GET.get("q") or "").strip()[:120]
+    if query:
+        queryset = queryset.filter(Q(name__icontains=query) | Q(name_en__icontains=query))
+    return ok({"items": [_serialize_nutrition_food(item) for item in queryset[:500]]})
+
+
+def _serialize_nutrition_plan(plan, *, include_internal):
+    if plan is None:
+        return None
+    payload = {
+        "id": plan.pk,
+        "title": plan.title,
+        "status": plan.status,
+        "ketogenic_protocol": plan.ketogenic_protocol,
+        "ketogenic_protocol_label": plan.get_ketogenic_protocol_display(),
+        "fasting_protocol": plan.fasting_protocol,
+        "fasting_protocol_label": plan.get_fasting_protocol_display(),
+        "eating_window_start": plan.eating_window_start.strftime("%H:%M") if plan.eating_window_start else None,
+        "eating_window_end": plan.eating_window_end.strftime("%H:%M") if plan.eating_window_end else None,
+        "workout_time": plan.workout_time.strftime("%H:%M") if plan.workout_time else None,
+        "athlete_note": plan.athlete_note,
+        "valid_from": json_value(plan.valid_from),
+        "valid_to": json_value(plan.valid_to),
+        "published_at": json_value(plan.published_at),
+        "created_at": json_value(plan.created_at),
+        "updated_at": json_value(plan.updated_at),
+        "totals": {
+            "calories_kcal": json_value(plan.total_calories_kcal),
+            "protein_g": json_value(plan.total_protein_g),
+            "carbs_g": json_value(plan.total_carbs_g),
+            "fat_g": json_value(plan.total_fat_g),
+            "fiber_g": json_value(plan.total_fiber_g),
+            "net_carbs_g": json_value(plan.total_net_carbs_g),
+        },
+        "items": [
+            {
+                "id": item.pk,
+                "food_id": item.food_id,
+                "name": item.name_snapshot,
+                "amount": item.amount_text,
+                "meal": item.meal,
+                "meal_time": item.meal_time.strftime("%H:%M") if item.meal_time else None,
+                "calories_kcal": json_value(item.calories_kcal),
+                "protein_g": json_value(item.protein_g),
+                "carbs_g": json_value(item.carbs_g),
+                "fat_g": json_value(item.fat_g),
+                "fiber_g": json_value(item.fiber_g),
+                "sugar_alcohols_g": json_value(item.sugar_alcohols_g),
+                "net_carbs_g": (
+                    json_value(item.carbs_g - item.fiber_g - item.sugar_alcohols_g)
+                    if item.fiber_g is not None and item.sugar_alcohols_g is not None
+                    else None
+                ),
+                "note": item.note,
+            }
+            for item in plan.items.all()
+        ],
+    }
+    if include_internal:
+        payload["internal_note"] = plan.internal_note
+    return payload
+
+
+def _plan_bundle(user, *, include_internal):
+    fasting_preference = NutritionPreferenceProfile.objects.filter(user=user).first()
+    draft = (
+        NutritionRecommendationPlan.objects.filter(
+            user=user, status=NutritionRecommendationPlan.Status.DRAFT
+        )
+        .prefetch_related("items")
+        .order_by("-updated_at", "-pk")
+        .first()
+    )
+    published = (
+        NutritionRecommendationPlan.objects.filter(
+            user=user, status=NutritionRecommendationPlan.Status.PUBLISHED
+        )
+        .prefetch_related("items")
+        .order_by("-published_at", "-pk")
+        .first()
+    )
+    return {
+        "draft": _serialize_nutrition_plan(draft, include_internal=include_internal),
+        "published": _serialize_nutrition_plan(published, include_internal=include_internal),
+        "athlete_fasting_preference": (
+            {
+                "protocol": fasting_preference.fasting_protocol,
+                "protocol_label": fasting_preference.get_fasting_protocol_display(),
+                "preferred_window_start": (
+                    fasting_preference.preferred_eating_window_start.strftime("%H:%M")
+                    if fasting_preference.preferred_eating_window_start else None
+                ),
+                "preferred_window_end": (
+                    fasting_preference.preferred_eating_window_end.strftime("%H:%M")
+                    if fasting_preference.preferred_eating_window_end else None
+                ),
+            }
+            if fasting_preference and fasting_preference.fasting_protocol else None
+        ),
+    }
+
+
+def _save_plan_from_request(request, user, *, instance=None):
+    data = request_data(request)
+    allowed = {
+        "title", "athlete_note", "internal_note", "valid_from", "valid_to",
+        "ketogenic_protocol", "fasting_protocol", "eating_window_start", "eating_window_end", "workout_time", "items",
+    }
+    unknown = set(data) - allowed
+    if unknown:
+        raise ValidationError({"fields": f"Unsupported fields: {', '.join(sorted(unknown))}"})
+    return NutritionPlanService.save_plan(user=user, data=data, instance=instance, actor=request.user)
+
+
+@api_endpoint
+@api_methods("GET", "PATCH")
+@api_auth_required
+@api_admin_permission_required("manage_health_records")
+def admin_user_nutrition_plan(request, user_id):
+    user = get_object_or_404(User, pk=user_id)
+    if request.method == "PATCH":
+        draft = NutritionRecommendationPlan.objects.filter(
+            user=user, status=NutritionRecommendationPlan.Status.DRAFT
+        ).order_by("-updated_at").first()
+        _save_plan_from_request(request, user, instance=draft)
+    _audit(request.user, "nutrition_plan.read", object_type="user", object_id=user.pk)
+    return ok(_plan_bundle(user, include_internal=True))
+
+
+@api_endpoint
+@api_methods("POST")
+@api_auth_required
+@api_admin_permission_required("manage_health_records")
+def admin_user_nutrition_plan_publish(request, user_id):
+    user = get_object_or_404(User, pk=user_id)
+    draft = NutritionRecommendationPlan.objects.filter(
+        user=user, status=NutritionRecommendationPlan.Status.DRAFT
+    ).order_by("-updated_at").first()
+    if draft is None:
+        return error("no_draft", "No draft nutrition plan exists.", status=409)
+    plan = NutritionPlanService.publish(plan=draft, actor=request.user)
+    _audit(request.user, "nutrition_plan.publish", object_type="user", object_id=user.pk)
+    return ok(_serialize_nutrition_plan(plan, include_internal=True))
+
+
+@api_endpoint
+@api_methods("POST")
+@api_auth_required
+@api_admin_permission_required("manage_health_records")
+def admin_user_nutrition_plan_archive(request, user_id):
+    user = get_object_or_404(User, pk=user_id)
+    published = NutritionRecommendationPlan.objects.filter(
+        user=user, status=NutritionRecommendationPlan.Status.PUBLISHED
+    ).order_by("-published_at").first()
+    if published is None:
+        return error("no_published_plan", "No published nutrition plan exists.", status=409)
+    plan = NutritionPlanService.archive(plan=published)
+    _audit(request.user, "nutrition_plan.archive", object_type="user", object_id=user.pk)
+    return ok(_serialize_nutrition_plan(plan, include_internal=True))
+
+
+@api_endpoint
+@api_methods("GET", "PATCH")
+@api_auth_required
+@api_coach_capability_required("coach_view_health_records")
+@api_coach_required
+def coach_athlete_nutrition_plan(request, athlete_id):
+    athlete = _coach_athlete(request, athlete_id)
+    if request.method == "PATCH":
+        draft = NutritionRecommendationPlan.objects.filter(
+            user=athlete, status=NutritionRecommendationPlan.Status.DRAFT
+        ).order_by("-updated_at").first()
+        _save_plan_from_request(request, athlete, instance=draft)
+    _audit(request.user, "athlete.nutrition_plan.read", object_type="user", object_id=athlete.pk)
+    return ok(_plan_bundle(athlete, include_internal=True))
+
+
+@api_endpoint
+@api_methods("POST")
+@api_auth_required
+@api_coach_capability_required("coach_view_health_records")
+@api_coach_required
+def coach_athlete_nutrition_plan_publish(request, athlete_id):
+    athlete = _coach_athlete(request, athlete_id)
+    draft = NutritionRecommendationPlan.objects.filter(
+        user=athlete, status=NutritionRecommendationPlan.Status.DRAFT
+    ).order_by("-updated_at").first()
+    if draft is None:
+        return error("no_draft", "No draft nutrition plan exists.", status=409)
+    plan = NutritionPlanService.publish(plan=draft, actor=request.user)
+    _audit(request.user, "athlete.nutrition_plan.publish", object_type="user", object_id=athlete.pk)
+    return ok(_serialize_nutrition_plan(plan, include_internal=True))
+
+
+@api_endpoint
+@api_methods("POST")
+@api_auth_required
+@api_coach_capability_required("coach_view_health_records")
+@api_coach_required
+def coach_athlete_nutrition_plan_archive(request, athlete_id):
+    athlete = _coach_athlete(request, athlete_id)
+    published = NutritionRecommendationPlan.objects.filter(
+        user=athlete, status=NutritionRecommendationPlan.Status.PUBLISHED
+    ).order_by("-published_at").first()
+    if published is None:
+        return error("no_published_plan", "No published nutrition plan exists.", status=409)
+    plan = NutritionPlanService.archive(plan=published)
+    _audit(request.user, "athlete.nutrition_plan.archive", object_type="user", object_id=athlete.pk)
+    return ok(_serialize_nutrition_plan(plan, include_internal=True))
 
 
 @api_endpoint
@@ -441,6 +1144,7 @@ def admin_automatic_program(request):
         "muscle_counts_json", "session_muscle_targets_json", "seed", "is_published", "requires_payment", "price",
         "athlete_goal", "template",
         "priority_enabled", "priority_body_part", "priority_sessions", "priority_movements",
+        "supplements",
     }
     unknown = set(raw) - allowed
     if unknown:
@@ -537,10 +1241,23 @@ def admin_automatic_program(request):
         seed=values.get("seed"),
         template=template,
     )
+    supplement_result = SupplementRecommendationService.suggestions_for_athlete(
+        athlete=values["user"],
+        goals=(training_goal, values.get("goal")),
+    )
+    preview["supplement_suggestions"] = supplement_result["items"]
+    preview["supplement_warnings"] = supplement_result["warnings"]
+    preview.setdefault("metadata", {}).setdefault(
+        "somatotype",
+        program_somatotype_metadata(values["user"]),
+    )
     if action == "preview":
         return ok({"preview": preview})
 
     target = values["user"]
+    supplements_payload = raw.get("supplements")
+    if supplements_payload is not None and not isinstance(supplements_payload, list):
+        raise ValidationError({"supplements": "supplements must be an array."})
     program_form = WorkoutProgramForm(data={
         "title": f"برنامه خودکار - {target.display_name or target.fullname}"[:150],
         "program_type": values.get("program_type") or "normal",
@@ -564,6 +1281,7 @@ def admin_automatic_program(request):
             prescribed_by=actor,
             days_payload=preview["days"],
             correctives_payload=preview["correctives"],
+            supplements_payload=supplements_payload,
             generation_metadata=metadata,
         )
         TrainingRecommendationReviewService.mark_applied(
@@ -583,6 +1301,8 @@ def admin_automatic_program(request):
             "is_published": program.is_published,
             "revision": program.revision,
             "algorithm_version": program.algorithm_version,
+            "age_group": metadata.get("age_group", "general"),
+            "supplements": SupplementRecommendationService.serialize_program_items(program),
         },
         "warnings": preview.get("warnings", []),
         "metadata": preview.get("metadata", {}),
@@ -874,7 +1594,78 @@ def coach_athlete_programs(request, athlete_id):
         from api.v1.common import _serialize_program
         return ok({"items": [_serialize_program(request, program) for program in programs]})
     program = _create_program(request, athlete, coach_mode=True)
-    return ok({"program": {"id": program.pk, "title": program.title, "is_published": program.is_published}}, status=201)
+    return ok({
+        "program": {
+            "id": program.pk,
+            "title": program.title,
+            "is_published": program.is_published,
+            "supplements": SupplementRecommendationService.serialize_program_items(program),
+        }
+    }, status=201)
+
+
+def _program_supplement_patch(request, program):
+    data = request_data(request)
+    if not isinstance(data, dict):
+        raise ValidationError({"body": "Expected a JSON object."})
+    unknown = set(data) - {"supplements"}
+    if unknown:
+        raise ValidationError({"fields": f"Unsupported fields: {', '.join(sorted(unknown))}"})
+    if "supplements" not in data:
+        return program
+    payload = data["supplements"]
+    if not isinstance(payload, list):
+        raise ValidationError({"supplements": "supplements must be an array."})
+    with transaction.atomic():
+        SupplementRecommendationService.save_program_supplements(
+            program=program,
+            payload=payload,
+            athlete=program.user,
+            actor=request.user,
+        )
+        program.revision = (program.revision or 1) + 1
+        program.save(update_fields=["revision"])
+    _audit(request.user, "workout_program.supplements.update", object_type="workout_program", object_id=program.pk)
+    return program
+
+
+@api_endpoint
+@api_methods("GET", "PATCH")
+@api_auth_required
+@api_admin_permission_required("manage_training_programs")
+def admin_user_program_detail(request, user_id, program_id):
+    from api.v1.common import _serialize_program
+
+    program = get_object_or_404(
+        gym_program_service.get_program_queryset(),
+        pk=program_id,
+        user_id=user_id,
+    )
+    if request.method == "PATCH":
+        program = _program_supplement_patch(request, program)
+        program = gym_program_service.get_program_queryset().get(pk=program.pk)
+    return ok({"program": _serialize_program(request, program)})
+
+
+@api_endpoint
+@api_methods("GET", "PATCH")
+@api_auth_required
+@api_coach_capability_required("coach_manage_programs")
+@api_coach_required
+def coach_athlete_program_detail(request, athlete_id, program_id):
+    from api.v1.common import _serialize_program
+
+    athlete = _coach_athlete(request, athlete_id)
+    program = get_object_or_404(
+        gym_program_service.get_program_queryset(),
+        pk=program_id,
+        user=athlete,
+        prescribed_by=request.user,
+    )
+    if request.method == "PATCH":
+        program = _program_supplement_patch(request, program)
+        program = gym_program_service.get_program_queryset().get(pk=program.pk)
+    return ok({"program": _serialize_program(request, program)})
 
 
 @api_endpoint
@@ -985,7 +1776,12 @@ def coach_athlete_measurements(request, athlete_id, kind):
 
     if kind == "circumference":
         instance = admin_portal_service.get_or_create_circumference(athlete)
-        form = AdminCircumferenceForm(data, instance=instance)
+        form = AdminCircumferenceForm(
+            data,
+            instance=instance,
+            require_weight_measurement_method=False,
+            system_managed_metadata=False,
+        )
         if not form.is_valid():
             raise ValidationError(form.errors)
         from account.models import MeasurementSource
@@ -996,7 +1792,7 @@ def coach_athlete_measurements(request, athlete_id, kind):
         action = "measurement.circumference.create"
     elif kind == "caliper":
         instance = admin_portal_service.get_or_create_caliper(athlete)
-        form = AdminCaliperForm(data, instance=instance)
+        form = AdminCaliperForm(data, instance=instance, system_managed_metadata=False)
         if not form.is_valid():
             raise ValidationError(form.errors)
         from account.models import MeasurementSource
@@ -1005,6 +1801,33 @@ def coach_athlete_measurements(request, athlete_id, kind):
             user=athlete, form=form, actor=request.user, source=MeasurementSource.COACH
         )
         action = "measurement.caliper.create"
+    elif kind == "somatotype":
+        if not isinstance(payload, dict):
+            raise ValidationError({"body": "Expected a JSON object."})
+        allowed = (set(SomatotypeAssessmentForm.Meta.fields) - {"measurement_source"}) | {"units"}
+        unsupported = set(payload) - allowed
+        if unsupported:
+            raise ValidationError({"fields": "Unsupported fields: " + ", ".join(sorted(unsupported))})
+        data = dict(payload)
+        units = data.pop("units", {})
+        try:
+            normalized, stored_units = convert_measurements_to_metric(data, units)
+        except ValueError as exc:
+            raise ValidationError({"units": str(exc)}) from exc
+        data = normalized
+        data["measurement_source"] = "coach"
+        data.setdefault("protocol_version", FORMULA_VERSION)
+        data.setdefault("measured_on", timezone.localdate().isoformat())
+        form = SomatotypeAssessmentForm(data)
+        if not form.is_valid():
+            raise ValidationError(form.errors)
+        record = form.save(commit=False)
+        record.user = athlete
+        record.recorded_by = request.user
+        record.measurement_source = "coach"
+        record.input_units = stored_units
+        record.save()
+        action = "measurement.somatotype.create"
     elif kind == "health":
         if "recorded_at" not in data:
             # The health form stores a Gregorian date; translate the Jalali
@@ -1048,6 +1871,11 @@ def coach_athlete_measurements(request, athlete_id, kind):
                 "trial_number": record.trial_number,
             }
         )
+        if kind == "circumference":
+            measurement["weight_measurement_method"] = record.weight_measurement_method
+    elif kind == "somatotype":
+        measurement = serialize_assessment(record)
+        measurement["kind"] = kind
     return ok({"measurement": measurement}, status=201)
 
 
@@ -1073,7 +1901,14 @@ def admin_user_programs(request, user_id):
         from api.v1.common import _serialize_program
         return ok({"items": [_serialize_program(request, program) for program in programs]})
     program = _create_program(request, user)
-    return ok({"program": {"id": program.pk, "title": program.title, "is_published": program.is_published}}, status=201)
+    return ok({
+        "program": {
+            "id": program.pk,
+            "title": program.title,
+            "is_published": program.is_published,
+            "supplements": SupplementRecommendationService.serialize_program_items(program),
+        }
+    }, status=201)
 
 
 @api_endpoint

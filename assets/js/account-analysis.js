@@ -167,6 +167,7 @@
 
     var measureChart = null;
     var metricChart = null;
+    var radarChart = null;
 
     function renderAll() {
         var colors = themeColors();
@@ -206,6 +207,53 @@
             }
             charts.push(buildGoalChart(canvas, payload, colors));
         });
+
+        renderSomatotypeRadar(colors);
+    }
+
+    function renderSomatotypeRadar(colors) {
+        var canvas = document.querySelector("[data-somatotype-radar]");
+        var payload = readJSON("somatotype-radar-data");
+        if (!canvas || !payload) {
+            return;
+        }
+        if (radarChart) {
+            radarChart.destroy();
+            radarChart = null;
+        }
+        var dark = isDark();
+        radarChart = new Chart(canvas, {
+            type: "radar",
+            data: {
+                labels: payload.labels,
+                datasets: [{
+                    label: "",
+                    data: payload.values,
+                    borderColor: dark ? "#5be3c0" : "#0ea5a4",
+                    backgroundColor: dark ? "rgba(91,227,192,0.18)" : "rgba(14,165,164,0.16)",
+                    pointBackgroundColor: dark ? "#7aa2ff" : "#3454d1",
+                    pointBorderColor: "transparent",
+                    borderWidth: 2,
+                }],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: { duration: 500 },
+                plugins: { legend: { display: false } },
+                scales: {
+                    r: {
+                        min: 0,
+                        max: 7,
+                        ticks: { stepSize: 1, backdropColor: "transparent", color: colors.ticks, font: { size: 9 } },
+                        grid: { color: colors.grid },
+                        angleLines: { color: colors.grid },
+                        pointLabels: { color: colors.ticks, font: { size: 11 } },
+                    },
+                },
+            },
+        });
+        charts.push(radarChart);
     }
 
     function renderMetricChart(colors) {

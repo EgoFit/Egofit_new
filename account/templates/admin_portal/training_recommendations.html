@@ -10,7 +10,7 @@
         <div>
             <p class="automatic-section-eyebrow">{% trans 'مبتنی بر نتیجهٔ تمرین' %}</p>
             <h1 class="admin-screen__title">{% trans 'صف بازبینی پیشرفت تمرین' %}</h1>
-            <p class="admin-training-queue__intro">{% trans 'هر ردیف در صف انتظار، تازه‌ترین پیشنهاد همان ورزشکار و حرکت است. پیشنهادهای قدیمی‌تر پس از تصمیم به سوابق پیوند می‌خورند.' %}</p>
+            <p class="admin-training-queue__intro">{% trans 'پیشنهادهای انتظار بر اساس جلسه گروه‌بندی شده‌اند؛ نتیجه و بار هر حرکت را یک‌جا بررسی کنید و همهٔ تصمیم‌ها را با یک ذخیره ثبت کنید.' %}</p>
         </div>
     </header>
 
@@ -39,28 +39,32 @@
             {% if recommendation_rows %}
                 <div class="admin-training-queue__table-wrap">
                     <table class="admin-training-queue__table">
-                        <thead>
-                            <tr>
-                                <th>{% trans 'ورزشکار' %}</th>
-                                <th>{% trans 'حرکت' %}</th>
-                                <th>{% trans 'بار پیشنهادی' %}</th>
-                                <th>{% trans 'تاریخ' %}</th>
-                                <th>{% trans 'وضعیت' %}</th>
-                            </tr>
-                        </thead>
+                        {% if recommendation_tab == 'pending' %}
+                            <thead><tr><th>{% trans 'ورزشکار' %}</th><th>{% trans 'جلسه' %}</th><th>{% trans 'حرکت‌ها' %}</th><th>{% trans 'وضعیت' %}</th></tr></thead>
+                        {% else %}
+                            <thead><tr><th>{% trans 'ورزشکار' %}</th><th>{% trans 'حرکت' %}</th><th>{% trans 'بار پیشنهادی' %}</th><th>{% trans 'تاریخ' %}</th><th>{% trans 'وضعیت' %}</th></tr></thead>
+                        {% endif %}
                         <tbody>
-                            {% for recommendation in recommendation_rows %}
-                                <tr class="{% if selected_recommendation.pk == recommendation.pk %}is-selected{% endif %}">
-                                    <td><a href="{{ recommendation.queue_select_url }}">{{ recommendation.user.fullname|default:recommendation.user.phone }}</a></td>
-                                    <td>
-                                        <a href="{{ recommendation.queue_select_url }}">{{ recommendation.movement_name }}</a>
-                                        {% if recommendation.group_pending_count > 1 %}<small>{{ recommendation.group_pending_count }} {% trans 'پیشنهاد در این گروه' %}</small>{% endif %}
-                                    </td>
-                                    <td dir="ltr">{% if recommendation.suggested_load_kg != None %}{{ recommendation.suggested_load_kg }} kg{% else %}—{% endif %}</td>
-                                    <td>{{ recommendation.created_at|date:'Y/m/d' }}</td>
-                                    <td><span class="admin-training-queue__status admin-training-queue__status--{{ recommendation.status }}">{{ recommendation.get_status_display }}</span></td>
-                                </tr>
-                            {% endfor %}
+                            {% if recommendation_tab == 'pending' %}
+                                {% for session in recommendation_rows %}
+                                    <tr class="{% if selected_recommendation.source_session_id == session.source_session_id %}is-selected{% endif %}">
+                                        <td><a href="{{ session.queue_select_url }}">{{ session.user_name|default:session.user_phone }}</a></td>
+                                        <td><a href="{{ session.queue_select_url }}">{{ session.program_day_name|default:session.program_title|default:'—' }}</a><small>{{ session.session_started_at|date:'Y/m/d H:i' }}</small></td>
+                                        <td><a href="{{ session.queue_select_url }}">{{ session.pending_count }} {% trans 'حرکت' %}</a></td>
+                                        <td><span class="admin-training-queue__status admin-training-queue__status--pending">{% trans 'در انتظار بازبینی' %}</span></td>
+                                    </tr>
+                                {% endfor %}
+                            {% else %}
+                                {% for recommendation in recommendation_rows %}
+                                    <tr class="{% if selected_recommendation.pk == recommendation.pk %}is-selected{% endif %}">
+                                        <td><a href="{{ recommendation.queue_select_url }}">{{ recommendation.user.fullname|default:recommendation.user.phone }}</a></td>
+                                        <td><a href="{{ recommendation.queue_select_url }}">{{ recommendation.movement_name }}</a>{% if recommendation.group_pending_count > 1 %}<small>{{ recommendation.group_pending_count }} {% trans 'پیشنهاد در این گروه' %}</small>{% endif %}</td>
+                                        <td dir="ltr">{% if recommendation.suggested_load_kg != None %}{{ recommendation.suggested_load_kg }} kg{% else %}—{% endif %}</td>
+                                        <td>{{ recommendation.created_at|date:'Y/m/d' }}</td>
+                                        <td><span class="admin-training-queue__status admin-training-queue__status--{{ recommendation.status }}">{{ recommendation.get_status_display }}</span></td>
+                                    </tr>
+                                {% endfor %}
+                            {% endif %}
                         </tbody>
                     </table>
                 </div>
@@ -81,95 +85,108 @@
 
         <aside class="admin-training-queue__detail-panel" aria-label="{% trans 'جزئیات و شواهد' %}">
             {% if selected_recommendation %}
-                <header class="admin-training-queue__detail-head">
-                    <div>
-                        <p class="automatic-section-eyebrow">{{ selected_recommendation.user.fullname|default:selected_recommendation.user.phone }}</p>
-                        <h2>{{ selected_recommendation.movement_name }}</h2>
-                        <span>{{ selected_recommendation.get_recommendation_type_display }} · {% trans 'اطمینان' %}: {{ selected_recommendation.get_confidence_display }}</span>
-                    </div>
-                    <a class="admin-secondary-btn" href="{% url 'register:admin_user_hub' selected_recommendation.user_id %}">{% trans 'پروفایل' %}</a>
-                </header>
-
-                <div class="admin-training-queue__metrics">
-                    <span>{% trans 'بار مبنا' %}<strong>{% if selected_recommendation.baseline_load_kg != None %}{{ selected_recommendation.baseline_load_kg }} kg{% else %}—{% endif %}</strong></span>
-                    <span>{% trans 'بار پیشنهادی' %}<strong>{% if selected_recommendation.suggested_load_kg != None %}{{ selected_recommendation.suggested_load_kg }} kg{% else %}—{% endif %}</strong></span>
-                    <span>{% trans 'تعداد مواجهه' %}<strong>{{ selected_recommendation.evidence.exposure_count|default:'—' }}</strong></span>
-                    <span>{% trans 'نسخه الگوریتم' %}<strong><code>{{ selected_recommendation.algorithm_version }}</code></strong></span>
-                </div>
-                <p class="admin-training-queue__rationale">{{ selected_recommendation.rationale }}</p>
-                {% if selected_recommendation.evidence.needs_substitution %}
-                    <p class="admin-training-queue__warning">{% trans 'هشدار: این حرکت برای ورزشکار مناسب نیست و باید با حرکت دیگری جایگزین شود.' %}</p>
-                {% endif %}
-                {% if selected_recommendation.evidence.e1rm_estimates %}
-                    <p class="admin-training-queue__rationale">{% trans 'برآورد e1RM در سه جلسه، از قدیمی به جدید:' %} {% for estimate in selected_recommendation.evidence.e1rm_estimates %}<strong>{{ estimate }} kg</strong>{% if not forloop.last %} ← {% endif %}{% endfor %}</p>
-                {% endif %}
-                {% if selected_recommendation.evidence.progression_strategy == 'add_reps_before_load' and selected_recommendation.evidence.next_rep_target %}
-                    <p class="admin-training-queue__rationale">{% trans 'هدف تکرار در صورت تأیید:' %} <strong>{{ selected_recommendation.evidence.next_rep_target }}</strong> · {% trans 'بار فعلی حفظ می‌شود.' %}</p>
-                {% endif %}
-
-                <section class="admin-training-queue__evidence">
-                    <h3>{% trans 'سابقهٔ ست‌ها و آمادگی' %}</h3>
-                    {% if selected_set_results %}
-                        <div class="admin-training-queue__table-wrap">
-                            <table class="admin-training-queue__sets">
-                                <thead><tr><th>{% trans 'جلسه' %}</th><th>{% trans 'ست' %}</th><th>{% trans 'بار برنامه/انجام' %}</th><th>{% trans 'وزن بدن زمان ثبت' %}</th><th>{% trans 'تکرار' %}</th><th>RPE / RIR</th></tr></thead>
-                                <tbody>
-                                    {% for result in selected_set_results %}
-                                        <tr>
-                                            <td>{{ result.session.started_at|date:'Y/m/d' }}</td>
-                                            <td>{{ result.set_number }}</td>
-                                            <td dir="ltr">{{ result.planned_load_kg|default_if_none:'—' }} / {{ result.actual_load_kg|default_if_none:'—' }} kg</td>
-                                            <td dir="ltr">{{ result.body_weight_kg|default_if_none:'—' }} kg</td>
-                                            <td>{{ result.actual_reps|default_if_none:'—' }}{% if result.planned_reps %} / {{ result.planned_reps }}{% endif %}</td>
-                                            <td>{{ result.rpe|default_if_none:'—' }} / {{ result.rir|default_if_none:'—' }}</td>
-                                        </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
-                        </div>
-                    {% else %}
-                        <p>{% trans 'دادهٔ ست جزئی برای این پیشنهاد ثبت نشده است؛ خلاصهٔ شواهد زیر در دسترس است.' %}</p>
-                    {% endif %}
-                    {% for item in selected_recommendation_group %}
-                        {% if item.evidence.outcomes %}
-                            <details class="admin-training-queue__outcome-group" {% if forloop.first %}open{% endif %}>
-                                <summary>{{ item.created_at|date:'Y/m/d H:i' }} · {{ item.get_status_display }} · {{ item.evidence.exposure_count|default:'—' }} {% trans 'مواجهه' %}</summary>
-                                <ul>
-                                    {% for outcome in item.evidence.outcomes %}
-                                        <li>{% trans 'جلسه' %} {{ outcome.session_id }}: {{ outcome.average_reps|default_if_none:'—' }} {% trans 'تکرار میانگین' %} · RPE {{ outcome.average_rpe|default_if_none:'—' }} · RIR {{ outcome.average_rir|default_if_none:'—' }}</li>
-                                    {% endfor %}
-                                </ul>
-                            </details>
-                        {% endif %}
-                    {% endfor %}
-                </section>
-
                 {% if selected_is_pending %}
-                    <form method="post" action="{% url 'register:training_recommendation_queue_review' selected_recommendation.pk %}" class="admin-training-queue__review-form">
+                    <header class="admin-training-queue__detail-head">
+                        <div>
+                            <p class="automatic-section-eyebrow">{{ selected_recommendation.user.fullname|default:selected_recommendation.user.phone }}</p>
+                            <h2>{% if selected_recommendation.source_session.program_day %}{{ selected_recommendation.source_session.program_day.name }}{% elif selected_recommendation.source_session.program %}{{ selected_recommendation.source_session.program.title }}{% else %}{% trans 'جلسهٔ تمرین' %}{% endif %}</h2>
+                            <span>{{ selected_recommendation.source_session.started_at|date:'Y/m/d H:i' }} · {{ selected_session_recommendations|length }} {% trans 'حرکت برای بازبینی' %}</span>
+                        </div>
+                        <a class="admin-secondary-btn" href="{% url 'register:admin_user_hub' selected_recommendation.user_id %}">{% trans 'پروفایل' %}</a>
+                    </header>
+
+                    <div class="admin-training-queue__metrics">
+                        <span>{% trans 'مدت جلسه' %}<strong>{% if selected_recommendation.source_session.duration_seconds != None %}{{ selected_recommendation.source_session.duration_seconds }} {% trans 'ثانیه' %}{% else %}—{% endif %}</strong></span>
+                        <span>{% trans 'سختی ادراک‌شدهٔ جلسه' %}<strong>{{ selected_recommendation.source_session.difficulty|default_if_none:'—' }} / 10</strong></span>
+                    </div>
+                    {% if selected_recommendation.source_session.notes %}
+                        <aside class="admin-training-queue__session-note">
+                            <strong>{% trans 'یادداشت ورزشکار برای این جلسه' %}</strong>
+                            <p>{{ selected_recommendation.source_session.notes|linebreaksbr }}</p>
+                        </aside>
+                    {% endif %}
+
+                    <form method="post" action="{% url 'register:training_recommendation_queue_review' selected_recommendation.pk %}" class="admin-training-queue__review-form admin-training-queue__session-form">
                         {% csrf_token %}
                         <input type="hidden" name="q" value="{{ search_query }}">
                         <input type="hidden" name="user" value="{{ user_filter }}">
-                        <label><span>{% trans 'تصمیم مربی' %}</span>
-                            <select class="admin-input" name="status">
-                                <option value="accepted">{% trans 'تأیید پیشنهاد' %}</option>
-                                <option value="edited">{% trans 'ثبت بار اصلاح‌شده' %}</option>
-                                <option value="rejected">{% trans 'رد پیشنهاد' %}</option>
-                            </select>
-                        </label>
-                        {% if selected_recommendation.recommendation_type == 'deload' %}
-                            <p>{% trans 'با تأیید این مورد، حجم ست‌های عضلهٔ هدف در برنامهٔ بعدی نصف می‌شود و بار حرکت لنگر ۱۰٪ پایین می‌آید.' %}</p>
-                            <input type="hidden" name="reviewed_load_kg" value="">
-                        {% elif selected_recommendation.evidence.progression_strategy == 'add_reps_before_load' %}
-                            <p>{% trans 'با تأیید این مورد، برنامهٔ بعدی تکرار هدف را یک واحد بالا می‌برد و بار فعلی را حفظ می‌کند؛ این روند تا سقف ۱۵ تکرار ادامه دارد.' %}</p>
-                            <label><span>{% trans 'بار نهایی (اختیاری برای تأیید؛ الزامی برای اصلاح)' %}</span><input class="admin-input" type="number" name="reviewed_load_kg" min="0" step="0.5" value="{{ selected_recommendation.baseline_load_kg|default_if_none:'' }}" dir="ltr"></label>
-                        {% else %}
-                            <label><span>{% trans 'بار نهایی برای برنامهٔ بعدی (کیلوگرم)' %}</span><input class="admin-input" type="number" name="reviewed_load_kg" min="0" step="0.5" value="{{ selected_recommendation.suggested_load_kg|default_if_none:'' }}" dir="ltr"></label>
-                        {% endif %}
+                        <input type="hidden" name="review_scope" value="session">
+                        <div class="admin-training-queue__movement-list">
+                            {% for item in selected_session_recommendations %}
+                                <article class="admin-training-queue__movement">
+                                    <header>
+                                        <div>
+                                            <h3>{{ item.movement_name }}</h3>
+                                            <span>{{ item.get_recommendation_type_display }} · {% trans 'اطمینان' %}: {{ item.get_confidence_display }} · {% if item.evidence.performance_target == 'duration' %}{% trans 'مبنای عملکرد: زمان' %}{% else %}{% trans 'مبنای عملکرد: تکرار' %}{% endif %}</span>
+                                        </div>
+                                        <strong>{% trans 'پیشنهاد سیستم' %}: <b dir="ltr">{% if item.suggested_load_kg != None %}{{ item.suggested_load_kg }} kg{% elif item.baseline_load_kg != None %}{{ item.baseline_load_kg }} kg{% else %}—{% endif %}</b></strong>
+                                    </header>
+                                    <p class="admin-training-queue__rationale">{{ item.rationale }}</p>
+                                    {% if item.evidence.needs_substitution %}<p class="admin-training-queue__warning">{% trans 'هشدار: این حرکت برای ورزشکار مناسب نیست و باید با حرکت دیگری جایگزین شود.' %}</p>{% endif %}
+                                    {% if item.evidence.progression_strategy == 'add_reps_before_load' and item.evidence.next_rep_target %}<p class="admin-training-queue__rationale">{% trans 'هدف تکرار پیشنهادی' %}: <strong>{{ item.evidence.next_rep_target }}</strong> · {% trans 'بار فعلی حفظ می‌شود.' %}</p>{% endif %}
+                                    <details class="admin-training-queue__set-details">
+                                        <summary>{% trans 'داده‌های ثبت‌شده برای این حرکت' %} · {{ item.recent_set_results|length }} {% trans 'ست' %}</summary>
+                                        {% if item.recent_set_results %}
+                                            <div class="admin-training-queue__table-wrap">
+                                                <table class="admin-training-queue__sets">
+                                                    <thead><tr><th>{% trans 'جلسه' %}</th><th>{% trans 'ست' %}</th><th>{% trans 'بار برنامه/انجام' %}</th><th>{% trans 'تکرار برنامه/انجام' %}</th><th>{% trans 'زمان برنامه/انجام (ثانیه)' %}</th><th>RPE / RIR</th></tr></thead>
+                                                    <tbody>{% for result in item.recent_set_results %}<tr><td>{{ result.session.started_at|date:'Y/m/d' }}</td><td>{{ result.set_number }}</td><td dir="ltr">{{ result.planned_load_kg|default_if_none:'—' }} / {{ result.actual_load_kg|default_if_none:'—' }} kg</td><td>{{ result.planned_reps|default:'—' }} / {{ result.actual_reps|default_if_none:'—' }}</td><td dir="ltr">{{ result.planned_duration_seconds|default_if_none:'—' }} / {{ result.duration_seconds|default_if_none:'—' }}</td><td>{{ result.rpe|default_if_none:'—' }} / {{ result.rir|default_if_none:'—' }}</td></tr>{% endfor %}</tbody>
+                                                </table>
+                                            </div>
+                                        {% else %}<p>{% trans 'برای این حرکت، دادهٔ ست جزئی ثبت نشده است.' %}</p>{% endif %}
+                                    </details>
+                                    <div class="admin-training-queue__movement-decision">
+                                        <label><span>{% trans 'تصمیم برای این حرکت' %}</span>
+                                            <select class="admin-input" name="action_{{ item.pk }}">
+                                                {% if item.evidence.needs_substitution %}
+                                                    <option value="reject" selected>{% trans 'رد و بررسی جداگانه' %}</option>
+                                                    <option value="approve">{% trans 'تأیید بار پیشنهادی' %}</option>
+                                                {% else %}
+                                                    <option value="approve" selected>{% trans 'تأیید بار پیشنهادی' %}</option>
+                                                    <option value="reject">{% trans 'رد این پیشنهاد' %}</option>
+                                                {% endif %}
+                                            </select>
+                                        </label>
+                                        <label><span>{% trans 'بار نهایی برای برنامهٔ بعدی (کیلوگرم)' %}</span><input class="admin-input" type="number" name="reviewed_load_{{ item.pk }}" min="0" step="{{ item.exercise.equipment_type.load_increment_kg|default:'0.5' }}" value="{% if item.suggested_load_kg != None %}{{ item.suggested_load_kg }}{% else %}{{ item.baseline_load_kg|default_if_none:'' }}{% endif %}" dir="ltr"></label>
+                                    </div>
+                                </article>
+                            {% endfor %}
+                        </div>
                         <label><span>{% trans 'توضیح تصمیم' %}</span><textarea class="admin-input" name="coach_note" maxlength="2000" rows="3"></textarea></label>
-                        <p>{% trans 'تأیید یا اصلاح در تولید خودکار بعدی مصرف و به همان برنامه متصل می‌شود؛ برنامهٔ فعال بدون اقدام جداگانه تغییر نمی‌کند.' %}</p>
-                        <button type="submit" class="admin-primary-btn">{% trans 'ثبت تصمیم و بازکردن مورد بعدی' %}</button>
+                        <p>{% trans 'اگر بار نهایی با پیشنهاد سیستم فرق داشته باشد، تصمیم همان حرکت به‌صورت اصلاح‌شده ثبت می‌شود. همهٔ تصمیم‌های جلسه با یک ذخیره ثبت می‌شوند.' %}</p>
+                        <button type="submit" class="admin-primary-btn">{% trans 'ثبت بازبینی همهٔ حرکات جلسه' %}</button>
                     </form>
                 {% else %}
+                    <header class="admin-training-queue__detail-head">
+                        <div>
+                            <p class="automatic-section-eyebrow">{{ selected_recommendation.user.fullname|default:selected_recommendation.user.phone }}</p>
+                            <h2>{{ selected_recommendation.movement_name }}</h2>
+                            <span>{{ selected_recommendation.get_recommendation_type_display }} · {% trans 'اطمینان' %}: {{ selected_recommendation.get_confidence_display }}</span>
+                        </div>
+                        <a class="admin-secondary-btn" href="{% url 'register:admin_user_hub' selected_recommendation.user_id %}">{% trans 'پروفایل' %}</a>
+                    </header>
+                    <div class="admin-training-queue__metrics">
+                        <span>{% trans 'بار مبنا' %}<strong>{% if selected_recommendation.baseline_load_kg != None %}{{ selected_recommendation.baseline_load_kg }} kg{% else %}—{% endif %}</strong></span>
+                        <span>{% trans 'بار پیشنهادی' %}<strong>{% if selected_recommendation.suggested_load_kg != None %}{{ selected_recommendation.suggested_load_kg }} kg{% else %}—{% endif %}</strong></span>
+                        <span>{% trans 'تعداد مواجهه' %}<strong>{{ selected_recommendation.evidence.exposure_count|default:'—' }}</strong></span>
+                        <span>{% trans 'نسخه الگوریتم' %}<strong><code>{{ selected_recommendation.algorithm_version }}</code></strong></span>
+                    </div>
+                    <p class="admin-training-queue__rationale">{{ selected_recommendation.rationale }}</p>
+                    {% if selected_recommendation.evidence.needs_substitution %}<p class="admin-training-queue__warning">{% trans 'هشدار: این حرکت برای ورزشکار مناسب نیست و باید با حرکت دیگری جایگزین شود.' %}</p>{% endif %}
+                    {% if selected_recommendation.evidence.e1rm_estimates %}<p class="admin-training-queue__rationale">{% trans 'برآورد e1RM در سه جلسه، از قدیمی به جدید:' %} {% for estimate in selected_recommendation.evidence.e1rm_estimates %}<strong>{{ estimate }} kg</strong>{% if not forloop.last %} ← {% endif %}{% endfor %}</p>{% endif %}
+                    {% if selected_recommendation.evidence.progression_strategy == 'add_reps_before_load' and selected_recommendation.evidence.next_rep_target %}<p class="admin-training-queue__rationale">{% trans 'هدف تکرار در صورت تأیید:' %} <strong>{{ selected_recommendation.evidence.next_rep_target }}</strong> · {% trans 'بار فعلی حفظ می‌شود.' %}</p>{% endif %}
+                    <section class="admin-training-queue__evidence">
+                        <h3>{% trans 'سابقهٔ ست‌ها و آمادگی' %}</h3>
+                        {% if selected_set_results %}
+                            <div class="admin-training-queue__table-wrap"><table class="admin-training-queue__sets">
+                                <thead><tr><th>{% trans 'جلسه' %}</th><th>{% trans 'ست' %}</th><th>{% trans 'بار برنامه/انجام' %}</th><th>{% trans 'تکرار' %}</th><th>{% trans 'زمان (ثانیه)' %}</th><th>RPE / RIR</th></tr></thead>
+                                <tbody>{% for result in selected_set_results %}<tr><td>{{ result.session.started_at|date:'Y/m/d' }}</td><td>{{ result.set_number }}</td><td dir="ltr">{{ result.planned_load_kg|default_if_none:'—' }} / {{ result.actual_load_kg|default_if_none:'—' }} kg</td><td>{{ result.actual_reps|default_if_none:'—' }}{% if result.planned_reps %} / {{ result.planned_reps }}{% endif %}</td><td dir="ltr">{{ result.planned_duration_seconds|default_if_none:'—' }} / {{ result.duration_seconds|default_if_none:'—' }}</td><td>RPE {{ result.rpe|default_if_none:'—' }} / RIR {{ result.rir|default_if_none:'—' }}</td></tr>{% endfor %}</tbody>
+                            </table></div>
+                        {% else %}<p>{% trans 'دادهٔ ست جزئی برای این پیشنهاد ثبت نشده است.' %}</p>{% endif %}
+                        {% for item in selected_recommendation_group %}
+                            {% if item.evidence.outcomes %}<details class="admin-training-queue__outcome-group" {% if forloop.first %}open{% endif %}><summary>{{ item.created_at|date:'Y/m/d H:i' }} · {{ item.get_status_display }} · {{ item.evidence.exposure_count|default:'—' }} {% trans 'مواجهه' %}</summary><ul>{% for outcome in item.evidence.outcomes %}<li>{% trans 'جلسه' %} {{ outcome.session_id }}: {{ outcome.average_reps|default_if_none:'—' }} {% trans 'تکرار میانگین' %} · {{ outcome.average_duration_seconds|default_if_none:'—' }} {% trans 'ثانیه میانگین' %} · RPE {{ outcome.average_rpe|default_if_none:'—' }} · RIR {{ outcome.average_rir|default_if_none:'—' }}</li>{% endfor %}</ul></details>{% endif %}
+                        {% endfor %}
+                    </section>
                     <section class="admin-training-queue__audit">
                         <h3>{% trans 'نتیجه و سابقهٔ تصمیم' %}</h3>
                         <p>{% trans 'وضعیت' %}: <strong>{{ selected_recommendation.get_status_display }}</strong></p>

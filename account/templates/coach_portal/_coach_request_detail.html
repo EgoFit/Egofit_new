@@ -1,0 +1,155 @@
+{% load my_tags i18n %}
+<div class="coach-req-detail">
+    <div class="coach-req-detail__section">
+        <h3>{% trans 'اطلاعات درخواست' %}</h3>
+        <div class="coach-req-detail__table-wrap">
+            <table class="coach-req-detail__table">
+                <tbody>
+                    <tr><th>{% trans 'تعداد جلسات' %}</th><td>{{ coach_request.get_sessions_per_week_display }}</td></tr>
+                    <tr>
+                        <th>{% trans 'برنامه‌های درخواستی' %}</th>
+                        <td>
+                            {% if coach_request.wants_diet or coach_request.wants_workout or coach_request.save_only %}
+                                {% if coach_request.wants_diet %}{% trans 'برنامه غذایی' %}{% endif %}
+                                {% if coach_request.wants_diet and coach_request.wants_workout %}، {% endif %}
+                                {% if coach_request.wants_workout %}{% trans 'برنامه تمرینی' %}{% endif %}
+                                {% if coach_request.save_only %}{% if coach_request.wants_diet or coach_request.wants_workout %}، {% endif %}{% trans 'صرفا جهت ذخیره سازی در دیتابیس' %}{% endif %}
+                            {% else %}{% trans 'انتخاب نشده' %}{% endif %}
+                        </td>
+                    </tr>
+                    {% if coach_request.workout_type_labels %}
+                        <tr><th>{% trans 'انواع تمرین' %}</th><td><div class="coach-req-body__chips">{% for label in coach_request.workout_type_labels %}<span>{{ label }}</span>{% endfor %}</div></td></tr>
+                    {% endif %}
+                    <tr>
+                        <th>{% trans 'تجهیزات در دسترس ورزشکار' %}</th>
+                        <td>
+                            {% for equipment in coach_request.available_equipment.all %}{{ equipment.name }}{% if not forloop.last %}، {% endif %}{% empty %}{% trans 'ثبت نشده' %}{% endfor %}
+                        </td>
+                    </tr>
+                    <tr><th>{% trans 'تاریخ ارسال' %}</th><td>{{ coach_request.created_at|to_jalali }}</td></tr>
+                    <tr><th>{% trans 'وضعیت' %}</th><td>{{ coach_request.get_status_display }}</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    {% if coach_request.training_experience_years is not None or coach_request.training_sports %}
+        <div class="coach-req-detail__section">
+            <h3>{% trans 'سوابق تمرینی' %}</h3>
+            <div class="coach-req-detail__table-wrap">
+                <table class="coach-req-detail__table">
+                    <tbody>
+                        {% if coach_request.training_experience_years is not None %}<tr><th>{% trans 'سابقه تمرین' %}</th><td>{{ coach_request.training_experience_years }} {% trans 'سال' %}</td></tr>{% endif %}
+                        {% if coach_request.training_sports %}<tr><th>{% trans 'ورزش‌های انجام‌شده' %}</th><td class="coach-req-detail__multiline">{{ coach_request.training_sports }}</td></tr>{% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% endif %}
+
+    {% if coach_request.has_body_data and is_coach_only or coach_request.has_body_data and perms.account.manage_health_records %}
+        <div class="coach-req-detail__section">
+            <h3>{% trans 'اندازه‌های ارسال‌شده' %}</h3>
+            <div class="coach-req-detail__table-wrap">
+                <table class="coach-req-detail__table">
+                    <tbody>
+                        {% if coach_request.height_cm %}<tr><th>{% trans 'قد' %}</th><td>{{ coach_request.height_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.weight_kg %}<tr><th>{% trans 'وزن' %}</th><td>{{ coach_request.weight_kg }} {% trans 'کیلوگرم' %}</td></tr>{% endif %}
+                        {% if coach_request.wrist_cm %}<tr><th>{% trans 'دور مچ دست' %}</th><td>{{ coach_request.wrist_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.wrist_left_cm %}<tr><th>{% trans 'دور مچ دست (چپ)' %}</th><td>{{ coach_request.wrist_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.forearm_cm %}<tr><th>{% trans 'دور ساعد' %}</th><td>{{ coach_request.forearm_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.forearm_left_cm %}<tr><th>{% trans 'دور ساعد (چپ)' %}</th><td>{{ coach_request.forearm_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.arm_rest_cm %}<tr><th>{% trans 'دور بازو آزاد' %}</th><td>{{ coach_request.arm_rest_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.arm_rest_left_cm %}<tr><th>{% trans 'دور بازو آزاد (چپ)' %}</th><td>{{ coach_request.arm_rest_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.arm_flexed_cm %}<tr><th>{% trans 'دور بازو منقبض' %}</th><td>{{ coach_request.arm_flexed_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.arm_flexed_left_cm %}<tr><th>{% trans 'دور بازو منقبض (چپ)' %}</th><td>{{ coach_request.arm_flexed_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.chest_cm %}<tr><th>{% trans 'دور سینه' %}</th><td>{{ coach_request.chest_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.shoulders_cm %}<tr><th>{% trans 'دور سرشانه' %}</th><td>{{ coach_request.shoulders_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.waist_cm %}<tr><th>{% trans 'دور کمر' %}</th><td>{{ coach_request.waist_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.abdomen_cm %}<tr><th>{% trans 'دور شکم' %}</th><td>{{ coach_request.abdomen_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.hips_cm %}<tr><th>{% trans 'دور باسن' %}</th><td>{{ coach_request.hips_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.elbow_width_cm %}<tr><th>{% trans 'عرض آرنج' %}</th><td>{{ coach_request.elbow_width_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.knee_width_cm %}<tr><th>{% trans 'عرض زانو' %}</th><td>{{ coach_request.knee_width_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.shoulder_width_cm %}<tr><th>{% trans 'عرض شانه' %}</th><td>{{ coach_request.shoulder_width_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.hip_width_cm %}<tr><th>{% trans 'عرض لگن' %}</th><td>{{ coach_request.hip_width_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.sit_height_cm %}<tr><th>{% trans 'قد نشسته' %}</th><td>{{ coach_request.sit_height_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.thigh_cm %}<tr><th>{% trans 'دور ران' %}</th><td>{{ coach_request.thigh_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.calf_cm %}<tr><th>{% trans 'دور ساق' %}</th><td>{{ coach_request.calf_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.thigh_left_cm %}<tr><th>{% trans 'دور ران (چپ)' %}</th><td>{{ coach_request.thigh_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.calf_left_cm %}<tr><th>{% trans 'دور ساق (چپ)' %}</th><td>{{ coach_request.calf_left_cm }} {% trans 'سانتی‌متر' %}</td></tr>{% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% endif %}
+
+    {% if coach_request.has_caliper_data and is_coach_only or coach_request.has_caliper_data and perms.account.manage_health_records %}
+        <div class="coach-req-detail__section">
+            <h3>{% trans 'اندازه‌های کالیپر ارسال‌شده' %}</h3>
+            <div class="coach-req-detail__table-wrap">
+                <table class="coach-req-detail__table">
+                    <tbody>
+                        {% if coach_request.chest_armpit_men_mm %}<tr><th>{% trans 'سینه' %}</th><td>{{ coach_request.chest_armpit_men_mm }} {% trans 'میلی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.axilla_mm %}<tr><th>{% trans 'زیربغل' %}</th><td>{{ coach_request.axilla_mm }} {% trans 'میلی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.subscapular_mm %}<tr><th>{% trans 'تحت کتفی' %}</th><td>{{ coach_request.subscapular_mm }} {% trans 'میلی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.abdominal_mm %}<tr><th>{% trans 'شکم' %}</th><td>{{ coach_request.abdominal_mm }} {% trans 'میلی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.suprailiac_mm %}<tr><th>{% trans 'سه‌تیغ خاصره' %}</th><td>{{ coach_request.suprailiac_mm }} {% trans 'میلی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.chest_mm %}<tr><th>{% trans 'کمر' %}</th><td>{{ coach_request.chest_mm }} {% trans 'میلی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.biceps_mm %}<tr><th>{% trans 'جلوبازو' %}</th><td>{{ coach_request.biceps_mm }} {% trans 'میلی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.triceps_mm %}<tr><th>{% trans 'پشت بازو' %}</th><td>{{ coach_request.triceps_mm }} {% trans 'میلی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.thigh_mm %}<tr><th>{% trans 'جلوی ران' %}</th><td>{{ coach_request.thigh_mm }} {% trans 'میلی‌متر' %}</td></tr>{% endif %}
+                        {% if coach_request.calf_mm %}<tr><th>{% trans 'پشت ساق پا' %}</th><td>{{ coach_request.calf_mm }} {% trans 'میلی‌متر' %}</td></tr>{% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% endif %}
+
+    {% if coach_request.pain_notes and is_coach_only or coach_request.illness_notes and is_coach_only or coach_request.diet_restrictions and is_coach_only or coach_request.pain_notes and perms.account.manage_health_records or coach_request.illness_notes and perms.account.manage_health_records or coach_request.diet_restrictions and perms.account.manage_health_records %}
+        <div class="coach-req-detail__section">
+            <h3>{% trans 'توضیحات کاربر' %}</h3>
+            <div class="coach-req-detail__table-wrap">
+                <table class="coach-req-detail__table">
+                    <tbody>
+                        {% if coach_request.pain_notes %}<tr><th>{% trans 'درد یا آسیب' %}</th><td class="coach-req-detail__multiline">{{ coach_request.pain_notes }}</td></tr>{% endif %}
+                        {% if coach_request.illness_notes %}<tr><th>{% trans 'بیماری زمینه‌ای' %}</th><td class="coach-req-detail__multiline">{{ coach_request.illness_notes }}</td></tr>{% endif %}
+                        {% if coach_request.diet_restrictions %}<tr><th>{% trans 'محدودیت‌های غذایی' %}</th><td class="coach-req-detail__multiline">{{ coach_request.diet_restrictions }}</td></tr>{% endif %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    {% endif %}
+
+    {% if is_coach_only or perms.account.manage_health_records %}
+    {% with files=coach_request.attachments.all %}
+        {% if files %}
+            <div class="coach-req-detail__section">
+                <h3>{% trans 'فایل‌های ارسالی' %}</h3>
+                <div class="coach-req-media-list">
+                    {% for attachment in files %}
+                        {% with url=attachment.file|public_media_url name=attachment.file.name|cut:'coach_requests/' %}
+                            {% if enable_media_preview and attachment.is_image %}
+                                <button type="button" class="coach-req-media-thumb" data-media-open data-media-kind="image" data-media-url="{{ url }}" data-media-title="{{ name }}" aria-label="{% trans 'نمایش تصویر' %}: {{ name }}">
+                                    <img src="{{ url }}" alt="{{ name }}" loading="lazy">
+                                </button>
+                            {% elif enable_media_preview and attachment.is_video %}
+                                <button type="button" class="coach-req-media-thumb coach-req-media-thumb--video" data-media-open data-media-kind="video" data-media-url="{{ url }}" data-media-title="{{ name }}" aria-label="{% trans 'پخش ویدیو' %}: {{ name }}">
+                                    <video src="{{ url }}#t=0.1" preload="metadata" muted playsinline></video>
+                                    <span aria-hidden="true">▶</span>
+                                </button>
+                            {% elif attachment.is_audio %}
+                                <div class="coach-req-audio">
+                                    <span>{{ forloop.counter }}. {{ name }}</span>
+                                    <audio controls preload="metadata" src="{{ url }}" aria-label="{% trans 'پخش فایل صوتی' %}: {{ name }}"></audio>
+                                </div>
+                            {% else %}
+                                <a href="{{ url }}" target="_blank" rel="noopener" class="coach-req-file-link">{{ forloop.counter }}. {{ name }}</a>
+                            {% endif %}
+                        {% endwith %}
+                    {% endfor %}
+                </div>
+            </div>
+        {% endif %}
+    {% endwith %}
+    {% endif %}
+</div>

@@ -100,7 +100,7 @@
             <div class="coach-wizard">
                 <div class="coach-wizard__progress">
                     <div class="coach-wizard__track"><div class="coach-wizard__bar" data-coach-progress></div></div>
-                    <span class="coach-wizard__counter" data-coach-counter>{% trans 'مرحله' %} ۱ {% trans 'از' %} ۷</span>
+                    <span class="coach-wizard__counter" data-coach-counter>{% trans 'مرحله' %} ۱ {% trans 'از' %} ۸</span>
                 </div>
 
                 <section class="coach-wizard__step is-active" data-coach-step data-coach-title="{% trans 'نوع برنامه' %}">
@@ -161,9 +161,13 @@
                     <fieldset class="coach-fieldset">
                         <div class="coach-measure-grid">
                             {% include 'account/_coach_field.html' with field=form.wrist_cm %}
+                            {% include 'account/_coach_field.html' with field=form.wrist_left_cm %}
                             {% include 'account/_coach_field.html' with field=form.forearm_cm %}
+                            {% include 'account/_coach_field.html' with field=form.forearm_left_cm %}
                             {% include 'account/_coach_field.html' with field=form.arm_rest_cm %}
+                            {% include 'account/_coach_field.html' with field=form.arm_rest_left_cm %}
                             {% include 'account/_coach_field.html' with field=form.arm_flexed_cm %}
+                            {% include 'account/_coach_field.html' with field=form.arm_flexed_left_cm %}
                             {% include 'account/_coach_field.html' with field=form.chest_cm %}
                             {% include 'account/_coach_field.html' with field=form.shoulders_cm %}
                             {% include 'account/_coach_field.html' with field=form.waist_cm %}
@@ -236,6 +240,27 @@
                     </fieldset>
                 </section>
 
+                <section class="coach-wizard__step" data-coach-step data-coach-title="{% trans 'اندازه‌های تکمیلی' %}">
+                    <div class="coach-wizard__step-head">
+                        <strong>{% trans 'اندازه‌های تکمیلی برای سوماتوتیپ (اختیاری)' %}</strong>
+                        <span>{% trans 'اگر این اندازه‌ها را در اختیار دارید وارد کنید؛ پهناهای استخوانی با ابزار پهناسنج و کمک‌گرفتن از فرد دیگر دقیق‌ترند. مقادیر خوداظهاری در اختیار مربی قرار می‌گیرند و پس از انتقال به سوابق، پهنای آرنج و زانو در ارزیابی سوماتوتیپ پیش‌پر می‌شوند.' %}</span>
+                        <small class="coach-measure-source-links">
+                            {% trans 'منابع راهنما:' %}
+                            <a href="https://wwwn.cdc.gov/nchs/data/nhanes/public/2021/manuals/2021-Anthropometry-Procedures-Manual-508.pdf" target="_blank" rel="noopener noreferrer">{% trans 'راهنمای اندازه‌گیری بدن CDC' %}</a>
+                            · <a href="https://mdthinducollege.org/ebooks/statistics/Heath-CarterManual.pdf" target="_blank" rel="noopener noreferrer">{% trans 'راهنمای Heath–Carter' %}</a>
+                        </small>
+                    </div>
+                    <fieldset class="coach-fieldset">
+                        <div class="coach-measure-grid">
+                            {% include 'account/_coach_field.html' with field=form.elbow_width_cm %}
+                            {% include 'account/_coach_field.html' with field=form.knee_width_cm %}
+                            {% include 'account/_coach_field.html' with field=form.shoulder_width_cm %}
+                            {% include 'account/_coach_field.html' with field=form.hip_width_cm %}
+                            {% include 'account/_coach_field.html' with field=form.sit_height_cm %}
+                        </div>
+                    </fieldset>
+                </section>
+
                 <section class="coach-wizard__step" data-coach-step data-coach-title="{% trans 'فایل‌های پیوست' %}">
                     <div class="coach-wizard__step-head">
                         <strong>{% trans 'فایل‌های پیوست (اختیاری)' %}</strong>
@@ -251,12 +276,27 @@
                         </label>
                         <ul class="coach-file-chips" data-coach-file-chips></ul>
 
+                        <fieldset class="coach-audio-recorder" data-coach-audio-recorder>
+                            <legend>{% trans 'توضیح صوتی برای مربی (اختیاری)' %}</legend>
+                            <p>{% trans 'در صورت تمایل، توضیحتان را ضبط کنید یا فایل صوتی انتخاب کنید.' %}</p>
+                            <div class="coach-audio-recorder__controls">
+                                <button type="button" data-coach-audio-start>{% trans 'شروع ضبط' %}</button>
+                                <button type="button" data-coach-audio-stop disabled>{% trans 'توقف ضبط' %}</button>
+                                <button type="button" data-coach-audio-clear hidden>{% trans 'حذف ضبط' %}</button>
+                                <span data-coach-audio-status role="status" aria-live="polite">{% trans 'ضبط صدا در مرورگرهای پشتیبانی‌شده در دسترس است.' %}</span>
+                            </div>
+                            <audio controls preload="metadata" data-coach-audio-preview hidden aria-label="{% trans 'پیش‌شنیدن توضیح صوتی' %}"></audio>
+                        </fieldset>
+
                         {% if attachments %}
                             <div class="coach-attachments">
                                 <span class="coach-attachments__title">{% trans 'فایل‌های ثبت‌شده' %}</span>
                                 <ul class="coach-attachments__list">
                                     {% for attachment in attachments %}
-                                        <li><a href="{{ attachment.file|public_media_url }}" target="_blank" rel="noopener">{{ attachment.file.name|cut:'coach_requests/' }}</a></li>
+                                        <li>
+                                            {% if attachment.is_audio %}<audio controls preload="metadata" src="{{ attachment.file|public_media_url }}" aria-label="{% trans 'پخش فایل صوتی' %}: {{ attachment.file.name|cut:'coach_requests/' }}"></audio>{% endif %}
+                                            <a href="{{ attachment.file|public_media_url }}" target="_blank" rel="noopener">{{ attachment.file.name|cut:'coach_requests/' }}</a>
+                                        </li>
                                     {% endfor %}
                                 </ul>
                             </div>

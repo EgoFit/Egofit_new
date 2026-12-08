@@ -1,0 +1,89 @@
+{% extends 'coach_portal/_shell.html' %}
+{% load i18n %}
+{% load static %}
+
+{% block title %}{% blocktrans %}{{ page_title }} | ایگوفیت{% endblocktrans %}{% endblock %}
+
+{% block coach_content %}
+<section class="admin-screen">
+    <header class="admin-screen__header">
+        {% if is_edit %}
+            <a href="{% url 'register:coach_athlete_measurements' target_user.id %}" class="admin-back-link" aria-label="{% trans 'بازگشت' %}">→</a>
+        {% else %}
+            <a href="{% url 'register:coach_athlete_hub' target_user.id %}" class="admin-back-link" aria-label="{% trans 'بازگشت' %}">→</a>
+        {% endif %}
+        <h1 class="admin-screen__title">{{ page_title }}</h1>
+    </header>
+
+    <p class="admin-screen__note">
+        {% trans 'دورهای بدن را با متر نواری و بر حسب سانتی‌متر ثبت کنید. پهنای آرنج و زانو در این فرم جایگزین پهنای اپی‌کندیلی با کولیس نیست.' %}
+        <a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:coach_athlete_somatotype' target_user.id %}">{% trans 'فرم اختصاصی Heath–Carter' %}</a>
+    </p>
+
+    <section class="admin-body-map" aria-label="{% trans 'راهنمای اندازه‌گیری' %}">
+        <img class="admin-body-map__image" src="{% get_media_prefix %}images/01-02.jpg" alt="{% trans 'راهنمای تصویری اندازه‌گیری دور بدن' %}" loading="lazy">
+        <div class="admin-body-map__labels">
+            <span>{% trans 'سر' %}</span>
+            <span>{% trans 'گردن' %}</span>
+            <span>{% trans 'سینه' %}</span>
+            <span>{% trans 'کمر' %}</span>
+            <span>{% trans 'باسن' %}</span>
+            <span>{% trans 'ران / ساق' %}</span>
+        </div>
+    </section>
+
+    <form method="post" class="admin-form-grid admin-form-grid--stacked admin-form-grid--cols2">
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+            <div class="admin-form-errors">
+                {% for error in form.non_field_errors %}
+                    <p>{{ error }}</p>
+                {% endfor %}
+            </div>
+        {% endif %}
+        <div class="field-group admin-form-grid__full"><label for="{{ form.measured_at_jalali.id_for_label }}">{{ form.measured_at_jalali.label }}</label>{{ form.measured_at_jalali }}{{ form.measured_at_jalali.errors }}</div>
+        <div class="field-group"><label for="{{ form.measurement_method.id_for_label }}">{{ form.measurement_method.label }}</label>{{ form.measurement_method }}{{ form.measurement_method.errors }}</div>
+        <div class="field-group"><label for="{{ form.protocol_version.id_for_label }}">{{ form.protocol_version.label }}</label>{{ form.protocol_version }}{{ form.protocol_version.errors }}{% if form.protocol_version.help_text %}<small>{{ form.protocol_version.help_text }}</small>{% endif %}</div>
+        <div class="field-group"><label for="{{ form.height_cm.id_for_label }}">{{ form.height_cm.label }}</label>{{ form.height_cm }}{{ form.height_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.weight_kg.id_for_label }}">{{ form.weight_kg.label }}</label>{{ form.weight_kg }}{{ form.weight_kg.errors }}</div>
+        <div class="field-group"><label for="{{ form.weight_measurement_method.id_for_label }}">{{ form.weight_measurement_method.label }}</label>{{ form.weight_measurement_method }}{{ form.weight_measurement_method.errors }}{% if form.weight_measurement_method.help_text %}<small>{{ form.weight_measurement_method.help_text }}</small>{% endif %}</div>
+        <div class="field-group"><label for="{{ form.sit_height_cm.id_for_label }}">{{ form.sit_height_cm.label }}</label>{{ form.sit_height_cm }}{{ form.sit_height_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.leg_length_cm.id_for_label }}">{{ form.leg_length_cm.label }}</label>{{ form.leg_length_cm }}{{ form.leg_length_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.wrist_cm.id_for_label }}">{{ form.wrist_cm.label }}</label>{{ form.wrist_cm }}{{ form.wrist_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.forearm_cm.id_for_label }}">{{ form.forearm_cm.label }}</label>{{ form.forearm_cm }}{{ form.forearm_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.arm_rest_cm.id_for_label }}">{{ form.arm_rest_cm.label }}</label>{{ form.arm_rest_cm }}{{ form.arm_rest_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.arm_flexed_cm.id_for_label }}">{{ form.arm_flexed_cm.label }}</label>{{ form.arm_flexed_cm }}{{ form.arm_flexed_cm.errors }}</div>
+
+        <p class="admin-screen__lead">{% trans 'دست چپ' %}</p>
+        <div class="field-group"><label for="{{ form.wrist_left_cm.id_for_label }}">{{ form.wrist_left_cm.label }}</label>{{ form.wrist_left_cm }}{{ form.wrist_left_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.forearm_left_cm.id_for_label }}">{{ form.forearm_left_cm.label }}</label>{{ form.forearm_left_cm }}{{ form.forearm_left_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.arm_rest_left_cm.id_for_label }}">{{ form.arm_rest_left_cm.label }}</label>{{ form.arm_rest_left_cm }}{{ form.arm_rest_left_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.arm_flexed_left_cm.id_for_label }}">{{ form.arm_flexed_left_cm.label }}</label>{{ form.arm_flexed_left_cm }}{{ form.arm_flexed_left_cm.errors }}</div>
+
+        <div class="field-group"><label for="{{ form.head_cm.id_for_label }}">{{ form.head_cm.label }}</label>{{ form.head_cm }}{{ form.head_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.neck_cm.id_for_label }}">{{ form.neck_cm.label }}</label>{{ form.neck_cm }}{{ form.neck_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.chest_cm.id_for_label }}">{{ form.chest_cm.label }}</label>{{ form.chest_cm }}{{ form.chest_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.shoulders_cm.id_for_label }}">{{ form.shoulders_cm.label }}</label>{{ form.shoulders_cm }}{{ form.shoulders_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.waist_cm.id_for_label }}">{{ form.waist_cm.label }}</label>{{ form.waist_cm }}{{ form.waist_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.abdomen_cm.id_for_label }}">{{ form.abdomen_cm.label }}</label>{{ form.abdomen_cm }}{{ form.abdomen_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.hips_cm.id_for_label }}">{{ form.hips_cm.label }}</label>{{ form.hips_cm }}{{ form.hips_cm.errors }}</div>
+
+        <p class="admin-screen__lead">{% trans 'پای راست' %}</p>
+        <div class="field-group"><label for="{{ form.thigh_cm.id_for_label }}">{{ form.thigh_cm.label }}</label>{{ form.thigh_cm }}{{ form.thigh_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.calf_cm.id_for_label }}">{{ form.calf_cm.label }}</label>{{ form.calf_cm }}{{ form.calf_cm.errors }}</div>
+
+        <p class="admin-screen__lead">{% trans 'پای چپ' %}</p>
+        <div class="field-group"><label for="{{ form.thigh_left_cm.id_for_label }}">{{ form.thigh_left_cm.label }}</label>{{ form.thigh_left_cm }}{{ form.thigh_left_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.calf_left_cm.id_for_label }}">{{ form.calf_left_cm.label }}</label>{{ form.calf_left_cm }}{{ form.calf_left_cm.errors }}</div>
+
+        <p class="admin-screen__lead">{% trans 'اندازه‌های زیر اختیاری‌اند (برای محاسبه سوماتوتایپ و نسبت‌های بدنی) — در صورت خالی ماندن، مقدار پیش‌فرض استاندارد جای آن‌ها استفاده می‌شود.' %}</p>
+        <div class="field-group"><label for="{{ form.shoulder_width_cm.id_for_label }}">{{ form.shoulder_width_cm.label }}</label>{{ form.shoulder_width_cm }}{{ form.shoulder_width_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.hip_width_cm.id_for_label }}">{{ form.hip_width_cm.label }}</label>{{ form.hip_width_cm }}{{ form.hip_width_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.elbow_width_cm.id_for_label }}">{{ form.elbow_width_cm.label }}</label>{{ form.elbow_width_cm }}{{ form.elbow_width_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.knee_width_cm.id_for_label }}">{{ form.knee_width_cm.label }}</label>{{ form.knee_width_cm }}{{ form.knee_width_cm.errors }}</div>
+        <div class="field-group"><label for="{{ form.arm_length_cm.id_for_label }}">{{ form.arm_length_cm.label }}</label>{{ form.arm_length_cm }}{{ form.arm_length_cm.errors }}</div>
+
+        <button type="submit" class="admin-primary-btn">{% if is_edit %}{% trans 'به‌روزرسانی' %}{% else %}{% trans 'ثبت' %}{% endif %}</button>
+    </form>
+</section>
+{% endblock %}

@@ -29,12 +29,32 @@
     </section>
 
     <section class="admin-menu-list">
+        <a href="{% url 'register:admin_supplement_list' %}" class="admin-menu-item">
+            <span>{% trans 'کتابخانه و قواعد مکمل ورزشی' %}</span>
+            <span aria-hidden="true">‹</span>
+        </a>
+        <a href="{% url 'register:admin_nutrition_food_list' %}" class="admin-menu-item">
+            <span>{% trans 'کتابخانه غذا و راهنمای تغذیه' %}</span>
+            <span aria-hidden="true">‹</span>
+        </a>
         <a href="{% url 'register:admin_automatic_programming' %}" class="admin-menu-item">
             <span>{% trans 'Automatic Programming' %}</span>
             <span aria-hidden="true">‹</span>
         </a>
         <a href="{% url 'register:admin_muscle_volume_landmarks' %}" class="admin-menu-item">
             <span>{% trans 'اهداف حجم هفتگی عضلات (MEV/MAV/MRV)' %}</span>
+            <span aria-hidden="true">‹</span>
+        </a>
+        <a href="{% url 'register:admin_age_training_rules' %}" class="admin-menu-item">
+            <span>{% trans 'قواعد تمرینی گروه‌های سنی' %}</span>
+            <span aria-hidden="true">‹</span>
+        </a>
+        <a href="{% url 'register:admin_somatotype_training_rules' %}" class="admin-menu-item">
+            <span>{% trans 'قواعد تمرینی تیپ‌های بدنی' %}</span>
+            <span aria-hidden="true">‹</span>
+        </a>
+        <a href="{% url 'register:admin_movement_features' %}" class="admin-menu-item">
+            <span>{% trans 'برچسب‌های ویژگی حرکتی' %}</span>
             <span aria-hidden="true">‹</span>
         </a>
         <a href="{% url 'register:admin_program_templates' %}" class="admin-menu-item">

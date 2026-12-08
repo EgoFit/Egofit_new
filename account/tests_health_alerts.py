@@ -17,6 +17,7 @@ from account.models import (
 )
 from account.services.health_alert_service import HealthAlertService
 from account.services.mood_service import MoodService
+from account.services.psych_test_service import PsychTestService
 from account.tasks.health_alert_tasks import scan_athlete_health_trends
 
 
@@ -258,6 +259,29 @@ class HealthAlertServiceTests(TestCase):
         self.assertIn("ضربان قلب استراحتی", body)
         self.assertIn("60", body)
         self.assertIn("72", body)
+
+    def test_psychological_test_alert_shows_score_assessment_and_follow_up_in_both_portals(self):
+        psych_service = PsychTestService()
+        psych_service.submit(self.athlete, "phq9", ["2"] * 9)
+        psych_service.submit(self.athlete, "asrs", ["2", "2", "3", "3", "3", "4"])
+
+        for recipient, route_name in (
+            (self.admin, "register:admin_search"),
+            (self.coach, "register:coach_dashboard"),
+        ):
+            with self.subTest(portal=route_name):
+                self.client.force_login(recipient)
+                response = self.client.get(reverse(route_name))
+                self.assertEqual(response.status_code, 200)
+                body = response.content.decode()
+                self.assertIn('data-testid="psych-test-result"', body)
+                self.assertIn("PHQ-9", body)
+                self.assertIn("18 / 27", body)
+                self.assertIn("متوسط تا شدید", body)
+                self.assertIn("پاسخ نیازمند پیگیری فوری", body)
+                self.assertIn("ASRS", body)
+                self.assertIn("غربالگری مثبت", body)
+                self.assertNotIn("از  به", body)
 
     @override_settings(WEBPUSH_VAPID_PUBLIC_KEY="public-key", WEBPUSH_VAPID_PRIVATE_KEY="private-key")
     def test_staff_can_register_browser_push_subscription(self):

@@ -1,0 +1,93 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n static %}
+
+{% block title %}{{ page_title }} | ایگوفیت{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen">
+    <header class="admin-screen__header admin-screen__header--split"><a class="admin-back-link" href="{% url 'register:admin_nutrition_food_list' %}" aria-label="{% trans 'بازگشت' %}">→</a><h1 class="admin-screen__title">{{ page_title }}</h1></header>
+    {% if not item %}
+        <section class="admin-form-panel nutrition-import-panel" data-nutrition-import
+                 data-lookup-url="{% url 'register:admin_nutrition_food_provider_lookup' %}"
+                 data-preview-url="{% url 'register:admin_nutrition_food_provider_preview' %}"
+                 data-translate-url="{% url 'register:admin_nutrition_food_translate' %}">
+            <h2>جستجو در منابع غذایی</h2>
+            <p class="admin-form-tip">یک نتیجه را انتخاب کنید تا مقادیر استاندارد ۱۰۰ گرم در فرم قرار بگیرد. پیش از ذخیره، نام و مقادیر را بررسی کنید.</p>
+            <form class="nutrition-import-search" data-food-search>
+                {% csrf_token %}
+                <label for="nutrition-provider">منبع</label>
+                <select class="admin-input" id="nutrition-provider" data-provider>
+                    <option value="usda" {% if not usda_configured %}disabled{% endif %}>USDA FoodData Central{% if not usda_configured %} (کلید تنظیم نشده){% endif %}</option>
+                    {% if api_ninjas_import_enabled %}<option value="api_ninjas">API Ninjas</option>{% endif %}
+                </select>
+                <label for="nutrition-provider-query">نام غذا به انگلیسی</label>
+                <input class="admin-input" id="nutrition-provider-query" type="search" maxlength="100" autocomplete="off" placeholder="مثلاً cooked lentils" data-query>
+                <button class="admin-secondary-btn" type="submit" data-search-button>جستجو</button>
+            </form>
+            {% if not usda_configured %}<p class="nutrition-import-note">برای فعال‌شدن USDA، مقدار <code>USDA_FDC_API_KEY</code> را در محیط سرور تنظیم کنید.</p>{% endif %}
+            {% if not api_ninjas_import_enabled %}<p class="nutrition-import-note">واردسازی API Ninjas خاموش است و فقط پس از تأیید مجوز ذخیره‌سازی در سرور فعال می‌شود.</p>{% endif %}
+            <div class="nutrition-import-status" role="status" aria-live="polite" data-status></div>
+            <div class="nutrition-import-results" data-results></div>
+        </section>
+    {% endif %}
+    <form method="post" class="admin-form-panel supplement-edit-form" data-nutrition-food-form data-translate-url="{% url 'register:admin_nutrition_food_translate' %}">
+        {% csrf_token %}
+        {{ form.import_token }}
+        {{ form.micronutrients }}
+        <div class="nutrition-import-status" role="status" aria-live="polite" data-translate-status></div>
+        {% if form.non_field_errors %}<div class="admin-form-errors">{{ form.non_field_errors }}</div>{% endif %}
+        <section class="nutrition-library-form-section">
+            <h2>مشخصات و مبنای داده</h2>
+            <div class="nutrition-library-form-grid">
+            {% for field in identity_fields %}
+            <div class="field-group {% if field.field.widget.input_type == 'checkbox' %}admin-checkbox-field{% endif %}">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}
+                {% if field.name == 'name_en' %}<button class="admin-secondary-btn admin-secondary-btn--small nutrition-translate-button" type="button" data-translate-button>ترجمه نام به فارسی</button>{% endif %}
+                {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
+                {% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}
+            </div>
+            {% endfor %}
+            </div>
+        </section>
+        <section class="nutrition-library-form-section">
+            <h2>درشت‌مغذی‌ها در مبنای ثبت‌شده</h2>
+            <p class="admin-form-tip">کربوهیدرات خالص فقط وقتی نمایش داده می‌شود که فیبر و الکل‌های قندی معلوم باشند. اگر مقدار الکل قندی در منبع وجود ندارد، آن را خالی بگذارید؛ صفر را فقط پس از تأیید وارد کنید.</p>
+            <div class="nutrition-library-form-grid nutrition-library-form-grid--macros">
+            {% for field in macro_fields %}
+                <div class="field-group"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>
+            {% endfor %}
+            </div>
+        </section>
+        <section class="nutrition-library-form-section">
+            <h2>ریز‌مغذی‌های موجود در منبع</h2>
+            <p class="admin-form-tip">مقادیر را برای هر ۱۰۰ گرم وارد کنید. اگر منبع مقداری ارائه نمی‌کند، خانه را خالی بگذارید؛ خالی به معنی صفر نیست.</p>
+            <div class="nutrition-library-form-grid nutrition-library-form-grid--micros">
+            {% for field in micronutrient_fields %}
+                <div class="field-group"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>
+            {% endfor %}
+            </div>
+        </section>
+        <section class="nutrition-library-form-section">
+            <h2>سازگاری و طبقه‌بندی</h2>
+            <div class="nutrition-library-form-grid">
+            {% for field in tag_fields %}
+                <div class="field-group"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>
+            {% endfor %}
+            </div>
+        </section>
+        <section class="nutrition-library-form-section nutrition-library-form-section--status">
+            <h2>وضعیت بازبینی</h2>
+            <p class="admin-form-tip">غذای بازبینی‌نشده در پیشنهادهای خودکار و فهرست انتخاب برنامه قرار نمی‌گیرد.</p>
+            {% for field in status_fields %}
+                <div class="field-group admin-checkbox-field"><label for="{{ field.id_for_label }}">{{ field }} {{ field.label }}</label>{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>
+            {% endfor %}
+        </section>
+        <div class="supplement-form-actions"><button class="admin-primary-btn" type="submit">{% trans 'ذخیره' %}</button><a class="admin-secondary-btn" href="{% url 'register:admin_nutrition_food_list' %}">{% trans 'انصراف' %}</a></div>
+    </form>
+</section>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="{% static 'js/admin-nutrition-food-import.js' %}" defer></script>
+{% endblock %}

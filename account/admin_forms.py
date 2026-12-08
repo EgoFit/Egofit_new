@@ -1,5 +1,6 @@
 import json
 import re
+from decimal import Decimal
 
 import jdatetime
 from django import forms
@@ -28,17 +29,22 @@ from account.models import (
     CardioExercise,
     CorrectiveExercise,
     AthleteTrainingProfile,
+    CALIPER_PROTOCOL_VERSION,
+    CIRCUMFERENCE_PROTOCOL_VERSION,
     Exercise,
     ExerciseBodyPart,
     ExerciseMovementType,
     Muscle,
     MeasurementMethod,
+    WeightMeasurementMethod,
     User,
     UserHealthRecord,
     WorkoutProgram,
     ExerciseAbnormalityType,
     ExerciseDifficultyLevel,
     ExerciseEquipmentType,
+    ExerciseGoal,
+    ExerciseMovementFeature,
     ExerciseRepetitionType,
     ExerciseRestType,
     ExerciseSetType,
@@ -47,10 +53,20 @@ from account.models import (
     TrainingGoal,
     ProgramTemplate,
     MuscleVolumeLandmark,
+    AgeTrainingRule,
+    SomatotypeTrainingRule,
+    SomatotypeAssessment,
+    NutritionPreferenceProfile,
+    NutritionFoodItem,
+    NutritionRecommendationPlan,
+    SupplementCatalogItem,
+    SupplementBrandProduct,
+    SupplementRecommendationRule,
 )
 from account.utils import calculate_age_from_jalali, combine_fullname, normalize_digits, normalize_phone_number
-from account.validators import validate_image_upload, validate_media_upload, validate_pdf_upload, validate_video_upload
+from account.validators import validate_audio_upload, validate_image_upload, validate_media_upload, validate_pdf_upload, validate_video_upload
 from account.services.exercise_goal_service import ExerciseGoalService
+from account.services.somatotype_service import FORMULA_VERSION
 
 
 class AdminUserSearchForm(forms.Form):
@@ -295,6 +311,17 @@ class AdminHealthRecordForm(forms.ModelForm):
         return cleaned
 
 
+class AdminHealthRecordAudioForm(forms.Form):
+    audio = forms.FileField(
+        required=False,
+        label=_("توضیح صوتی (اختیاری)"),
+        widget=forms.ClearableFileInput(attrs={"class": INPUT_CLASS, "accept": "audio/*"}),
+    )
+
+    def clean_audio(self):
+        return validate_audio_upload(self.cleaned_data.get("audio"))
+
+
 class DailyMoodForm(forms.Form):
     entry_date = JalaliDateField(
         # Dates are shown and accepted in the Jalali calendar on the profile.
@@ -449,12 +476,12 @@ def _clean_measurement_date(raw):
 class AdminCircumferenceForm(forms.ModelForm):
     class Meta:
         model = BodyCircumferenceMeasurement
-        exclude = ("user", "recorded_at", "measured_at", "measurement_source", "measured_by")
+        exclude = ("user", "recorded_at", "measured_at", "measurement_source", "measured_by", "legacy_id")
         widgets = {
             "measured_at_jalali": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": _("تاریخ ثبت (فرمت: سال/ماه/روز)")}),
             "measurement_method": forms.Select(attrs={"class": INPUT_CLASS}),
-            "protocol_version": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": _("برای نمونه: tape-v1")}),
-            "trial_number": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "step": 1, "dir": "ltr"}),
+            "weight_measurement_method": forms.Select(attrs={"class": INPUT_CLASS}),
+            "protocol_version": forms.TextInput(attrs={"class": INPUT_CLASS, "readonly": "readonly", "dir": "ltr"}),
             **{field: forms.NumberInput(attrs={"class": INPUT_CLASS, "step": "0.1", "dir": "ltr", "data-select-all-on-focus": "true"}) for field in (
                 "height_cm",
                 "weight_kg",
@@ -487,18 +514,48 @@ class AdminCircumferenceForm(forms.ModelForm):
             )},
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(
+        self,
+        *args,
+        require_weight_measurement_method=True,
+        system_managed_metadata=True,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
-        self.fields["measurement_method"].required = False
+        self.require_weight_measurement_method = require_weight_measurement_method
         self.fields["trial_number"].required = False
+        if system_managed_metadata:
+            protocol_version = (
+                self.instance.protocol_version
+                if self.instance.pk
+                else CIRCUMFERENCE_PROTOCOL_VERSION
+            )
+            self.initial["protocol_version"] = protocol_version
+            self.fields["protocol_version"].initial = protocol_version
+            self.fields["protocol_version"].disabled = True
+            self.fields["protocol_version"].help_text = _(
+                "نسخه پروتکل به‌صورت خودکار توسط سیستم تعیین می‌شود."
+            )
+            self.fields.pop("trial_number")
+        self.fields["measurement_method"].required = False
+        self.fields["weight_measurement_method"].required = False
+        self.fields["weight_measurement_method"].help_text = _(
+            "اگر وزن را ثبت می‌کنید، روش اندازه‌گیری وزن را هم انتخاب کنید."
+        )
 
     def clean(self):
         cleaned = super().clean()
         cleaned.setdefault("measurement_method", MeasurementMethod.TAPE)
         if not cleaned.get("measurement_method"):
             cleaned["measurement_method"] = MeasurementMethod.TAPE
-        if not cleaned.get("trial_number"):
+        if "trial_number" in cleaned and not cleaned.get("trial_number"):
             cleaned["trial_number"] = 1
+        weight = cleaned.get("weight_kg")
+        weight_method = cleaned.get("weight_measurement_method")
+        if weight is not None and self.require_weight_measurement_method and not weight_method:
+            self.add_error("weight_measurement_method", _("برای ثبت وزن، روش اندازه‌گیری آن را انتخاب کنید."))
+        elif weight is None:
+            cleaned["weight_measurement_method"] = ""
         for name, field in self.fields.items():
             if not isinstance(field, forms.DecimalField):
                 continue
@@ -520,12 +577,11 @@ class AdminCircumferenceForm(forms.ModelForm):
 class AdminCaliperForm(forms.ModelForm):
     class Meta:
         model = CaliperMeasurement
-        exclude = ("user", "recorded_at", "measured_at", "measurement_source", "measured_by")
+        exclude = ("user", "recorded_at", "measured_at", "measurement_source", "measured_by", "legacy_id")
         widgets = {
             "measured_at_jalali": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": _("تاریخ ثبت (فرمت: سال/ماه/روز)")}),
             "measurement_method": forms.Select(attrs={"class": INPUT_CLASS}),
-            "protocol_version": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": _("برای نمونه: skinfold-v1")}),
-            "trial_number": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "step": 1, "dir": "ltr"}),
+            "protocol_version": forms.TextInput(attrs={"class": INPUT_CLASS, "readonly": "readonly", "dir": "ltr"}),
             **{field: forms.NumberInput(attrs={"class": INPUT_CLASS, "step": "0.1", "dir": "ltr", "data-select-all-on-focus": "true"}) for field in (
                 "chest_armpit_men_mm",
                 "axilla_mm",
@@ -540,16 +596,29 @@ class AdminCaliperForm(forms.ModelForm):
             )},
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, system_managed_metadata=True, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["measurement_method"].required = False
         self.fields["trial_number"].required = False
+        if system_managed_metadata:
+            protocol_version = (
+                self.instance.protocol_version
+                if self.instance.pk
+                else CALIPER_PROTOCOL_VERSION
+            )
+            self.initial["protocol_version"] = protocol_version
+            self.fields["protocol_version"].initial = protocol_version
+            self.fields["protocol_version"].disabled = True
+            self.fields["protocol_version"].help_text = _(
+                "نسخه پروتکل به‌صورت خودکار توسط سیستم تعیین می‌شود."
+            )
+            self.fields.pop("trial_number")
+        self.fields["measurement_method"].required = False
 
     def clean(self):
         cleaned = super().clean()
         if not cleaned.get("measurement_method"):
             cleaned["measurement_method"] = MeasurementMethod.SKINFOLD_CALIPER
-        if not cleaned.get("trial_number"):
+        if "trial_number" in cleaned and not cleaned.get("trial_number"):
             cleaned["trial_number"] = 1
         for name, field in self.fields.items():
             if not isinstance(field, forms.DecimalField):
@@ -561,6 +630,521 @@ class AdminCaliperForm(forms.ModelForm):
 
     def clean_measured_at_jalali(self):
         return _clean_measurement_date(self.cleaned_data.get("measured_at_jalali"))
+
+
+class SomatotypeAssessmentForm(forms.ModelForm):
+    source_measurement_date = forms.ChoiceField(
+        label=_("پرکردن از اندازه‌گیری‌های ثبت‌شده"),
+        required=False,
+        choices=(("", _("تاریخ اندازه‌گیری را انتخاب کنید")),),
+        help_text=_("با انتخاب تاریخ، مقادیر موجود دورسنجی و کالیپر در فیلدهای متناظر قرار می‌گیرند؛ خانه‌های خالی را تکمیل کنید."),
+        widget=forms.Select(attrs={"class": INPUT_CLASS, "data-somatotype-source-date": "true"}),
+    )
+
+    class Meta:
+        model = SomatotypeAssessment
+        fields = (
+            "measured_on", "measurement_source", "protocol_version", "protocol_confirmed",
+            "stature_method", "weight_method", "tape_method", "skinfold_method", "breadth_method",
+            "height_cm", "weight_kg", "triceps_skinfold_mm", "subscapular_skinfold_mm",
+            "supraspinale_skinfold_mm", "medial_calf_skinfold_mm", "humerus_breadth_cm",
+            "femur_breadth_cm", "flexed_arm_girth_cm", "calf_girth_cm",
+        )
+        widgets = {
+            "measured_on": forms.DateInput(attrs={"class": INPUT_CLASS, "type": "date", "dir": "ltr"}),
+            "measurement_source": forms.Select(attrs={"class": INPUT_CLASS}),
+            "protocol_version": forms.HiddenInput(),
+            "protocol_confirmed": forms.CheckboxInput(attrs={"class": "coach-request-checkbox"}),
+            "stature_method": forms.Select(attrs={"class": INPUT_CLASS}),
+            "weight_method": forms.Select(attrs={"class": INPUT_CLASS}),
+            "tape_method": forms.Select(attrs={"class": INPUT_CLASS}),
+            "skinfold_method": forms.Select(attrs={"class": INPUT_CLASS}),
+            "breadth_method": forms.Select(attrs={"class": INPUT_CLASS}),
+            **{name: forms.NumberInput(attrs={"class": INPUT_CLASS, "inputmode": "decimal", "dir": "ltr", "step": "0.1" if name in {"height_cm", "weight_kg"} else "0.01", "min": "0"}) for name in (
+                "height_cm", "weight_kg", "triceps_skinfold_mm", "subscapular_skinfold_mm",
+                "supraspinale_skinfold_mm", "medial_calf_skinfold_mm", "humerus_breadth_cm",
+                "femur_breadth_cm", "flexed_arm_girth_cm", "calf_girth_cm",
+            )},
+        }
+
+    def __init__(self, *args, **kwargs):
+        measurement_date_choices = kwargs.pop("measurement_date_choices", ())
+        initial = kwargs.setdefault("initial", {})
+        initial.setdefault("measurement_source", "admin")
+        initial.setdefault("protocol_version", FORMULA_VERSION)
+        super().__init__(*args, **kwargs)
+        self.fields["source_measurement_date"].choices = (
+            (("", _("انتخاب تاریخ (اختیاری)")),) + tuple(measurement_date_choices)
+        )
+        self.fields["protocol_version"].initial = FORMULA_VERSION
+        self.fields["protocol_confirmed"].help_text = _(
+            "پرشدن خودکار فیلدها به‌تنهایی تطابق محل اندازه‌گیری را تأیید نمی‌کند؛ فقط پس از بررسی محل‌ها و ابزارها این گزینه را فعال کنید."
+        )
+        self.fields["measurement_source"].choices = tuple(
+            choice for choice in self.fields["measurement_source"].choices
+            if choice[0] in {"admin", "coach"}
+        )
+        for name, _label in (
+            ("height_cm", ""), ("weight_kg", ""), ("triceps_skinfold_mm", ""),
+            ("subscapular_skinfold_mm", ""), ("supraspinale_skinfold_mm", ""),
+            ("medial_calf_skinfold_mm", ""), ("humerus_breadth_cm", ""),
+            ("femur_breadth_cm", ""), ("flexed_arm_girth_cm", ""), ("calf_girth_cm", ""),
+        ):
+            self.fields[name].required = False
+        self.order_fields((
+            "measured_on", "source_measurement_date", "measurement_source", "protocol_version",
+            "protocol_confirmed", "stature_method", "weight_method", "tape_method",
+            "skinfold_method", "breadth_method", "height_cm", "weight_kg",
+            "triceps_skinfold_mm", "subscapular_skinfold_mm", "supraspinale_skinfold_mm",
+            "medial_calf_skinfold_mm", "humerus_breadth_cm", "femur_breadth_cm",
+            "flexed_arm_girth_cm", "calf_girth_cm",
+        ))
+
+    def clean_protocol_version(self):
+        value = self.cleaned_data.get("protocol_version") or FORMULA_VERSION
+        if value != FORMULA_VERSION:
+            raise forms.ValidationError(_("نسخهٔ پروتکل پشتیبانی نمی‌شود."))
+        return value
+
+
+STRUCTURED_EXCLUSION_CHOICES = (
+    ("dairy", _("لبنیات")),
+    ("gluten", _("گلوتن")),
+    ("nuts", _("مغزها")),
+    ("shellfish", _("صدف")),
+    ("fish", _("ماهی")),
+    ("eggs", _("تخم‌مرغ")),
+    ("soy", _("سویا")),
+    ("red_meat", _("گوشت قرمز")),
+    ("poultry", _("مرغ و پرندگان")),
+    ("legumes", _("حبوبات")),
+    ("pork", _("گوشت خوک")),
+)
+
+CUISINE_CHOICES = (
+    ("persian", _("ایرانی")),
+    ("mediterranean", _("مدیترانه‌ای")),
+    ("asian", _("آسیایی")),
+    ("international", _("بین‌المللی")),
+    ("western", _("غربی")),
+    ("other", _("سایر")),
+)
+
+
+class NutritionPreferenceProfileForm(forms.ModelForm):
+    structured_exclusions = forms.MultipleChoiceField(
+        choices=STRUCTURED_EXCLUSION_CHOICES,
+        required=False,
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "nutrition-check-chip"}),
+        label=_("پرهیزهای ساختاریافته"),
+    )
+    cuisine_preferences = forms.MultipleChoiceField(
+        choices=CUISINE_CHOICES,
+        required=False,
+        widget=forms.CheckboxSelectMultiple(attrs={"class": "nutrition-check-chip"}),
+        label=_("سلیقه‌های آشپزی"),
+    )
+
+    class Meta:
+        model = NutritionPreferenceProfile
+        fields = (
+            "goal",
+            "energy_goal",
+            "dietary_pattern",
+            "meals_per_day",
+            "training_time",
+            "fasting_protocol",
+            "preferred_eating_window_start",
+            "preferred_eating_window_end",
+            "max_prep_minutes",
+            "budget_level",
+            "food_preferences",
+            "disliked_foods",
+            "dietary_exclusions",
+            "structured_exclusions",
+            "cuisine_preferences",
+        )
+        widgets = {
+            "goal": forms.Select(attrs={"class": INPUT_CLASS}),
+            "energy_goal": forms.Select(attrs={"class": INPUT_CLASS}),
+            "dietary_pattern": forms.Select(attrs={"class": INPUT_CLASS}),
+            "meals_per_day": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 2, "max": 6, "dir": "ltr"}),
+            "training_time": forms.Select(attrs={"class": INPUT_CLASS}),
+            "fasting_protocol": forms.Select(attrs={"class": INPUT_CLASS}),
+            "preferred_eating_window_start": forms.TimeInput(attrs={"class": INPUT_CLASS, "type": "time", "dir": "ltr"}),
+            "preferred_eating_window_end": forms.TimeInput(attrs={"class": INPUT_CLASS, "type": "time", "dir": "ltr"}),
+            "max_prep_minutes": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 10, "max": 120, "step": 5, "dir": "ltr"}),
+            "budget_level": forms.Select(attrs={"class": INPUT_CLASS}),
+            "food_preferences": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 2000}),
+            "disliked_foods": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "maxlength": 2000}),
+            "dietary_exclusions": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 2000}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            self.fields["structured_exclusions"].initial = self.instance.structured_exclusions_list
+            self.fields["cuisine_preferences"].initial = self.instance.cuisine_preferences_list
+
+    def clean_structured_exclusions(self):
+        return list(dict.fromkeys(self.cleaned_data.get("structured_exclusions") or []))
+
+    def clean_cuisine_preferences(self):
+        return list(dict.fromkeys(self.cleaned_data.get("cuisine_preferences") or []))
+
+
+class NutritionFoodItemForm(forms.ModelForm):
+    import_token = forms.CharField(required=False, widget=forms.HiddenInput())
+    micronutrients = forms.JSONField(required=False, widget=forms.HiddenInput())
+    calcium_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["calcium_mg"])
+    iron_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["iron_mg"])
+    magnesium_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["magnesium_mg"])
+    potassium_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["potassium_mg"])
+    sodium_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["sodium_mg"])
+    zinc_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["zinc_mg"])
+    selenium_mcg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["selenium_mcg"])
+    vitamin_c_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["vitamin_c_mg"])
+    vitamin_b12_mcg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["vitamin_b12_mcg"])
+    vitamin_d_mcg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["vitamin_d_mcg"])
+    meal_slots = forms.CharField(required=False, label=_("وعده‌های مناسب"))
+    dietary_patterns = forms.CharField(
+        required=False,
+        label=_("الگوهای غذایی سازگار"),
+        help_text=_("کلیدهای رایج: omnivore، vegetarian، vegan، pescatarian، ketogenic، mediterranean."),
+    )
+    goal_tags = forms.CharField(required=False, label=_("اهداف سازگار"))
+    somatotype_tags = forms.CharField(required=False, label=_("تگ‌های سوماتوتیپ"))
+    exclusion_tags = forms.CharField(required=False, label=_("تگ‌های حساسیت/پرهیز"))
+    cuisine_tags = forms.CharField(required=False, label=_("سلیقه‌های آشپزی"))
+
+    class Meta:
+        model = NutritionFoodItem
+        fields = (
+            "name", "name_en", "category", "serving_description", "serving_grams", "note", "evidence_sources",
+            "calories_kcal", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_alcohols_g", "micronutrients",
+            "meal_slots", "dietary_patterns", "goal_tags", "somatotype_tags",
+            "exclusion_tags", "cuisine_tags",
+            "endomorphy_multiplier", "mesomorphy_multiplier", "ectomorphy_multiplier",
+            "is_active", "is_reviewed",
+        )
+        widgets = {
+            "name": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120}),
+            "name_en": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120, "dir": "ltr"}),
+            "category": forms.Select(attrs={"class": INPUT_CLASS}),
+            "serving_description": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 160}),
+            "serving_grams": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.1", "dir": "ltr"}),
+            "note": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 240}),
+            "evidence_sources": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "maxlength": 2000}),
+            "calories_kcal": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.1", "dir": "ltr"}),
+            "protein_g": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.1", "dir": "ltr"}),
+            "carbs_g": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.1", "dir": "ltr"}),
+            "fat_g": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.1", "dir": "ltr"}),
+            "fiber_g": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.1", "dir": "ltr"}),
+            "sugar_alcohols_g": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.01", "dir": "ltr"}),
+            "micronutrients": forms.HiddenInput(),
+            "meal_slots": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
+            "dietary_patterns": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
+            "goal_tags": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
+            "somatotype_tags": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
+            "exclusion_tags": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
+            "cuisine_tags": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
+            "endomorphy_multiplier": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0.80", "max": "1.20", "step": "0.01", "dir": "ltr"}),
+            "mesomorphy_multiplier": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0.80", "max": "1.20", "step": "0.01", "dir": "ltr"}),
+            "ectomorphy_multiplier": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0.80", "max": "1.20", "step": "0.01", "dir": "ltr"}),
+            "is_active": forms.CheckboxInput(attrs={"class": "admin-checkbox"}),
+            "is_reviewed": forms.CheckboxInput(attrs={"class": "admin-checkbox"}),
+        }
+
+    JSON_LIST_FIELDS = ("meal_slots", "dietary_patterns", "goal_tags", "somatotype_tags", "exclusion_tags", "cuisine_tags")
+
+    def __init__(self, *args, **kwargs):
+        data = kwargs.get("data", args[0] if args else None)
+        if data is not None:
+            normalized = data.copy()
+            if isinstance(normalized.get("micronutrients"), dict):
+                normalized["micronutrients"] = json.dumps(normalized["micronutrients"], ensure_ascii=False)
+            for name in self.JSON_LIST_FIELDS:
+                value = normalized.get(name)
+                if isinstance(value, (list, tuple)):
+                    normalized[name] = ", ".join(str(item) for item in value)
+            if args:
+                args = (normalized,) + args[1:]
+            else:
+                kwargs["data"] = normalized
+        super().__init__(*args, **kwargs)
+        for name in NutritionFoodItem.MICRONUTRIENT_FIELDS:
+            self.fields[name].widget.attrs.update({"class": INPUT_CLASS, "min": "0", "step": "0.01", "dir": "ltr"})
+            if self.instance and self.instance.pk:
+                self.fields[name].initial = (self.instance.micronutrients or {}).get(name, "")
+        for name in self.JSON_LIST_FIELDS:
+            self.fields[name].help_text = (
+                _("کلیدهای رایج: omnivore، vegetarian، vegan، pescatarian، ketogenic، mediterranean. مقادیر را با کاما جدا کنید.")
+                if name == "dietary_patterns"
+                else _("مقادیر را با کاما جدا کنید.")
+            )
+            if self.instance and self.instance.pk:
+                self.fields[name].initial = ", ".join(self.instance.__dict__.get(name) or [])
+        for name in ("endomorphy_multiplier", "mesomorphy_multiplier", "ectomorphy_multiplier"):
+            self.fields[name].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        for name in self.JSON_LIST_FIELDS:
+            raw = cleaned.get(name) or ""
+            cleaned[name] = [item.strip() for item in raw.replace("،", ",").split(",") if item.strip()]
+        for name in ("endomorphy_multiplier", "mesomorphy_multiplier", "ectomorphy_multiplier"):
+            if cleaned.get(name) in (None, ""):
+                cleaned[name] = Decimal("1.00")
+        posted_micronutrients = cleaned.get("micronutrients") or {}
+        if not isinstance(posted_micronutrients, dict):
+            self.add_error("micronutrients", _("ساختار ریزمغذی‌ها معتبر نیست."))
+            posted_micronutrients = {}
+        allowed_micronutrients = set(NutritionFoodItem.MICRONUTRIENT_FIELDS)
+        if set(posted_micronutrients) - allowed_micronutrients:
+            self.add_error("micronutrients", _("کلید ریزمغذی پشتیبانی نمی‌شود."))
+        micros = {}
+        visible_fields_posted = any(name in self.data for name in allowed_micronutrients)
+        if visible_fields_posted:
+            for name in allowed_micronutrients:
+                value = cleaned.get(name)
+                if value is not None:
+                    micros[name] = format(value, "f")
+        else:
+            for name, value in posted_micronutrients.items():
+                try:
+                    number = Decimal(str(value))
+                except (InvalidOperation, TypeError, ValueError):
+                    self.add_error("micronutrients", _("مقدار ریزمغذی باید عددی باشد."))
+                    continue
+                if number < 0:
+                    self.add_error("micronutrients", _("مقدار ریزمغذی نمی‌تواند منفی باشد."))
+                    continue
+                micros[name] = format(number, "f")
+        cleaned["micronutrients"] = micros
+        sugar_alcohols = cleaned.get("sugar_alcohols_g")
+        if sugar_alcohols is not None and (
+            Decimal(str(cleaned.get("fiber_g") or 0)) + sugar_alcohols
+        ) > Decimal(str(cleaned.get("carbs_g") or 0)):
+            self.add_error("sugar_alcohols_g", _("مجموع فیبر و الکل‌های قندی نباید از کربوهیدرات کل بیشتر باشد."))
+        if (
+            cleaned.get("is_reviewed")
+            and not cleaned.get("import_token")
+            and not (cleaned.get("evidence_sources") or "").strip()
+        ):
+            self.add_error("evidence_sources", _("برای بازبینی غذا، منبع یا شناسهٔ داده را ثبت کنید."))
+        return cleaned
+
+
+class NutritionPlanMetaForm(forms.Form):
+    ketogenic_protocol = forms.ChoiceField(
+        choices=NutritionRecommendationPlan.KetogenicProtocol.choices,
+        required=False,
+        label=_("پروتکل کتوژنیک برنامه"),
+        widget=forms.Select(attrs={"class": INPUT_CLASS}),
+    )
+    fasting_protocol = forms.ChoiceField(
+        choices=NutritionRecommendationPlan.FastingProtocol.choices,
+        required=False,
+        label=_("فستینگ زمان‌محدود تأییدشده"),
+        widget=forms.Select(attrs={"class": INPUT_CLASS}),
+    )
+    eating_window_start = forms.TimeField(
+        required=False,
+        label=_("شروع پنجرهٔ غذا"),
+        widget=forms.TimeInput(attrs={"class": INPUT_CLASS, "type": "time", "dir": "ltr"}),
+    )
+    eating_window_end = forms.TimeField(
+        required=False,
+        label=_("پایان پنجرهٔ غذا"),
+        widget=forms.TimeInput(attrs={"class": INPUT_CLASS, "type": "time", "dir": "ltr"}),
+    )
+    workout_time = forms.TimeField(
+        required=False,
+        label=_("زمان تمرین (اختیاری)"),
+        widget=forms.TimeInput(attrs={"class": INPUT_CLASS, "type": "time", "dir": "ltr"}),
+    )
+    title = forms.CharField(
+        max_length=160,
+        label=_("عنوان برنامه"),
+        widget=forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 160}),
+    )
+    athlete_note = forms.CharField(
+        required=False,
+        label=_("یادداشت برای ورزشکار"),
+        widget=forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 2000}),
+    )
+    internal_note = forms.CharField(
+        required=False,
+        label=_("یادداشت داخلی (فقط مربی/ادمین)"),
+        widget=forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 2000}),
+    )
+    valid_from = JalaliDateField(
+        required=False,
+        label=_("معتبر از"),
+        widget=_jalali_date_widget(),
+    )
+    valid_to = JalaliDateField(
+        required=False,
+        label=_("معتبر تا"),
+        widget=_jalali_date_widget(),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        start = cleaned.get("valid_from")
+        end = cleaned.get("valid_to")
+        if start and end and end < start:
+            self.add_error("valid_to", _("تاریخ پایان نباید قبل از تاریخ شروع باشد."))
+        from account.domain.nutrition_timing import validate_fasting_window
+
+        error = validate_fasting_window(
+            cleaned.get("fasting_protocol") or "",
+            cleaned.get("eating_window_start"),
+            cleaned.get("eating_window_end"),
+        )
+        if error == "window_without_protocol":
+            self.add_error("fasting_protocol", _("برای ساعت پنجرهٔ غذا، پروتکل فستینگ انتخاب کنید."))
+        elif error == "missing_window":
+            self.add_error("eating_window_start", _("برای برنامهٔ فستینگ، ساعت شروع و پایان را وارد کنید."))
+        elif error == "duration_mismatch":
+            self.add_error("eating_window_end", _("فاصلهٔ ساعت‌ها با پروتکل فستینگ هماهنگ نیست."))
+        elif error:
+            self.add_error("fasting_protocol", _("پروتکل فستینگ معتبر نیست."))
+        return cleaned
+
+
+class SupplementCatalogItemForm(forms.ModelForm):
+    class Meta:
+        model = SupplementCatalogItem
+        fields = (
+            "name", "name_en", "active_ingredient", "category", "use_family", "ais_group", "form", "dietary_compatibility",
+            "ketogenic_compatibility", "serving_description", "net_carbs_g_per_serving",
+            "evidence_level", "evidence_summary", "evidence_sources", "safety_notes",
+            "contraindications", "drug_interactions", "product_verification",
+            "is_active", "is_reviewed",
+        )
+        widgets = {
+            "name": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120}),
+            "name_en": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120, "dir": "ltr"}),
+            "active_ingredient": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120}),
+            "category": forms.Select(attrs={"class": INPUT_CLASS}),
+            "use_family": forms.Select(attrs={"class": INPUT_CLASS}),
+            "ais_group": forms.Select(attrs={"class": INPUT_CLASS}),
+            "form": forms.Select(attrs={"class": INPUT_CLASS}),
+            "dietary_compatibility": forms.Select(attrs={"class": INPUT_CLASS}),
+            "ketogenic_compatibility": forms.Select(attrs={"class": INPUT_CLASS}),
+            "serving_description": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120}),
+            "net_carbs_g_per_serving": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.01", "dir": "ltr"}),
+            "evidence_level": forms.Select(attrs={"class": INPUT_CLASS}),
+            "evidence_summary": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 3000}),
+            "evidence_sources": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 3000}),
+            "safety_notes": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 3000}),
+            "contraindications": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 3000}),
+            "drug_interactions": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 3000}),
+            "product_verification": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 3000}),
+            "is_active": forms.CheckboxInput(attrs={"class": "admin-checkbox"}),
+            "is_reviewed": forms.CheckboxInput(attrs={"class": "admin-checkbox"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["ketogenic_compatibility"].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        if not cleaned.get("ketogenic_compatibility"):
+            cleaned["ketogenic_compatibility"] = SupplementCatalogItem.KetogenicCompatibility.UNKNOWN
+        if cleaned.get("is_reviewed"):
+            required_review_fields = (
+                ("evidence_summary", _("برای تأیید علمی، خلاصهٔ شواهد را ثبت کنید.")),
+                ("evidence_sources", _("برای تأیید علمی، منبع یا ارجاع ثبت کنید.")),
+                ("safety_notes", _("برای تأیید علمی، هشدارها و ملاحظات ایمنی را ثبت کنید.")),
+                ("contraindications", _("موارد منع مصرف را ثبت کنید؛ در صورت نبود مورد، «ندارد» بنویسید.")),
+                ("drug_interactions", _("تداخل دارویی را ثبت کنید؛ در صورت نبود مورد، «ندارد» بنویسید.")),
+                ("product_verification", _("راستی‌آزمایی محصول یا روش تأیید برند را ثبت کنید.")),
+            )
+            for field, message in required_review_fields:
+                if not (cleaned.get(field) or "").strip():
+                    self.add_error(field, message)
+        return cleaned
+
+
+class SupplementBrandProductReviewForm(forms.ModelForm):
+    approve = forms.BooleanField(
+        required=False,
+        label=_("تأیید این محصول برای انتخاب در برنامه‌ها"),
+        widget=forms.CheckboxInput(attrs={"class": "admin-checkbox"}),
+    )
+
+    class Meta:
+        model = SupplementBrandProduct
+        fields = ("name_fa", "product_type", "supplements")
+        widgets = {
+            "name_fa": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 200}),
+            "product_type": forms.Select(attrs={"class": INPUT_CLASS}),
+            "supplements": forms.CheckboxSelectMultiple(attrs={"class": "admin-checkbox-list"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["supplements"].queryset = SupplementCatalogItem.objects.filter(
+            is_active=True, is_reviewed=True
+        ).order_by("name")
+        self.fields["approve"].initial = bool(
+            self.instance.pk
+            and self.instance.registry_status == SupplementBrandProduct.RegistryStatus.VERIFIED
+        )
+        self.fields["supplements"].help_text = _("فقط مواد مؤثرهٔ بازبینی‌شده در کتابخانه نمایش داده می‌شوند.")
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("approve"):
+            if self.instance.registry_status == SupplementBrandProduct.RegistryStatus.STALE:
+                self.add_error("approve", _("این محصول دیگر در فهرست جاری نیست و قابل تأیید نیست."))
+            if not cleaned.get("product_type"):
+                self.add_error("product_type", _("برای تأیید، نوع محصول را مشخص کنید."))
+            if not cleaned.get("supplements"):
+                self.add_error("supplements", _("برای تأیید، دست‌کم یک مادهٔ مؤثرهٔ مرتبط انتخاب کنید."))
+        return cleaned
+
+
+class SupplementRecommendationRuleForm(forms.ModelForm):
+    class Meta:
+        model = SupplementRecommendationRule
+        fields = (
+            "goal", "dose_min", "dose_max", "suggested_dose", "dose_unit", "frequency",
+            "timing", "rationale", "duration", "monitoring_notes", "age_min", "age_max", "requires_human_review",
+            "is_auto_suggested", "is_active",
+        )
+        widgets = {
+            "goal": forms.Select(attrs={"class": INPUT_CLASS}),
+            "dose_min": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0.001", "step": "0.001", "dir": "ltr"}),
+            "dose_max": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0.001", "step": "0.001", "dir": "ltr"}),
+            "suggested_dose": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0.001", "step": "0.001", "dir": "ltr"}),
+            "dose_unit": forms.Select(attrs={"class": INPUT_CLASS}),
+            "frequency": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120}),
+            "timing": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120}),
+            "rationale": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 3000}),
+            "duration": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120}),
+            "monitoring_notes": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 3, "maxlength": 3000}),
+            "age_min": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 120, "dir": "ltr"}),
+            "age_max": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 120, "dir": "ltr"}),
+            "requires_human_review": forms.CheckboxInput(attrs={"class": "admin-checkbox"}),
+            "is_auto_suggested": forms.CheckboxInput(attrs={"class": "admin-checkbox"}),
+            "is_active": forms.CheckboxInput(attrs={"class": "admin-checkbox"}),
+        }
+
+    def __init__(self, *args, supplement=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.supplement = supplement or getattr(self.instance, "supplement", None)
+        if self.supplement and self.supplement.ais_group != SupplementCatalogItem.AISGroup.A:
+            self.fields["is_auto_suggested"].initial = False
+
+    def clean_is_auto_suggested(self):
+        enabled = self.cleaned_data.get("is_auto_suggested")
+        if enabled and self.supplement and self.supplement.ais_group != SupplementCatalogItem.AISGroup.A:
+            raise forms.ValidationError(_("پیشنهاد خودکار فقط برای مکمل‌های گروه A مجاز است."))
+        return enabled
 
 
 class AdminClientMediaForm(forms.ModelForm):
@@ -734,16 +1318,6 @@ class LookupCatalogModelForm(forms.ModelForm):
     def clean_method(self):
         return self.cleaned_data.get("method") or ExerciseTrainingMethod.NORMAL
 
-    reps = forms.CharField(
-        max_length=100,
-        label=_("تعداد تکرار"),
-        widget=forms.TextInput(attrs={"class": INPUT_CLASS, "dir": "ltr"}),
-    )
-
-    def clean_reps(self):
-        value = self.cleaned_data["reps"]
-        return re.sub(r"\s*([.+<>])\s*", r"\1", value)
-
     def clean(self):
         cleaned = super().clean()
         model = self._meta.model
@@ -769,6 +1343,18 @@ class LookupCatalogModelForm(forms.ModelForm):
         return cleaned
 
 
+class RepetitionLookupCatalogModelForm(LookupCatalogModelForm):
+    reps = forms.CharField(
+        max_length=100,
+        label=_("تعداد تکرار"),
+        widget=forms.TextInput(attrs={"class": INPUT_CLASS, "dir": "ltr"}),
+    )
+
+    def clean_reps(self):
+        value = self.cleaned_data["reps"]
+        return re.sub(r"\s*([.+<>])\s*", r"\1", value)
+
+
 def build_lookup_form(model, *, fields=("name", "name_en"), data=None, instance=None):
     widgets = {
         field: forms.TextInput(
@@ -789,11 +1375,12 @@ def build_lookup_form(model, *, fields=("name", "name_en"), data=None, instance=
         )
     if model in {ExerciseSetType, ExerciseRepetitionType, ExerciseRestType}:
         widgets["method"] = forms.Select(attrs={"class": INPUT_CLASS})
-    base_form = (
-        LookupCatalogModelForm
-        if model in {ExerciseSetType, ExerciseRepetitionType, ExerciseRestType}
-        else forms.ModelForm
-    )
+    if model is ExerciseRepetitionType:
+        base_form = RepetitionLookupCatalogModelForm
+    elif model in {ExerciseSetType, ExerciseRestType}:
+        base_form = LookupCatalogModelForm
+    else:
+        base_form = forms.ModelForm
     form_class = forms.modelform_factory(model, form=base_form, fields=fields, widgets=widgets)
     form = form_class(data, instance=instance)
     if model in {ExerciseSetType, ExerciseRepetitionType, ExerciseRestType}:
@@ -902,6 +1489,7 @@ class ExerciseForm(forms.ModelForm):
             "importance_factor",
             "equipment_type",
             "required_equipment_types",
+            "movement_features",
             "excluded_abnormalities",
             "discouraged_abnormalities",
             "suitable_abnormalities",
@@ -926,6 +1514,7 @@ class ExerciseForm(forms.ModelForm):
             "sport_type": forms.Select(attrs={"class": INPUT_CLASS}),
             "equipment_type": forms.Select(attrs={"class": INPUT_CLASS}),
             "required_equipment_types": forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 5}),
+            "movement_features": forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 5}),
             "excluded_abnormalities": forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 5}),
             "discouraged_abnormalities": forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 5}),
             "suitable_abnormalities": forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 5}),
@@ -976,6 +1565,7 @@ class ExerciseForm(forms.ModelForm):
         self.fields["execution_equipment_type"].required = False
         self.fields["execution_equipment_type"].empty_label = _("نامشخص")
         self.fields["required_equipment_types"].queryset = ExerciseEquipmentType.objects.order_by("name")
+        self.fields["movement_features"].queryset = ExerciseMovementFeature.objects.order_by("name")
 
     def clean(self):
         cleaned = super().clean()
@@ -1015,6 +1605,132 @@ class ExerciseForm(forms.ModelForm):
     def clean_video_3(self):
         uploaded_file = self.cleaned_data.get("video_3")
         return validate_video_upload(uploaded_file) if isinstance(uploaded_file, UploadedFile) else uploaded_file
+
+
+class ExerciseMovementFeatureForm(forms.ModelForm):
+    match_terms = forms.CharField(
+        required=False,
+        label=_("کلیدواژه‌های تشخیص خودکار"),
+        help_text=_("هر عبارت را در یک خط بنویسید؛ نام فارسی و انگلیسی حرکت با این عبارت‌ها بررسی می‌شود."),
+        widget=forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 5, "dir": "auto"}),
+    )
+
+    class Meta:
+        model = ExerciseMovementFeature
+        fields = ("code", "name", "name_en", "match_terms", "enforces_repetition_cap", "is_active")
+        widgets = {
+            "code": forms.TextInput(attrs={"class": INPUT_CLASS, "dir": "ltr"}),
+            "name": forms.TextInput(attrs={"class": INPUT_CLASS}),
+            "name_en": forms.TextInput(attrs={"class": INPUT_CLASS, "dir": "ltr"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            self.initial["match_terms"] = "\n".join(self.instance.match_terms or [])
+
+    def clean_match_terms(self):
+        return list(dict.fromkeys(
+            value.strip()
+            for value in self.cleaned_data.get("match_terms", "").splitlines()
+            if value.strip()
+        ))
+
+
+class AgeTrainingRuleForm(forms.ModelForm):
+    goal = forms.ChoiceField(
+        required=False,
+        label=_("هدف تمرین"),
+        choices=(),
+        widget=forms.Select(attrs={"class": INPUT_CLASS}),
+    )
+
+    class Meta:
+        model = AgeTrainingRule
+        fields = (
+            "age_group", "rule_version", "age_min", "age_max", "goal", "method", "experience_band", "readiness_band",
+            "sets_min", "sets_max", "reps_min", "reps_max", "rest_seconds_min", "rest_seconds_max",
+            "target_rpe", "target_rir", "selection_reason", "review_warning", "is_active",
+        )
+        widgets = {
+            "age_group": forms.TextInput(attrs={"class": INPUT_CLASS}),
+            "rule_version": forms.TextInput(attrs={"class": INPUT_CLASS, "dir": "ltr"}),
+            "age_min": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "dir": "ltr"}),
+            "age_max": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "dir": "ltr"}),
+            "method": forms.Select(attrs={"class": INPUT_CLASS}),
+            "experience_band": forms.Select(attrs={"class": INPUT_CLASS}),
+            "readiness_band": forms.Select(attrs={"class": INPUT_CLASS}),
+            "sets_min": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "dir": "ltr"}),
+            "sets_max": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "dir": "ltr"}),
+            "reps_min": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "dir": "ltr"}),
+            "reps_max": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "dir": "ltr"}),
+            "rest_seconds_min": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "dir": "ltr"}),
+            "rest_seconds_max": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "dir": "ltr"}),
+            "target_rpe": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 10, "dir": "ltr"}),
+            "target_rir": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 10, "dir": "ltr"}),
+            "selection_reason": forms.TextInput(attrs={"class": INPUT_CLASS}),
+            "review_warning": forms.TextInput(attrs={"class": INPUT_CLASS}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        goals = [(item.name_en, item.name) for item in ExerciseGoal.objects.order_by("name")]
+        self.fields["goal"].choices = [("", _("همهٔ هدف‌ها")), *goals]
+        self.fields["target_rpe"].help_text = _("RPE از ۱ تا ۱۰ است؛ عدد کمتر یعنی تلاش سبک‌تر و تکرار باقیماندهٔ بیشتر.")
+        self.fields["target_rir"].help_text = _("RIR یعنی تعداد تکرارهای باکیفیتی که در پایان ست باقی می‌ماند.")
+
+
+class SomatotypeTrainingRuleForm(forms.ModelForm):
+    goal = forms.ChoiceField(
+        required=False,
+        label=_("هدف تمرین"),
+        choices=(),
+        widget=forms.Select(attrs={"class": INPUT_CLASS}),
+    )
+
+    class Meta:
+        model = SomatotypeTrainingRule
+        fields = (
+            "somatotype", "rule_version", "goal", "method", "experience_band",
+            "sets_min", "sets_max", "reps_min", "reps_max",
+            "rest_seconds_min", "rest_seconds_max", "target_rpe", "target_rir",
+            "session_duration_max_minutes", "deload_cycle_weeks", "allow_advanced_methods",
+            "recommended_sessions_min", "recommended_sessions_max",
+            "recommended_cardio_sessions", "compound_ratio",
+            "selection_reason", "review_warning", "is_active",
+        )
+        widgets = {
+            "somatotype": forms.Select(attrs={"class": INPUT_CLASS}),
+            "rule_version": forms.TextInput(attrs={"class": INPUT_CLASS, "dir": "ltr"}),
+            "method": forms.Select(attrs={"class": INPUT_CLASS}),
+            "experience_band": forms.Select(attrs={"class": INPUT_CLASS}),
+            "sets_min": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "dir": "ltr"}),
+            "sets_max": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "dir": "ltr"}),
+            "reps_min": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "dir": "ltr"}),
+            "reps_max": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "dir": "ltr"}),
+            "rest_seconds_min": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "dir": "ltr"}),
+            "rest_seconds_max": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "dir": "ltr"}),
+            "target_rpe": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 10, "dir": "ltr"}),
+            "target_rir": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 10, "dir": "ltr"}),
+            "session_duration_max_minutes": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 15, "max": 180, "dir": "ltr"}),
+            "deload_cycle_weeks": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 16, "dir": "ltr"}),
+            "recommended_sessions_min": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 7, "dir": "ltr"}),
+            "recommended_sessions_max": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 7, "dir": "ltr"}),
+            "recommended_cardio_sessions": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 7, "dir": "ltr"}),
+            "compound_ratio": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 100, "dir": "ltr"}),
+            "selection_reason": forms.TextInput(attrs={"class": INPUT_CLASS}),
+            "review_warning": forms.TextInput(attrs={"class": INPUT_CLASS}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        goals = [(item.name_en, item.name) for item in ExerciseGoal.objects.order_by("name")]
+        self.fields["goal"].choices = [("", _("همهٔ هدف‌ها")), *goals]
+        self.fields["target_rpe"].help_text = _("RPE از ۱ تا ۱۰ است؛ عدد کمتر یعنی تلاش سبک‌تر.")
+        self.fields["target_rir"].help_text = _("RIR یعنی تعداد تکرارهای باکیفیتی که در پایان ست باقی می‌ماند.")
+        self.fields["allow_advanced_methods"].help_text = _(
+            "اگر خاموش باشد، تکنیک‌هایی مثل دراپ‌ست و سوپرست به روش معمولی تنزل می‌یابند."
+        )
 
 
 class CardioExerciseForm(forms.ModelForm):
@@ -1184,6 +1900,12 @@ class WorkoutProgramPayloadForm(forms.Form):
         widget=forms.HiddenInput(),
         label=_("حرکت‌های اصلاحی"),
     )
+    supplements_json = forms.JSONField(
+        required=False,
+        initial=[],
+        widget=forms.HiddenInput(),
+        label=_("مکمل‌های برنامه"),
+    )
     generation_metadata_json = forms.JSONField(
         required=False,
         initial={},
@@ -1195,6 +1917,12 @@ class WorkoutProgramPayloadForm(forms.Form):
         value = self.cleaned_data["days_json"]
         if not isinstance(value, list):
             raise forms.ValidationError(_("ساختار روزهای برنامه معتبر نیست."))
+        return value
+
+    def clean_supplements_json(self):
+        value = self.cleaned_data.get("supplements_json") or []
+        if not isinstance(value, list):
+            raise forms.ValidationError(_("ساختار مکمل‌های برنامه معتبر نیست."))
         return value
 
 

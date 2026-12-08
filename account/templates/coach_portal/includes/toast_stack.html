@@ -1,0 +1,11 @@
+{% load i18n %}
+{% if messages %}
+    <div class="coach-toast-stack" role="status" aria-live="polite">
+        {% for message in messages %}
+            <div class="coach-toast {% if message.tags %}coach-toast--{{ message.tags }}{% endif %}" data-coach-toast>
+                <span>{{ message }}</span>
+                <button type="button" data-coach-toast-close aria-label="{% trans 'بستن' %}">×</button>
+            </div>
+        {% endfor %}
+    </div>
+{% endif %}

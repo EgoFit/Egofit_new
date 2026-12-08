@@ -1,15 +1,17 @@
 {% extends 'account/_shell.html' %}
+{% load static %}
 {% load my_tags %}
 {% load i18n %}
 
 {% block title %}{% blocktrans %}برنامه بدنسازی | ایگوفیت{% endblocktrans %}{% endblock %}
 
 {% block account_content %}
-<section class="profile-screen profile-screen--wide workout-program-screen">
+<section class="profile-screen profile-screen--wide workout-program-screen" data-workout-offline-user="{{ workout_offline_user_id }}" data-workout-worker-url="{% url 'register:workout_offline_service_worker' %}">
     <header class="profile-screen__header">
         <h2 class="profile-screen__title">{% trans 'برنامه بدنسازی' %}</h2>
         <a href="{% url 'register:profile_training_preferences' %}" class="secondary-action">{% trans 'تنظیم هدف و تجهیزات' %}</a>
     </header>
+    <p class="workout-offline-support" data-workout-offline-capability aria-live="polite"></p>
 
     <div class="workout-program-list" data-workout-program-list {% if selected_program_id %}hidden{% endif %}>
         {% if programs %}
@@ -124,6 +126,7 @@
                 <form method="post" action="{% url 'register:profile_workout_program_performance' program.pk %}" class="workout-performance-form">
                     {% csrf_token %}
                     <input type="hidden" name="day_id" value="{{ day.pk }}">
+                    <input type="hidden" name="workout_session_idempotency_key" value="">
                     <details class="workout-day" {% if day.completed_count >= day.completion_weeks %}data-workout-day-complete{% endif %}>
                         <summary class="workout-day__summary">
                             <div class="workout-day__heading">
@@ -155,6 +158,28 @@
                             </div>
                         </summary>
                         <div class="workout-day__content">
+                        {% if day.latest_session.notes %}
+                            <aside class="workout-session-previous-note">
+                                <strong>{% trans 'یادداشت جلسهٔ قبلی' %}</strong>
+                                <p>{{ day.latest_session.notes|linebreaksbr }}</p>
+                                <small>{{ day.latest_session.started_at|to_jalali }}</small>
+                            </aside>
+                        {% endif %}
+                        <section class="workout-session-timer" data-workout-timer aria-label="{% trans 'زمان‌سنج جلسه تمرین' %}">
+                            <div class="workout-session-timer__display">
+                                <span>{% trans 'زمان فعال جلسه' %}</span>
+                                <output data-workout-timer-output dir="ltr">00:00:00</output>
+                                <small data-workout-timer-status>{% trans 'برای شروع تمرین، تایمر را روشن کنید.' %}</small>
+                            </div>
+                            <div class="workout-session-timer__actions">
+                                <button type="button" data-timer-start>{% trans 'شروع' %}</button>
+                                <button type="button" data-timer-pause disabled>{% trans 'مکث' %}</button>
+                                <button type="button" data-timer-stop disabled>{% trans 'توقف کامل' %}</button>
+                            </div>
+                            <input type="hidden" name="session_started_at" value="">
+                            <input type="hidden" name="session_completed_at" value="">
+                            <input type="hidden" name="session_duration_seconds" value="">
+                        </section>
                         <div class="workout-table-wrap">
                             <table class="workout-table" role="table">
                                 <thead role="rowgroup">
@@ -193,7 +218,11 @@
                                                     <summary class="workout-row-entry__summary">
                                                         <span class="workout-row-entry__copy">
                                                             <strong>{% trans 'ثبت عملکرد' %}</strong>
-                                                            <span>{{ row.set_count }} {% trans 'ست' %} · {{ row.reps|default:'—' }} {% trans 'تکرار' %}</span>
+                                                            {% if row.tracks_each_set %}
+                                                                <span>{{ row.set_count }} {% trans 'ست با ثبت جداگانه' %}</span>
+                                                            {% else %}
+                                                                <span>{% trans 'یک ثبت برای حرکت' %} · {{ row.reps|default:'—' }} {% trans 'تکرار هدف' %}</span>
+                                                            {% endif %}
                                                         </span>
                                                         <span class="workout-row-entry__chevron" aria-hidden="true">⌄</span>
                                                     </summary>
@@ -202,17 +231,23 @@
                                                             <p class="workout-record-history">
                                                                 {% if row.coach_record != None %}{% trans 'پیشنهاد تأییدشدهٔ مربی' %}: <strong>{{ row.coach_record }} {% trans 'کیلوگرم' %}</strong>{% endif %}
                                                                 {% if row.coach_record != None and row.last_record != None %} · {% endif %}
-                                                                {% if row.last_record != None %}{% trans 'آخرین بار مؤثر شما' %}: <strong>{{ row.last_record }} {% trans 'کیلوگرم' %}</strong>{% if row.last_record_at %} <small>({{ row.last_record_at|to_jalali }})</small>{% endif %}{% endif %}
+                                                                {% if row.last_record != None %}{% trans 'آخرین وزنهٔ ثبت‌شدهٔ شما برای یادآوری' %}: <strong>{{ row.last_record }} {% trans 'کیلوگرم' %}</strong>{% if row.last_record_at %} <small>({{ row.last_record_at|to_jalali }})</small>{% endif %}{% endif %}
                                                                 {% if row.last_duration != None %} · {% trans 'آخرین زمان' %}: <strong>{{ row.last_duration }} {% trans 'ثانیه' %}</strong>{% endif %}
                                                                 {% if row.record_hint %} · {{ row.record_hint }}{% endif %}
                                                             </p>
                                                         {% endif %}
-                                                        <div class="workout-set-results" role="group" aria-label="{% trans 'ثبت نتیجه ست‌ها برای' %} {{ row.exercise.name }}">
-                                                            {% for set_number in row.set_numbers %}
-                                                                {% with set_number_text=set_number|stringformat:'s' %}
+                                                        <div class="workout-set-results" role="group" aria-label="{% trans 'ثبت نتیجه حرکت برای' %} {{ row.exercise.name }}">
+                                                            {% for set_entry in row.set_entries %}
+                                                                {% with set_number_text=set_entry.number|stringformat:'s' %}
                                                                 {% with prefix=row.session_prefix|add:'_'|add:set_number_text %}
                                                                 <fieldset class="workout-set-result">
-                                                                    <legend>{% trans 'ست' %} {{ set_number }} · {% trans 'هدف' %}: {{ row.reps|default:'—' }}</legend>
+                                                                    {% if row.tracks_each_set %}
+                                                                        <legend>{% trans 'ست' %} {{ set_entry.number }} · {% trans 'هدف همین ست' %}: {{ set_entry.reps|default:'—' }} {% trans 'تکرار' %}</legend>
+                                                                    {% else %}
+                                                                        <legend>{% trans 'ثبت عملکرد حرکت' %} · {% trans 'هدف' %}: {{ row.reps|default:'—' }} {% trans 'تکرار' %}</legend>
+                                                                    {% endif %}
+                                                                    {% if set_entry.last_record != None %}<small class="workout-set-result__history">{% trans 'بار ثبت‌شدهٔ همین ست در اجرای قبلی' %}: {{ set_entry.last_record }} {% trans 'کیلوگرم' %}</small>{% endif %}
+                                                                    {% if set_entry.last_duration != None %}<small class="workout-set-result__history">{% trans 'زمان ثبت‌شدهٔ همین ست در اجرای قبلی' %}: {{ set_entry.last_duration }} {% trans 'ثانیه' %}</small>{% endif %}
                                                                     <input type="hidden" name="{{ prefix }}_attempted" value="1">
                                                                     {% if row.is_cardio %}
                                                                         <label><span>{% trans 'مدت (ثانیه)' %}</span><input type="number" name="{{ prefix }}_duration_seconds" min="1" max="604800" inputmode="numeric"></label>
@@ -220,15 +255,15 @@
                                                                         <label><span>{% trans 'میانگین ضربان قلب' %}</span><input type="number" name="{{ prefix }}_average_heart_rate_bpm" min="30" max="240" inputmode="numeric"></label>
                                                                         <label><span>{% trans 'بیشینه ضربان قلب' %}</span><input type="number" name="{{ prefix }}_peak_heart_rate_bpm" min="30" max="240" inputmode="numeric"></label>
                                                                     {% else %}
-                                                                        <label><span>{% trans 'تکرار واقعی' %}</span><input type="number" name="{{ prefix }}_actual_reps" min="0" max="1000" inputmode="numeric"></label>
+                                                                        <label><span>{% trans 'تکرار واقعی' %}</span><input type="number" name="{{ prefix }}_actual_reps" min="0" max="1000" inputmode="numeric" placeholder="{{ set_entry.reps }}"></label>
                                                                         {% if row.has_body_weight and not row.has_external_load %}
-                                                                            <label><span>{{ row.record_label }}</span><input type="number" name="{{ prefix }}_actual_load_kg" min="0" max="999999.99" step="0.1" inputmode="decimal" value="{{ row.record_default|default_if_none:'' }}" readonly></label>
+                                                                            <label><span>{{ row.record_label }}</span><input type="number" name="{{ prefix }}_actual_load_kg" min="0" max="999999.99" step="0.1" inputmode="decimal" value="{{ set_entry.record_default|default_if_none:'' }}" readonly></label>
                                                                         {% endif %}
                                                                         {% if row.has_external_load %}
-                                                                            <label><span>{{ row.record_label }}</span><input type="number" name="{{ prefix }}_actual_load_kg" min="0" max="999999.99" step="0.01" inputmode="decimal" value="{{ row.record_default|default_if_none:'' }}"></label>
+                                                                            <label><span>{{ row.record_label }}</span><input type="number" name="{{ prefix }}_actual_load_kg" min="0" max="999999.99" step="0.01" inputmode="decimal" value="{{ set_entry.record_default|default_if_none:'' }}"></label>
                                                                         {% endif %}
                                                                         {% if row.uses_seconds %}
-                                                                            <label><span>{% trans 'مدت (ثانیه)' %}</span><input type="number" name="{{ prefix }}_duration_seconds" min="1" max="604800" inputmode="numeric" value="{{ row.duration_default|default_if_none:'' }}"></label>
+                                                                            <label><span>{% trans 'مدت (ثانیه)' %}</span><input type="number" name="{{ prefix }}_duration_seconds" min="1" max="604800" inputmode="numeric" value="{{ set_entry.last_duration|default_if_none:'' }}"></label>
                                                                         {% endif %}
                                                                         <label><span>{% trans 'تکرار ذخیره (RIR)' %}</span><input type="number" name="{{ prefix }}_rir" min="0" max="10" inputmode="numeric"></label>
                                                                     {% endif %}
@@ -274,8 +309,7 @@
                         </section>
 
                         <section class="workout-session-meta" aria-label="{% trans 'جزئیات جلسه' %}">
-                            <label><span>{% trans 'مدت کل جلسه (دقیقه)' %}</span><input type="number" name="session_duration_minutes" min="1" max="10080" inputmode="numeric"></label>
-                            <label><span>{% trans 'یادداشت جلسه برای خودتان یا مربی' %}</span><textarea name="session_notes" rows="3" maxlength="4000"></textarea></label>
+                            <label class="workout-session-notes"><span>{% trans 'یادداشت جلسه برای خودتان و مربی' %}</span><small>{% trans 'درد، خستگی، تغییر حرکت یا هر نکته‌ای را اینجا بنویسید؛ مربی هنگام بررسی عملکرد آن را می‌بیند و در جلسهٔ بعد نیز برای شما نمایش داده می‌شود.' %}</small><textarea name="session_notes" rows="4" maxlength="4000" placeholder="{% trans 'یادداشت این جلسه...' %}"></textarea></label>
                         </section>
 
                         <button type="submit" class="cta-primary workout-performance-submit" aria-label="{% trans 'ثبت نتیجه ست‌ها و بازخورد این روز' %}">
@@ -283,6 +317,7 @@
                             {% trans 'ثبت جلسه و نتیجه ست‌ها' %}
                         </button>
                         <div class="workout-performance-feedback" data-workout-feedback role="status" aria-live="polite"></div>
+                        <div class="workout-offline-queue" data-workout-queue aria-live="polite"></div>
                         </div>
                     </details>
                 </form>
@@ -297,6 +332,26 @@
                                 <span>{% if corrective.sets %}{{ corrective.sets }} {% trans 'ست' %}{% endif %}{% if corrective.reps %} — {{ corrective.reps }}{% endif %}</span>
                                 {% if corrective.note %}<small>{{ corrective.note }}</small>{% endif %}
                             </div>
+                        {% endfor %}
+                    </section>
+                {% endif %}
+
+                {% if program.supplement_items.all %}
+                    <section class="workout-program-card__extra workout-program-supplements" aria-labelledby="workout-supplements-{{ program.pk }}">
+                        <h3 id="workout-supplements-{{ program.pk }}">{% trans 'مکمل‌های تجویزشده' %}</h3>
+                        {% for prescribed in program.supplement_items.all %}
+                            <article class="workout-program-supplement">
+                                <h4>{{ prescribed.name_snapshot }}</h4>
+                                {% if prescribed.ais_group_snapshot %}<p><strong>{% trans 'گروه شواهد AIS در زمان تجویز' %}:</strong> {{ prescribed.get_ais_group_snapshot_display }} · {{ prescribed.get_use_family_snapshot_display }}</p>{% endif %}
+                                {% if prescribed.brand_product_snapshot %}<p><strong>{% trans 'محصول انتخاب‌شده' %}:</strong> {{ prescribed.brand_product_snapshot }}</p>{% endif %}
+                                {% if prescribed.active_ingredient_snapshot %}<p><strong>{% trans 'ماده مؤثره' %}:</strong> {{ prescribed.active_ingredient_snapshot }}</p>{% endif %}
+                                <p><strong>{% trans 'مقدار و دفعات مصرف' %}:</strong> {{ prescribed.dose }} {{ prescribed.get_dose_unit_display }} · {{ prescribed.frequency }}{% if prescribed.timing %} · {{ prescribed.timing }}{% endif %}</p>
+                                {% if prescribed.duration_snapshot %}<p><strong>{% trans 'مدت مصرف یا زمان بازبینی' %}:</strong> {{ prescribed.duration_snapshot }}</p>{% endif %}
+                                {% if prescribed.rationale_snapshot %}<p><strong>{% trans 'دلیل تجویز' %}:</strong> {{ prescribed.rationale_snapshot|linebreaksbr }}</p>{% endif %}
+                                {% if prescribed.monitoring_notes_snapshot %}<p><strong>{% trans 'پایش و معیار توقف' %}:</strong> {{ prescribed.monitoring_notes_snapshot|linebreaksbr }}</p>{% endif %}
+                                {% if prescribed.safety_notes_snapshot %}<p class="supplement-safety-note"><strong>{% trans 'هشدارهای ایمنی' %}:</strong> {{ prescribed.safety_notes_snapshot|linebreaksbr }}</p>{% endif %}
+                                {% if prescribed.review_note %}<p><strong>{% trans 'یادداشت مربی یا بازبین' %}:</strong> {{ prescribed.review_note|linebreaksbr }}</p>{% endif %}
+                            </article>
                         {% endfor %}
                     </section>
                 {% endif %}
@@ -327,6 +382,7 @@
 
 {% block extra_js %}
     {{ block.super }}
+    <script src="{% static 'js/workout-program-offline.js' %}"></script>
     <script>
         document.addEventListener("DOMContentLoaded", function () {
             (function () {
@@ -501,6 +557,109 @@
                 syncDifficulty();
             });
 
+            document.querySelectorAll("[data-workout-timer]").forEach(function (timer) {
+                var form = timer.closest("form");
+                var output = timer.querySelector("[data-workout-timer-output]");
+                var status = timer.querySelector("[data-workout-timer-status]");
+                var startButton = timer.querySelector("[data-timer-start]");
+                var pauseButton = timer.querySelector("[data-timer-pause]");
+                var stopButton = timer.querySelector("[data-timer-stop]");
+                var startedInput = form.querySelector('[name="session_started_at"]');
+                var completedInput = form.querySelector('[name="session_completed_at"]');
+                var durationInput = form.querySelector('[name="session_duration_seconds"]');
+                var state = "idle";
+                var startedAt = null;
+                var segmentStartedAt = null;
+                var elapsedMs = 0;
+                var intervalId = null;
+
+                function formatDuration(milliseconds) {
+                    var seconds = Math.floor(milliseconds / 1000);
+                    var hours = Math.floor(seconds / 3600);
+                    var minutes = Math.floor((seconds % 3600) / 60);
+                    var remainder = seconds % 60;
+                    return [hours, minutes, remainder].map(function (value) {
+                        return String(value).padStart(2, "0");
+                    }).join(":");
+                }
+
+                function currentElapsed() {
+                    return elapsedMs + (state === "running" ? Date.now() - segmentStartedAt : 0);
+                }
+
+                function renderTimer() {
+                    if (output) output.textContent = formatDuration(currentElapsed());
+                }
+
+                function stopRendering() {
+                    if (intervalId) window.clearInterval(intervalId);
+                    intervalId = null;
+                }
+
+                startButton.addEventListener("click", function () {
+                    if (state === "idle") {
+                        startedAt = new Date();
+                        startedInput.value = startedAt.toISOString();
+                        state = "running";
+                        if (status) status.textContent = "زمان تمرین در حال محاسبه است.";
+                    } else if (state === "paused") {
+                        state = "running";
+                        if (status) status.textContent = "زمان تمرین ادامه دارد.";
+                    } else {
+                        return;
+                    }
+                    segmentStartedAt = Date.now();
+                    startButton.disabled = true;
+                    pauseButton.disabled = false;
+                    stopButton.disabled = false;
+                    intervalId = window.setInterval(renderTimer, 250);
+                    renderTimer();
+                });
+
+                pauseButton.addEventListener("click", function () {
+                    if (state !== "running") return;
+                    elapsedMs += Date.now() - segmentStartedAt;
+                    state = "paused";
+                    stopRendering();
+                    startButton.disabled = false;
+                    startButton.textContent = "ادامه";
+                    pauseButton.disabled = true;
+                    if (status) status.textContent = "تایمر مکث است؛ برای ادامه، دکمهٔ ادامه را بزنید.";
+                    renderTimer();
+                });
+
+                stopButton.addEventListener("click", function () {
+                    if (state !== "running" && state !== "paused") return;
+                    if (state === "running") elapsedMs += Date.now() - segmentStartedAt;
+                    state = "stopped";
+                    stopRendering();
+                    completedInput.value = new Date().toISOString();
+                    durationInput.value = String(Math.floor(elapsedMs / 1000));
+                    startButton.disabled = true;
+                    pauseButton.disabled = true;
+                    stopButton.disabled = true;
+                    if (status) status.textContent = "جلسه پایان یافت؛ مدت فعال برای ثبت آماده است.";
+                    renderTimer();
+                });
+
+                form.addEventListener("reset", function () {
+                    stopRendering();
+                    state = "idle";
+                    startedAt = null;
+                    segmentStartedAt = null;
+                    elapsedMs = 0;
+                    completedInput.value = "";
+                    startButton.disabled = false;
+                    startButton.textContent = "شروع";
+                    pauseButton.disabled = true;
+                    stopButton.disabled = true;
+                    if (status) status.textContent = "برای شروع تمرین، تایمر را روشن کنید.";
+                    window.setTimeout(renderTimer, 0);
+                });
+
+                form.__workoutTimerIsRunning = function () { return state === "running" || state === "paused"; };
+            });
+
             function clearFeedback(form) {
                 var box = form.querySelector("[data-workout-feedback]");
                 if (box) {
@@ -607,10 +766,32 @@
                 });
                 form.addEventListener("submit", function (event) {
                     event.preventDefault();
+                    if (form.__workoutTimerIsRunning && form.__workoutTimerIsRunning()) {
+                        showFeedback(form, { errors: [{ message: "برای محاسبهٔ درست مدت جلسه، ابتدا تایمر را توقف کامل کنید." }] }, false);
+                        var stopTimerButton = form.querySelector("[data-timer-stop]");
+                        if (stopTimerButton) stopTimerButton.focus();
+                        return;
+                    }
+                    if (!form.reportValidity()) return;
                     clearFeedback(form);
+                    if (window.WorkoutOffline) window.WorkoutOffline.ensureKey(form);
                     var button = form.querySelector(".workout-performance-submit");
                     if (button) {
                         button.classList.add("is-loading");
+                    }
+                    if (!navigator.onLine && window.WorkoutOffline) {
+                        window.WorkoutOffline.queueForm(form).then(function (record) {
+                            if (button) button.classList.remove("is-loading");
+                            if (!record) return;
+                            showFeedback(form, { ok: true, message: "جلسه روی این دستگاه ذخیره شد و با اتصال اینترنت برای مربی ارسال می‌شود." }, true);
+                            form.reset();
+                            if (window.WorkoutOffline) window.WorkoutOffline.ensureKey(form);
+                            window.WorkoutOffline.renderQueues();
+                        }).catch(function () {
+                            if (button) button.classList.remove("is-loading");
+                            showFeedback(form, { errors: [{ message: "ذخیرهٔ آفلاین در این مرورگر در دسترس نیست؛ اطلاعات را کپی کنید و دوباره تلاش کنید." }] }, false);
+                        });
+                        return;
                     }
                     fetch(form.action, {
                         method: "POST",
@@ -622,6 +803,9 @@
                         credentials: "same-origin"
                     })
                         .then(function (response) {
+                            if (!(response.headers.get("content-type") || "").includes("application/json")) {
+                                return { ok: false, payload: { errors: [{ message: "نشست شما معتبر نیست یا اجازهٔ ثبت این برنامه را ندارید؛ پس از ورود دوباره تلاش کنید." }] } };
+                            }
                             return response.json().then(function (payload) {
                                 return { ok: response.ok, payload: payload };
                             });
@@ -632,6 +816,11 @@
                             }
                             if (result.ok && result.payload.ok) {
                                 showFeedback(form, result.payload, true);
+                                form.reset();
+                                if (window.WorkoutOffline) {
+                                    window.WorkoutOffline.ensureKey(form);
+                                    window.WorkoutOffline.renderQueues();
+                                }
                                 var detailsEl = form.querySelector("details");
                                 window.setTimeout(function () {
                                     if (detailsEl) {
@@ -655,9 +844,24 @@
                             if (button) {
                                 button.classList.remove("is-loading");
                             }
-                            showFeedback(form, {
-                                errors: [{ message: "{% trans 'ارتباط با سرور برقرار نشد. دوباره تلاش کنید.' %}" }]
-                            }, false);
+                            if (window.WorkoutOffline) {
+                                window.WorkoutOffline.queueForm(form).then(function (record) {
+                                    if (!record) {
+                                        showFeedback(form, { errors: [{ message: "اطلاعات کامل نیست یا در بازهٔ مجاز قرار ندارد." }] }, false);
+                                        return;
+                                    }
+                                    showFeedback(form, { ok: true, message: "ارتباط قطع است؛ جلسه روی دستگاه ذخیره شد و پس از اتصال ارسال می‌شود." }, true);
+                                    form.reset();
+                                    window.WorkoutOffline.ensureKey(form);
+                                    window.WorkoutOffline.renderQueues();
+                                }).catch(function () {
+                                    showFeedback(form, { errors: [{ message: "ذخیرهٔ آفلاین در این مرورگر در دسترس نیست؛ اطلاعات را کپی کنید و دوباره تلاش کنید." }] }, false);
+                                });
+                            } else {
+                                showFeedback(form, {
+                                    errors: [{ message: "{% trans 'ارتباط با سرور برقرار نشد. دوباره تلاش کنید.' %}" }]
+                                }, false);
+                            }
                         });
                 });
             });

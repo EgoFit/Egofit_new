@@ -68,6 +68,70 @@ def capabilities(request):
         }
     )
 
+
+@api_endpoint
+@api_methods("GET")
+@api_auth_required
+def psych_tests(request):
+    """Return the signed-in athlete's screening catalog, suggestions and result summaries."""
+    from account.psychometric_data import PSYCH_TESTS
+    from account.services.psych_test_service import PsychTestService
+
+    service = PsychTestService()
+    latest = service.get_latest_results(request.user)
+    tests = []
+    for key, definition in PSYCH_TESTS.items():
+        result = latest.get(key)
+        tests.append({
+            "key": key,
+            "short_title": definition["short_title"],
+            "title": str(definition["title"]),
+            "description": str(definition["description"]),
+            "question_count": definition["question_count"],
+            "duration_minutes": definition["duration_minutes"],
+            "latest_result": ({
+                "score": result.total_score,
+                "max_score": result.max_score,
+                "band_key": result.band_key,
+                "band_label": result.band_label,
+                "screen_positive": result.screen_positive,
+                "critical_flag": result.critical_flag,
+                "taken_at": result.taken_at.isoformat(),
+            } if result else None),
+        })
+    suggestions = [
+        {"key": row["key"], "title": str(row["title"]), "reason": str(row["reason"])}
+        for row in service.get_suggestions(request.user, mood_only=True)
+    ]
+    return ok({"tests": tests, "suggestions": suggestions})
+
+
+@api_endpoint
+@api_methods("POST")
+@api_auth_required
+@rate_limit(name="psych-test-submit", limit=10, window=900)
+def psych_test_submit(request, test_key):
+    """Score a submitted screening for the authenticated athlete only."""
+    from account.services.psych_test_service import PsychTestService
+
+    data = request_data(request)
+    _reject_unknown(data, {"answers"})
+    answers = data.get("answers")
+    if not isinstance(answers, list):
+        raise ValidationError({"answers": "answers must be an array."})
+    result = PsychTestService().submit(request.user, test_key, answers)
+    return ok({"result": {
+        "test_key": result.test_key,
+        "score": result.total_score,
+        "max_score": result.max_score,
+        "band_key": result.band_key,
+        "band_label": result.band_label,
+        "screen_positive": result.screen_positive,
+        "critical_flag": result.critical_flag,
+        "is_concerning": result.is_concerning,
+        "taken_at": result.taken_at.isoformat(),
+    }}, status=201)
+
 @api_endpoint
 @api_methods("PATCH")
 @api_auth_required
@@ -209,6 +273,108 @@ def training_preferences(request):
             "available_equipment": list(profile.available_equipment.order_by("name").values("id", "name")),
         },
     }, status=200)
+
+
+@api_endpoint
+@api_methods("GET", "PATCH", "POST")
+@api_auth_required
+def nutrition_preferences(request):
+    from account.admin_forms import NutritionPreferenceProfileForm
+    from account.models import NutritionPreferenceProfile
+
+    profile = NutritionPreferenceProfile.objects.filter(user=request.user).first()
+    if request.method == "GET":
+        return ok({"preferences": _nutrition_preferences_payload(profile)})
+    data = request_data(request)
+    allowed = set(NutritionPreferenceProfileForm.Meta.fields)
+    unknown = set(data) - allowed
+    if unknown:
+        raise ValidationError({"fields": [f"Unsupported fields: {', '.join(sorted(unknown))}"]})
+    patch_data = data
+    if profile is not None:
+        current = {
+            "goal": profile.goal,
+            "energy_goal": profile.energy_goal,
+            "dietary_pattern": profile.dietary_pattern,
+            "meals_per_day": profile.meals_per_day,
+            "training_time": profile.training_time,
+            "fasting_protocol": profile.fasting_protocol,
+            "preferred_eating_window_start": profile.preferred_eating_window_start.strftime("%H:%M") if profile.preferred_eating_window_start else None,
+            "preferred_eating_window_end": profile.preferred_eating_window_end.strftime("%H:%M") if profile.preferred_eating_window_end else None,
+            "max_prep_minutes": profile.max_prep_minutes,
+            "budget_level": profile.budget_level,
+            "food_preferences": profile.food_preferences,
+            "disliked_foods": profile.disliked_foods,
+            "dietary_exclusions": profile.dietary_exclusions,
+            "structured_exclusions": profile.structured_exclusions_list,
+            "cuisine_preferences": profile.cuisine_preferences_list,
+        }
+        current.update(patch_data)
+        data = current
+        if "fasting_protocol" in patch_data and not patch_data.get("fasting_protocol"):
+            if "preferred_eating_window_start" not in patch_data:
+                data["preferred_eating_window_start"] = None
+            if "preferred_eating_window_end" not in patch_data:
+                data["preferred_eating_window_end"] = None
+        if "preferred_eating_window_start" in patch_data and not patch_data.get("preferred_eating_window_start"):
+            if "preferred_eating_window_end" not in patch_data:
+                data["preferred_eating_window_end"] = None
+        if "preferred_eating_window_end" in patch_data and not patch_data.get("preferred_eating_window_end"):
+            if "preferred_eating_window_start" not in patch_data:
+                data["preferred_eating_window_start"] = None
+    form = NutritionPreferenceProfileForm(data=data, instance=profile)
+    if not form.is_valid():
+        raise ValidationError(form.errors)
+    profile = form.save(commit=False)
+    profile.user = request.user
+    profile.save()
+    return ok({"saved": True, "preferences": _nutrition_preferences_payload(profile)})
+
+
+def _nutrition_preferences_payload(profile):
+    if profile is None:
+        return {
+            "goal": "",
+            "energy_goal": "",
+            "dietary_pattern": "",
+            "meals_per_day": None,
+            "training_time": "",
+            "fasting_protocol": "",
+            "preferred_eating_window_start": None,
+            "preferred_eating_window_end": None,
+            "max_prep_minutes": None,
+            "budget_level": "",
+            "food_preferences": "",
+            "disliked_foods": "",
+            "dietary_exclusions": "",
+            "structured_exclusions": [],
+            "cuisine_preferences": [],
+            "updated_at": None,
+        }
+    return {
+        "goal": profile.goal,
+        "goal_label": profile.get_goal_display(),
+        "energy_goal": profile.energy_goal,
+        "energy_goal_label": profile.get_energy_goal_display(),
+        "dietary_pattern": profile.dietary_pattern,
+        "dietary_pattern_label": profile.get_dietary_pattern_display(),
+        "meals_per_day": profile.meals_per_day,
+        "training_time": profile.training_time,
+        "training_time_label": profile.get_training_time_display(),
+        "fasting_protocol": profile.fasting_protocol,
+        "fasting_protocol_label": profile.get_fasting_protocol_display(),
+        "preferred_eating_window_start": profile.preferred_eating_window_start.strftime("%H:%M") if profile.preferred_eating_window_start else None,
+        "preferred_eating_window_end": profile.preferred_eating_window_end.strftime("%H:%M") if profile.preferred_eating_window_end else None,
+        "max_prep_minutes": profile.max_prep_minutes,
+        "budget_level": profile.budget_level,
+        "budget_level_label": profile.get_budget_level_display(),
+        "food_preferences": profile.food_preferences,
+        "disliked_foods": profile.disliked_foods,
+        "dietary_exclusions": profile.dietary_exclusions,
+        "structured_exclusions": profile.structured_exclusions_list,
+        "cuisine_preferences": profile.cuisine_preferences_list,
+        "updated_at": profile.updated_at.isoformat(),
+    }
 
 
 @api_endpoint
@@ -519,6 +685,8 @@ def programs(request):
     queryset = WorkoutProgram.objects.filter(user=request.user, is_published=True).prefetch_related(
         "days__items__exercise", "days__items__cardio_exercise", "days__items__superset_exercise", "days__items__third_exercise",
         "corrective_items__corrective_exercise",
+        "supplement_items__supplement",
+        "supplement_items__rule",
     )
     return ok({"items": [_serialize_program(request, program) for program in queryset]})
 

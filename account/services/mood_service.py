@@ -97,4 +97,9 @@ class MoodService:
             "heart_rate_entries": heart_rate_entries,
             "latest_mood_entry": latest,
             "mood_chart_data": self.get_chart_data(user),
+            "mood_chart_today": timezone.localdate().isoformat(),
+            "mood_chart_metrics": [
+                {"key": key, "label": label}
+                for key, _, label in self.SERIES
+            ],
         }

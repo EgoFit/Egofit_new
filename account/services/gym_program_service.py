@@ -7,7 +7,7 @@ from typing import Any
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Prefetch, QuerySet
+from django.db.models import F, Prefetch, QuerySet
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
 
@@ -31,7 +31,9 @@ from account.models import (
     WorkoutProgramCorrective,
     WorkoutProgramDay,
     WorkoutProgramExercise,
+    WorkoutProgramSupplement,
 )
+from account.services.supplement_service import SupplementRecommendationService
 
 
 class GymProgramService:
@@ -87,6 +89,12 @@ class GymProgramService:
             cloned_item.id = None
             cloned_item.program = cloned
             cloned_item.save()
+        for source_supplement in source.supplement_items.all():
+            cloned_supplement = copy(source_supplement)
+            cloned_supplement.pk = None
+            cloned_supplement.id = None
+            cloned_supplement.program = cloned
+            cloned_supplement.save()
         return cloned
 
     @staticmethod
@@ -124,6 +132,12 @@ class GymProgramService:
                     "corrective_items",
                     queryset=WorkoutProgramCorrective.objects.select_related("corrective_exercise"),
                 ),
+                Prefetch(
+                    "supplement_items",
+                    queryset=WorkoutProgramSupplement.objects.select_related(
+                        "supplement", "rule", "added_by", "brand_product__brand"
+                    ),
+                ),
             )
         )
 
@@ -136,6 +150,7 @@ class GymProgramService:
         for day in program.days.all():
             days.append(
                 {
+                "id": day.pk,
                     "name": day.name,
                     "notes": day.notes,
                     "scheduled_weekday": day.scheduled_weekday,
@@ -213,6 +228,7 @@ class GymProgramService:
         return {
             "days": days,
             "correctives": correctives,
+            "supplements": SupplementRecommendationService.serialize_program_items(program),
             "revision": program.revision,
             "algorithm_version": program.algorithm_version,
             "generation_seed": program.generation_seed,
@@ -220,7 +236,7 @@ class GymProgramService:
         }
 
     @staticmethod
-    def _apply_automatic_movement_rules(days_payload, exercises):
+    def _apply_automatic_movement_rules(days_payload, exercises, *, athlete=None, generation_metadata=None):
         """Reapply movement guidance after an editor manually changes selections."""
         repetition_cache = {}
 
@@ -287,6 +303,113 @@ class GymProgramService:
                 lumbar_item_ids = {id(item) for item in lumbar_items}
                 day["items"] = [item for item in day_items if id(item) not in lumbar_item_ids] + lumbar_items
 
+        def prescription_snapshot():
+            return [
+                tuple(
+                    item.get(field)
+                    for field in (
+                        "training_method", "sets", "reps", "rest",
+                        "superset_sets", "superset_reps", "superset_rest",
+                        "third_sets", "third_reps", "third_rest", "target_rpe", "target_rir",
+                    )
+                )
+                for day in days_payload
+                for item in day.get("items", [])
+            ]
+
+        somatotype_metadata = (
+            generation_metadata.get("somatotype")
+            if isinstance(generation_metadata, dict)
+            else None
+        )
+        somatotype_rule_enabled = bool(
+            athlete is not None
+            and isinstance(somatotype_metadata, dict)
+            and somatotype_metadata.get("applied")
+            and generation_metadata.get("algorithm_version") == AutomaticProgramService.ALGORITHM_VERSION
+            and generation_metadata.get("program_goal") != "cardio"
+        )
+        if somatotype_rule_enabled:
+            somatotype_context = AutomaticProgramService.apply_somatotype_rules_to_days(
+                deepcopy(days_payload),
+                exercises,
+                athlete=athlete,
+                goal=generation_metadata.get("program_goal") or "general",
+                experience_band=(
+                    generation_metadata.get("age_rule_experience_band")
+                    or generation_metadata.get("experience_band")
+                    or "unspecified"
+                ),
+            )
+            applied_rules = sorted(
+                (rule.pk, rule.rule_version)
+                for rule in somatotype_context["rules_used"].values()
+            )
+            metadata_rules = sorted(
+                (rule.get("id"), rule.get("version"))
+                for rule in somatotype_metadata.get("applied_rules", [])
+            )
+            if applied_rules != metadata_rules:
+                raise ValidationError(
+                    _("قاعدهٔ تیپ بدنی پس از تولید پیش‌نمایش تغییر کرده است؛ برنامه را دوباره تولید کنید.")
+                )
+            generation_metadata["review_warnings"] = list(dict.fromkeys(
+                str(warning)
+                for warning in (
+                    list(generation_metadata.get("review_warnings") or [])
+                    + list(somatotype_context.get("warnings") or [])
+                )
+            ))
+
+        age_rule_enabled = bool(
+            isinstance(generation_metadata, dict)
+            and generation_metadata.get("age_group") is not None
+            and generation_metadata.get("algorithm_version") == AutomaticProgramService.ALGORITHM_VERSION
+            and generation_metadata.get("program_goal") != "cardio"
+        )
+        if age_rule_enabled:
+            original_prescriptions = prescription_snapshot()
+            age_context = AutomaticProgramService._apply_age_training_rules(
+                days_payload,
+                exercises,
+                athlete=athlete,
+                experience_band=(
+                    generation_metadata.get("age_rule_experience_band")
+                    or generation_metadata.get("experience_band")
+                    or "unspecified"
+                ),
+                readiness=generation_metadata.get("readiness") or {},
+            )
+            if prescription_snapshot() != original_prescriptions:
+                raise ValidationError(
+                    _("نسخهٔ سنی با تنظیمات پیش‌نمایش سازگار نیست؛ پیش‌نمایش را دوباره تولید و بررسی کنید.")
+                )
+            if (
+                age_context["age_group"] != generation_metadata.get("age_group")
+                or age_context["applied_rules"] != generation_metadata.get("age_rules_applied", [])
+                or age_context["rule_versions"] != generation_metadata.get("age_rule_versions", [])
+            ):
+                raise ValidationError(
+                    _("قاعدهٔ سنی پس از تولید پیش‌نمایش تغییر کرده است؛ برنامه را دوباره تولید کنید.")
+                )
+            generation_metadata["review_warnings"] = list(dict.fromkeys(
+                str(warning)
+                for warning in (
+                    list(generation_metadata.get("review_warnings") or [])
+                    + list(age_context.get("review_warnings") or [])
+                )
+            ))
+
+        cap_warnings, adjusted, removed = AutomaticProgramService._apply_one_sided_repetition_cap(
+            days_payload,
+            exercises,
+        )
+        if adjusted or removed:
+            raise ValidationError(
+                _("تکرارهای حرکت یک‌طرفه باید حداکثر ۱۵ باشند و نسخهٔ چندبخشی ناسازگار انتخاب نشود؛ پیش‌نمایش را اصلاح و دوباره ذخیره کنید. %(warnings)s")
+                % {"warnings": " ".join(cap_warnings)}
+            )
+
     @transaction.atomic
     def save_program(
         self,
@@ -296,6 +419,7 @@ class GymProgramService:
         prescribed_by: Any,
         days_payload: list[dict[str, Any]],
         correctives_payload: list[dict[str, Any]] | None = None,
+        supplements_payload: list[dict[str, Any]] | None = None,
         generation_metadata: dict[str, Any] | None = None,
     ) -> WorkoutProgram:
         """Validate and atomically save an admin-authored workout program."""
@@ -350,8 +474,15 @@ class GymProgramService:
         if missing_correctives:
             raise ValidationError(_("یکی از حرکت‌های اصلاحی انتخاب‌شده در کتابخانه وجود ندارد."))
 
+        if generation_metadata is not None and not isinstance(generation_metadata, dict):
+            raise ValidationError(_("اطلاعات مبنای تولید برنامه معتبر نیست."))
         if generation_metadata is not None:
-            self._apply_automatic_movement_rules(days_payload, exercises)
+            self._apply_automatic_movement_rules(
+                days_payload,
+                exercises,
+                athlete=target_user,
+                generation_metadata=generation_metadata,
+            )
 
         program = program_form.save(commit=False)
         is_new = program.pk is None
@@ -372,24 +503,66 @@ class GymProgramService:
         program.full_clean()
         program.save()
 
-        program.days.all().delete()
+        SupplementRecommendationService.save_program_supplements(
+            program=program,
+            payload=supplements_payload,
+            athlete=target_user,
+            actor=prescribed_by,
+        )
+
         program.corrective_items.all().delete()
         method_catalog_cache = {}
 
-        for day_order, day_data in enumerate(days_payload, start=1):
-            day = WorkoutProgramDay.objects.create(
-                program=program,
-                name=self._text(day_data.get("name"), _("عنوان روز"), required=True, max_length=80),
-                notes=self._text(day_data.get("notes"), _("توضیحات روز"), max_length=5000),
-                scheduled_weekday=self._weekday(day_data.get("scheduled_weekday")),
-                estimated_duration_minutes=self._optional_bound(
-                    day_data.get("estimated_duration_minutes"),
-                    "estimated_duration_minutes",
-                    1,
-                    600,
-                ),
-                order=day_order,
+        existing_days = list(program.days.all().order_by("order", "pk"))
+        existing_days_by_id = {day.pk: day for day in existing_days}
+        has_day_ids = any(day_data.get("id") not in (None, "") for day_data in days_payload)
+        if not has_day_ids:
+            # Older editor clients did not send identities. Preserve their days by
+            # position while new clients use the explicit stable primary key.
+            for day_data, day in zip(days_payload, existing_days):
+                day_data["id"] = day.pk
+
+        selected_day_ids = []
+        for day_data in days_payload:
+            raw_day_id = day_data.get("id")
+            if raw_day_id in (None, ""):
+                selected_day_ids.append(None)
+                continue
+            day_id = self._parse_id(raw_day_id, _("روز برنامه"))
+            if day_id not in existing_days_by_id:
+                raise ValidationError(_("روز انتخاب‌شده متعلق به این برنامه نیست."))
+            selected_day_ids.append(day_id)
+        if len([day_id for day_id in selected_day_ids if day_id is not None]) != len(
+            {day_id for day_id in selected_day_ids if day_id is not None}
+        ):
+            raise ValidationError(_("یک روز برنامه بیش از یک بار انتخاب شده است."))
+
+        # Move existing unique order values out of the way before reordering.
+        order_offset = max((day.order for day in existing_days), default=0) + len(days_payload) + 1
+        if existing_days:
+            WorkoutProgramDay.objects.filter(program=program).update(order=F("order") + order_offset)
+
+        retained_day_ids = set()
+        for day_order, (day_data, day_id) in enumerate(zip(days_payload, selected_day_ids), start=1):
+            day = existing_days_by_id.get(day_id) if day_id is not None else None
+            if day is None:
+                day = WorkoutProgramDay(program=program)
+            day.name = self._text(day_data.get("name"), _("عنوان روز"), required=True, max_length=80)
+            day.notes = self._text(day_data.get("notes"), _("توضیحات روز"), max_length=5000)
+            day.scheduled_weekday = self._weekday(
+                day_data.get("scheduled_weekday", day.scheduled_weekday)
             )
+            day.estimated_duration_minutes = self._optional_bound(
+                day_data.get("estimated_duration_minutes", day.estimated_duration_minutes),
+                "estimated_duration_minutes",
+                1,
+                600,
+            )
+            day.order = day_order
+            day.save()
+            if day_id is not None:
+                retained_day_ids.add(day_id)
+            day.items.all().delete()
             for item_order, item_data in enumerate(day_data.get("items", []), start=1):
                 exercise_type = str(item_data.get("exercise_type") or "strength").strip().lower()
                 exercise_id = None
@@ -652,6 +825,10 @@ class GymProgramService:
                 )
                 program_item.full_clean()
                 program_item.save()
+
+        removed_day_ids = set(existing_days_by_id) - retained_day_ids
+        if removed_day_ids:
+            WorkoutProgramDay.objects.filter(program=program, pk__in=removed_day_ids).delete()
 
         for item_order, item_data in enumerate(correctives_payload, start=1):
             phase = self._text(item_data.get("phase"), _("مرحله اجرا"), required=True, max_length=20)

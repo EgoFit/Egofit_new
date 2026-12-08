@@ -55,6 +55,21 @@ class HealthAlertService:
     def get_alerts(self, recipient, *, limit: int = 30):
         return HealthAlertSelector.for_recipient(recipient, limit=limit)
 
+    @staticmethod
+    def collect_recipients(athlete):
+        """Active admins plus the athlete's coach (when coach alerts are enabled)."""
+        recipients = list(User.objects.filter(is_admin=True, is_active=True))
+        coach = getattr(athlete, "coach", None)
+        if (
+            coach
+            and coach.is_active
+            and coach.is_coach
+            and HealthAlertService.is_enabled_for_coach(coach)
+            and coach.pk not in {recipient.pk for recipient in recipients}
+        ):
+            recipients.append(coach)
+        return recipients
+
     def evaluate_user(self, athlete):
         today = timezone.localdate()
         window_start = today - timedelta(days=self.WINDOW_DAYS - 1)
@@ -104,16 +119,7 @@ class HealthAlertService:
         if not changes:
             return []
 
-        recipients = list(User.objects.filter(is_admin=True, is_active=True))
-        coach = getattr(athlete, "coach", None)
-        if (
-            coach
-            and coach.is_active
-            and coach.is_coach
-            and self.is_enabled_for_coach(coach)
-            and coach.pk not in {recipient.pk for recipient in recipients}
-        ):
-            recipients.append(coach)
+        recipients = self.collect_recipients(athlete)
 
         alerts = []
         notification_cutoff = timezone.now() - timedelta(days=14)
@@ -123,6 +129,7 @@ class HealthAlertService:
                     AthleteHealthAlert.objects.filter(
                         recipient=recipient,
                         athlete=athlete,
+                        source="trend",
                         created_at__gte=notification_cutoff,
                     )
                     .order_by("-created_at", "-id")
@@ -139,6 +146,7 @@ class HealthAlertService:
                     recipient=recipient,
                     athlete=athlete,
                     observed_date=today,
+                    source="trend",
                     defaults={"changes": changes},
                 )
                 if not created and alert.changes != changes:
@@ -146,10 +154,12 @@ class HealthAlertService:
                     alert.save(update_fields=["changes"])
                 alerts.append(alert)
                 if created:
-                    transaction.on_commit(lambda alert_id=alert.pk: self._schedule_push(alert_id))
+                    transaction.on_commit(lambda alert_id=alert.pk: self.schedule_push(alert_id))
         return alerts
 
-    def _schedule_push(self, alert_id: int) -> None:
+    @staticmethod
+    def schedule_push(alert_id: int) -> None:
+        """Queue a browser push for an alert; shared with psych-test alerts."""
         if not getattr(settings, "WEBPUSH_VAPID_PRIVATE_KEY", "") or not getattr(
             settings, "WEBPUSH_VAPID_PUBLIC_KEY", ""
         ):

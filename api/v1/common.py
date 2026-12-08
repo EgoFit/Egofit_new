@@ -158,6 +158,7 @@ def _serialize_order(order):
 
 def _serialize_program(request, program):
     from account.services.gym_program_service import GymProgramService
+    from account.services.supplement_service import SupplementRecommendationService
     from account.services.training_periodization_service import TrainingPeriodizationService
 
     def serialize_movement(movement, *, cardio=False):
@@ -171,6 +172,7 @@ def _serialize_program(request, program):
 
     training_week = TrainingPeriodizationService.current_week(program)
     periodization_plan = (program.generation_metadata or {}).get("periodization") or {}
+    generation_metadata = program.generation_metadata or {}
 
     def serialize_program_item(item):
         active_sets = TrainingPeriodizationService.active_sets(program, item.sets, item=item)
@@ -185,6 +187,12 @@ def _serialize_program(request, program):
             "base_sets": item.sets,
             "reps": item.reps,
             "rest": item.rest,
+            "superset_sets": item.superset_sets,
+            "superset_reps": item.superset_reps,
+            "superset_rest": item.superset_rest,
+            "third_sets": item.third_sets,
+            "third_reps": item.third_reps,
+            "third_rest": item.third_rest,
             "note": item.note,
             "order": item.order,
             "selection_reason": item.selection_reason,
@@ -218,6 +226,10 @@ def _serialize_program(request, program):
         "revision": program.revision,
         "algorithm_version": program.algorithm_version,
         "generation_seed": program.generation_seed,
+        "age_group": generation_metadata.get("age_group", "general"),
+        "somatotype": generation_metadata.get("somatotype"),
+        "generation_metadata": generation_metadata,
+        "review_warnings": generation_metadata.get("review_warnings", []),
         "program_type": program.program_type,
         "is_published": program.is_published,
         "requires_payment": program.requires_payment,
@@ -226,6 +238,7 @@ def _serialize_program(request, program):
         "end_date": json_value(program.end_date),
         "notes": program.notes,
         "supplements_note": program.supplements_note,
+        "supplements": SupplementRecommendationService.serialize_program_items(program),
         "warmup_notes": program.warmup_notes,
         "cooldown_notes": program.cooldown_notes,
         "training_cycle": {

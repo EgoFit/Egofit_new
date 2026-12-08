@@ -13,6 +13,140 @@
         {% endif %}
     </header>
 
+    <nav class="analysis-jump-nav" aria-label="{% trans 'میان‌برهای بخش‌های آنالیز' %}">
+        <a href="#analysis-somatotype">{% trans 'سوماتوتیپ' %}</a>
+        {% if analysis_has_data %}<a href="#analysis-body-metrics">{% trans 'شاخص‌های بدنی' %}</a>{% endif %}
+{% if nutrition_guidance.available %}<a href="#analysis-food-guidance">{% trans 'راهنمای غذایی' %}</a>{% endif %}
+        {% if analysis_has_chart_data or analysis_metric_series %}<a href="#analysis-trends">{% trans 'روند تغییرات' %}</a>{% endif %}
+    </nav>
+
+    <section class="somatotype-hero" id="analysis-somatotype" aria-labelledby="somatotype-title">
+        <div class="somatotype-hero__head">
+            <div class="somatotype-hero__intro">
+                <span class="somatotype-hero__kicker">{% trans 'ارزیابی ترکیب بدنی' %}</span>
+                <h3 id="somatotype-title">{% trans 'سوماتوتیپ Heath–Carter' %}</h3>
+                <p>{% trans 'سه امتیاز توصیفی از ساختار بدنی. این ارزیابی به‌تنهایی نسخه نیست اما در تنظیم مقدار وعده و کالری هدف نقش دارد.' %}</p>
+            </div>
+            <a class="somatotype-cta" href="{% url 'register:profile_nutrition_preferences' %}">
+                <span>{% trans 'تنظیم ترجیحات غذایی' %}</span>
+                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+            </a>
+        </div>
+
+        {% if somatotype_assessment %}
+            <div class="somatotype-chips" aria-label="{% trans 'جزئیات ارزیابی' %}">
+                <span class="somatotype-chip">📅 {{ somatotype_assessment.measured_on|date:'Y/m/d' }}</span>
+                <span class="somatotype-chip somatotype-chip--status">{{ somatotype_assessment.get_status_display }}</span>
+                <span class="somatotype-chip">{{ somatotype_assessment.get_measurement_source_display }}</span>
+                <span class="somatotype-chip" dir="ltr">{{ somatotype_assessment.formula_version }}</span>
+            </div>
+            {% if somatotype_assessment.is_complete %}
+                <div class="somatotype-body">
+                    <div class="somatotype-scores">
+                        <article class="somatotype-score somatotype-score--endo">
+                            <span class="somatotype-score__ring" style="--pct: {% widthratio somatotype_assessment.endomorphy 7 100 %}">
+                                <strong>{{ somatotype_assessment.endomorphy }}</strong>
+                            </span>
+                            <div class="somatotype-score__copy">
+                                <span class="somatotype-score__label">{% trans 'اندومورفی' %}</span>
+                                <small>{% trans 'نرمی و ذخیره چربی' %}</small>
+                            </div>
+                        </article>
+                        <article class="somatotype-score somatotype-score--meso">
+                            <span class="somatotype-score__ring" style="--pct: {% widthratio somatotype_assessment.mesomorphy 7 100 %}">
+                                <strong>{{ somatotype_assessment.mesomorphy }}</strong>
+                            </span>
+                            <div class="somatotype-score__copy">
+                                <span class="somatotype-score__label">{% trans 'مزومورفی' %}</span>
+                                <small>{% trans 'عضله و استخوان‌بندی' %}</small>
+                            </div>
+                        </article>
+                        <article class="somatotype-score somatotype-score--ecto">
+                            <span class="somatotype-score__ring" style="--pct: {% widthratio somatotype_assessment.ectomorphy 7 100 %}">
+                                <strong>{{ somatotype_assessment.ectomorphy }}</strong>
+                            </span>
+                            <div class="somatotype-score__copy">
+                                <span class="somatotype-score__label">{% trans 'اکتومورفی' %}</span>
+                                <small>{% trans 'لاغری و اندام کشیده' %}</small>
+                            </div>
+                        </article>
+                    </div>
+                    <div class="somatotype-chart">
+                        <canvas data-somatotype-radar aria-label="{% trans 'نمودار راداری سوماتوتیپ' %}" role="img"></canvas>
+                    </div>
+                </div>
+                {% if nutrition_guidance.somatotype %}
+                    <div class="somatotype-dominant">
+                        <span>{% trans 'تیپ غالب' %}: <strong>{{ nutrition_guidance.somatotype.dominant_label }}</strong></span>
+                        <span class="somatotype-dominant__note">{{ nutrition_guidance.somatotype.note }}</span>
+                        {% if nutrition_guidance.somatotype.dominant == 'balanced' %}
+                            <span class="somatotype-dominant__note">{% trans 'امتیازها متعادل‌اند؛ برنامه تمرینی خودکار قاعدهٔ اختصاصی تیپ بدنی را اعمال نمی‌کند.' %}</span>
+                        {% elif nutrition_guidance.somatotype.dominant %}
+                            <span class="somatotype-dominant__note">{% trans 'برنامه تمرینی خودکار از قاعدهٔ همین تیپ برای ست، تکرار، استراحت و دوره‌بندی استفاده می‌کند.' %}</span>
+                        {% endif %}
+                    </div>
+                {% endif %}
+                {% with dm=somatotype_assessment.derived_metrics %}
+                    {% if dm.body_fat_percent %}
+                        <div class="somatotype-derived" aria-label="{% trans 'شاخص‌های وابسته به جنسیت' %}">
+                            <span class="somatotype-derived__title">{% trans 'شاخص‌های وابسته به جنسیت' %}</span>
+                            {% if dm.bmi %}<span class="somatotype-chip">{% trans 'BMI' %}: <strong>{{ dm.bmi }}</strong></span>{% endif %}
+                            <span class="somatotype-chip">{% trans 'چربی بدن' %}: <strong>{{ dm.body_fat_percent }}%</strong></span>
+                            {% if dm.lean_mass_kg %}<span class="somatotype-chip">{% trans 'تودهٔ خالص' %}: <strong>{{ dm.lean_mass_kg }} kg</strong></span>{% endif %}
+                            {% if dm.bmr_kcal %}<span class="somatotype-chip">{% trans 'BMR' %}: <strong>{{ dm.bmr_kcal }}</strong></span>{% endif %}
+                            {% if dm.tdee_kcal %}<span class="somatotype-chip">{% trans 'TDEE' %}: <strong>{{ dm.tdee_kcal }}</strong></span>{% endif %}
+                            <span class="somatotype-derived__note">{{ dm.body_fat_method }}</span>
+                        </div>
+                    {% endif %}
+                {% endwith %}
+            {% else %}
+                <div class="somatotype-empty">
+                    <strong>{% trans 'امتیازها هنوز نهایی نشده‌اند' %}</strong>
+                    <p>{% trans 'تا تکمیل اندازه‌های لازم و تأیید پروتکل، امتیازی نمایش داده نمی‌شود.' %}</p>
+                    {% if somatotype_assessment.missing_measurement_labels %}<small>{% trans 'اندازه‌های لازم:' %} {{ somatotype_assessment.missing_measurement_labels|join:'، ' }}</small>{% endif %}
+                </div>
+            {% endif %}
+            {% if somatotype_assessment.warnings %}
+                <div class="somatotype-warnings">
+                    {% for warning in somatotype_assessment.warnings %}
+                        <p class="somatotype-warning">⚠ {{ warning.message }}</p>
+                    {% endfor %}
+                </div>
+            {% endif %}
+            {% if somatotype_assessments|length > 1 %}
+                <details class="somatotype-history">
+                    <summary>{% trans 'تاریخچهٔ ارزیابی‌ها' %} ({{ somatotype_assessments|length }})</summary>
+                    <ol class="somatotype-timeline">
+                        {% for assessment in somatotype_assessments|slice:'1:' %}
+                            <li>
+                                <span class="somatotype-timeline__date">{{ assessment.measured_on|date:'Y/m/d' }}</span>
+                                <span class="somatotype-timeline__status">{{ assessment.get_status_display }}</span>
+                                {% if assessment.is_complete %}<span class="somatotype-timeline__scores" dir="ltr">{{ assessment.endomorphy }} / {{ assessment.mesomorphy }} / {{ assessment.ectomorphy }}</span>{% endif %}
+                            </li>
+                        {% endfor %}
+                    </ol>
+                </details>
+            {% endif %}
+        {% else %}
+            <div class="somatotype-empty">
+                <strong>{% trans 'ارزیابی استانداردی ثبت نشده است' %}</strong>
+                <p>{% trans 'از مربی یا ادمین بخواهید اندازه‌گیری‌های لازم را ثبت کند.' %}</p>
+            </div>
+        {% endif %}
+
+        {% if nutrition_preferences %}
+            <div class="somatotype-prefs">
+                <span>{% trans 'هدف غذایی' %}: <strong>{{ nutrition_preferences.get_goal_display|default:'—' }}</strong></span>
+                <span>{% trans 'الگوی غذایی' %}: <strong>{{ nutrition_preferences.get_dietary_pattern_display|default:'—' }}</strong></span>
+            </div>
+        {% endif %}
+        {% if can_view_nutrition_private_notes %}
+            {% if nutrition_preferences.food_preferences %}<p class="somatotype-private"><strong>{% trans 'ترجیحات غذایی ثبت‌شده' %}:</strong> {{ nutrition_preferences.food_preferences|linebreaksbr }}</p>{% endif %}
+            {% if nutrition_preferences.dietary_exclusions %}<p class="somatotype-private"><strong>{% trans 'پرهیز غذایی ثبت‌شده' %}:</strong> {{ nutrition_preferences.dietary_exclusions|linebreaksbr }}</p>{% endif %}
+        {% endif %}
+    </section>
+    {% if somatotype_chart_data %}{{ somatotype_chart_data|json_script:"somatotype-radar-data" }}{% endif %}
+
     {% if not analysis_has_data %}
         <article class="analysis-empty" data-analysis-empty>
             <strong>{% trans 'نتیجه‌ای یافت نشد.' %}</strong>
@@ -33,7 +167,7 @@
         </div>
         {% endif %}
 
-        <div class="analysis-gauge-grid">
+        <div class="analysis-gauge-grid" id="analysis-body-metrics">
             <article class="analysis-gauge-card">
                 <span class="analysis-gauge-card__title">{% trans 'شاخص توده بدنی (BMI)' %}</span>
                 <strong class="analysis-gauge-card__num">{{ analysis_gauges.bmi.value|default:'—' }}</strong>
@@ -111,7 +245,7 @@
                         <p>{{ analysis_smart_goal.description }}</p>
                     </div>
                 </div>
-                <span class="analysis-smart-goal__badge">{% blocktrans with weeks=analysis_smart_goal.timeframe_weeks %}بازهٔ اولیه: {{ weeks }} هفته{% endblocktrans %}</span>
+                <span class="analysis-smart-goal__badge">{{ analysis_smart_goal.goal_basis_label }} · {% blocktrans with weeks=analysis_smart_goal.timeframe_weeks %}بازهٔ اولیه: {{ weeks }} هفته{% endblocktrans %}</span>
             </header>
 
             <div class="analysis-smart-goal__metrics">
@@ -198,20 +332,22 @@
         <section class="analysis-nutrition-panel" aria-labelledby="analysis-nutrition-title">
             <div class="analysis-nutrition-panel__intro">
                 <span class="analysis-nutrition-panel__icon" aria-hidden="true">✦</span>
-                <div><span class="analysis-kicker">{% trans 'راهنمای تغذیه' %}</span><h3 id="analysis-nutrition-title">{% trans 'هدف‌های روزانه پیشنهادی' %}</h3><p>{% trans 'این اعداد بر اساس آنالیز فعلی شما تخمین زده شده‌اند و برای شروع برنامه‌ریزی غذایی کاربرد دارند.' %}</p></div>
+                <div><span class="analysis-kicker">{% trans 'راهنمای تغذیه' %}</span><h3 id="analysis-nutrition-title">{% trans 'برآوردهای روزانه برای شروع برنامه‌ریزی' %}</h3><p>{% trans 'این اعداد تخمینی‌اند و در صورت وجود داده کافی و هدف انرژی انتخاب‌شده نمایش داده می‌شوند؛ مربی یا متخصص باید آن‌ها را با سابقه، تمرین و شرایط فرد بازبینی کند.' %}</p></div>
             </div>
             <div class="analysis-nutrition-grid">
                 <article class="analysis-nutrition-card analysis-nutrition-card--loss"><span class="analysis-nutrition-card__label">{% trans 'کالری مورد نیاز برای کاهش وزن' %}</span><strong>{{ analysis_body_composition.calories_for_loss|default:'—' }}</strong><small>{% trans 'کیلوکالری در روز' %}</small><span class="analysis-nutrition-card__hint">{% trans 'کسری کالری پیشنهادی' %}</span></article>
                 <article class="analysis-nutrition-card analysis-nutrition-card--gain"><span class="analysis-nutrition-card__label">{% trans 'کالری مورد نیاز برای افزایش وزن' %}</span><strong>{{ analysis_body_composition.calories_for_gain|default:'—' }}</strong><small>{% trans 'کیلوکالری در روز' %}</small><span class="analysis-nutrition-card__hint">{% trans 'مازاد کالری پیشنهادی' %}</span></article>
+                {% if not nutrition_guidance.is_ketogenic %}
                 <article class="analysis-nutrition-card analysis-nutrition-card--protein"><span class="analysis-nutrition-card__label">{% trans 'حداقل پروتئین روزانه' %}</span><strong>{{ analysis_body_composition.protein_min_g|default:'—' }}</strong><small>{% trans 'گرم در روز' %}</small><span class="analysis-nutrition-card__hint">{% trans 'برای حفظ و ساخت عضله' %}</span></article>
                 <article class="analysis-nutrition-card analysis-nutrition-card--protein"><span class="analysis-nutrition-card__label">{% trans 'حداکثر پروتئین روزانه' %}</span><strong>{{ analysis_body_composition.protein_max_g|default:'—' }}</strong><small>{% trans 'گرم در روز' %}</small><span class="analysis-nutrition-card__hint">{% trans 'سقف بازه پیشنهادی' %}</span></article>
+                {% else %}<p class="analysis-nutrition-note">{% trans 'هدف‌های درشت‌مغذی برای الگوی کتوژنیک در برنامهٔ منتشرشدهٔ مربی ثبت می‌شوند.' %}</p>{% endif %}
             </div>
             <p class="analysis-nutrition-note">{% trans 'این مقادیر تخمینی هستند؛ در صورت بیماری، دارو یا شرایط ویژه با متخصص تغذیه مشورت کنید.' %}</p>
         </section>
         {% endif %}
 
         {% if analysis_metric_series %}
-        <section class="analysis-panel analysis-metric-explorer">
+        <section class="analysis-panel analysis-metric-explorer" {% if analysis_metric_series %}id="analysis-trends"{% endif %}>
             <div class="analysis-explorer-head">
                 <strong>{% trans 'بررسی شاخص دلخواه' %}</strong>
             </div>
@@ -247,7 +383,7 @@
         {% endif %}
 
         {% if analysis_has_chart_data %}
-        <p class="analysis-sec-title">{% trans 'روند تغییرات' %}</p>
+        <p class="analysis-sec-title" {% if not analysis_metric_series %}id="analysis-trends"{% endif %}>{% trans 'روند تغییرات' %}</p>
         <div class="analysis-chart-grid">
             <article class="analysis-chart-box"><span>{% trans 'وزن (kg)' %}</span><div class="analysis-canvas"><canvas data-chart="weight"></canvas></div></article>
             <article class="analysis-chart-box"><span>BMI</span><div class="analysis-canvas"><canvas data-chart="bmi"></canvas></div></article>
@@ -326,6 +462,160 @@
         {{ analysis_metric_series|json_script:"analysis-metric-series" }}
     {% endif %}
 
+    {% if nutrition_guidance.available %}
+    <section class="analysis-nutrition-panel analysis-food-guidance" id="analysis-food-guidance" aria-labelledby="analysis-food-guidance-title">
+        <div class="analysis-nutrition-panel__intro">
+            <span class="analysis-nutrition-panel__icon" aria-hidden="true">◌</span>
+            <div>
+                <span class="analysis-kicker">{% trans 'راهنمای غذایی آینده‌نگر' %}</span>
+                <h3 id="analysis-food-guidance-title">{% trans 'نمونهٔ غذاها، مقدار و پروتئین' %}</h3>
+                <p>{% trans 'این جدول از هدف و الگوی غذایی ساختاریافته ساخته شده است. متن ترجیحات و پرهیزها فقط برای بازبینی نمایش داده می‌شود.' %}</p>
+            </div>
+        </div>
+        {% if nutrition_guidance.pattern_guidance.available %}
+        <article class="analysis-nutrition-note" data-mediterranean-guidance>
+            <strong>{{ nutrition_guidance.pattern_guidance.label }}</strong>
+            <ul>
+                {% for item in nutrition_guidance.pattern_guidance.items %}<li>{{ item }}</li>{% endfor %}
+            </ul>
+            <p>{{ nutrition_guidance.pattern_guidance.note }}</p>
+        </article>
+        {% endif %}
+        {% if nutrition_guidance.fasting.available %}
+        <article class="analysis-nutrition-note analysis-nutrition-note--fasting" data-fasting-guidance>
+            <h4>{% trans 'فستینگ و هدف عضله‌سازی' %}</h4>
+            {% if nutrition_guidance.fasting.coach_approved and nutrition_guidance.fasting.plan %}
+                <p>{% trans 'پروتکل تأییدشدهٔ مربی' %}: <strong>{{ nutrition_guidance.fasting.plan.fasting_protocol_label }}</strong> · {% trans 'پنجرهٔ غذا' %}: <strong dir="ltr">{{ nutrition_guidance.fasting.plan.eating_window_start }}–{{ nutrition_guidance.fasting.plan.eating_window_end }}</strong>{% if nutrition_guidance.fasting.plan.workout_time %} · {% trans 'تمرین' %}: <strong dir="ltr">{{ nutrition_guidance.fasting.plan.workout_time }}</strong>{% endif %}</p>
+            {% else %}
+                <p>{% trans 'ترجیح ثبت‌شده' %}: <strong>{{ nutrition_guidance.fasting.preference_protocol_label }}</strong>{% if nutrition_guidance.fasting.preferred_window_start and nutrition_guidance.fasting.preferred_window_end %} · <span dir="ltr">{{ nutrition_guidance.fasting.preferred_window_start }}–{{ nutrition_guidance.fasting.preferred_window_end }}</span>{% endif %}. {% trans 'این ترجیح تا ثبت برنامهٔ زمان‌بندی‌شده توسط مربی تأیید نشده است.' %}</p>
+            {% endif %}
+            <p>{% trans 'فستینگ فقط زمان‌بندی دریافت غذاست؛ نتیجهٔ عضله‌سازی یا اتوفاژی را تضمین نمی‌کند. انرژی و پروتئین کافی، تمرین و ریکاوری را با مربی یا متخصص تنظیم کنید. پروتئین، EAA و نوشیدنی‌های کربوهیدراتی دریافت غذایی محسوب می‌شوند و فست سخت‌گیرانه را می‌شکنند؛ مکمل یا داروی لازم را برای حفظ پنجره به تعویق نیندازید.' %}</p>
+            <p>{% trans 'اگر خستگی پایدار، افت عملکرد یا ریکاوری، تغییر چرخهٔ قاعدگی یا فشار روانی مرتبط با محدودیت غذا دارید، برنامه را با متخصص بازبینی کنید. این صفحه وضعیت پزشکی شما را ارزیابی نمی‌کند.' %}</p>
+            <p><strong>{% trans 'پروتکل‌های ۲۰:۴، OMAD، ۵:۲ و فست یک‌روزدرمیان در این نسخه قابل برنامه‌ریزی نیستند.' %}</strong></p>
+        </article>
+        {% endif %}
+        {% if nutrition_guidance.manual_plan %}
+        <article class="manual-plan-card" aria-labelledby="manual-plan-title">
+            <header class="manual-plan-card__head">
+                <span class="manual-plan-card__badge">{% trans 'برنامه اختصاصی مربی' %}</span>
+                <h4 id="manual-plan-title">{{ nutrition_guidance.manual_plan.title }}</h4>
+                {% if nutrition_guidance.manual_plan.valid_from or nutrition_guidance.manual_plan.valid_to %}
+                    <small dir="ltr">{{ nutrition_guidance.manual_plan.valid_from|default:'—' }} → {{ nutrition_guidance.manual_plan.valid_to|default:'—' }}</small>
+                {% endif %}
+            </header>
+            {% if nutrition_guidance.is_ketogenic %}<p class="manual-plan-card__note">{% trans 'پروتکل این برنامه' %}: {{ nutrition_guidance.manual_plan.ketogenic_protocol_label|default:'ثبت‌نشده' }}</p>{% endif %}
+            {% if nutrition_guidance.manual_plan.fasting_protocol %}<p class="manual-plan-card__note">{% trans 'پروتکل فستینگ' %}: {{ nutrition_guidance.manual_plan.fasting_protocol_label }} · <span dir="ltr">{{ nutrition_guidance.manual_plan.eating_window_start }}–{{ nutrition_guidance.manual_plan.eating_window_end }}</span>{% if nutrition_guidance.manual_plan.workout_time %} · {% trans 'زمان تمرین' %}: <span dir="ltr">{{ nutrition_guidance.manual_plan.workout_time }}</span>{% endif %}</p>{% endif %}
+            {% if nutrition_guidance.manual_plan.athlete_note %}<p class="manual-plan-card__note">{{ nutrition_guidance.manual_plan.athlete_note|linebreaksbr }}</p>{% endif %}
+            <div class="analysis-table-card">
+                <table class="analysis-table analysis-food-table">
+                    <thead>
+                        <tr>
+                            <th>{% trans 'غذا' %}</th>
+                            <th>{% trans 'مقدار' %}</th>
+                            <th>{% trans 'وعده' %}</th>
+                            {% if nutrition_guidance.manual_plan.fasting_protocol %}<th>{% trans 'ساعت' %}</th>{% endif %}
+                            <th>{% trans 'پروتئین' %}</th>
+                            <th>{% trans 'کالری' %}</th>
+                            {% if nutrition_guidance.is_ketogenic %}<th>{% trans 'کربوهیدرات خالص' %}</th>{% endif %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in nutrition_guidance.manual_plan.items %}
+                        <tr>
+                            <td><strong>{{ item.name }}</strong>{% if item.note %}<small>{{ item.note }}</small>{% endif %}</td>
+                            <td>{{ item.amount|default:'—' }}</td>
+                            <td>{{ item.meal }}</td>
+                            {% if nutrition_guidance.manual_plan.fasting_protocol %}<td dir="ltr">{{ item.meal_time|default:'—' }}</td>{% endif %}
+                            <td><strong>{{ item.protein_g }}</strong> {% trans 'گرم' %}</td>
+                            <td>{{ item.calories_kcal }}</td>
+                            {% if nutrition_guidance.is_ketogenic %}<td>{{ item.net_carbs_g|default_if_none:'نامعلوم' }}{% if item.net_carbs_known %} {% trans 'گرم' %}{% endif %}</td>{% endif %}
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            <th colspan="{% if nutrition_guidance.manual_plan.fasting_protocol %}4{% else %}3{% endif %}">{% trans 'جمع برنامه' %}</th>
+                            <th>{{ nutrition_guidance.manual_plan.totals.protein_g }} {% trans 'گرم' %}</th>
+                            <th>{{ nutrition_guidance.manual_plan.totals.calories_kcal }}</th>
+                            {% if nutrition_guidance.pattern == 'ketogenic' %}<th>{{ nutrition_guidance.manual_plan.totals.net_carbs_g|default_if_none:'نامعلوم' }}{% if nutrition_guidance.manual_plan.totals.net_carbs_known %} {% trans 'گرم' %}{% endif %}</th>{% endif %}
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+            <div class="manual-plan-card__totals">
+                <span>{% trans 'کربوهیدرات' %}: <strong>{{ nutrition_guidance.manual_plan.totals.carbs_g }}</strong> {% trans 'گرم' %}</span>
+                <span>{% trans 'چربی' %}: <strong>{{ nutrition_guidance.manual_plan.totals.fat_g }}</strong> {% trans 'گرم' %}</span>
+                {% if nutrition_guidance.is_ketogenic %}<span>{% trans 'کربوهیدرات خالص روزانهٔ برنامه' %}: <strong>{{ nutrition_guidance.manual_plan.totals.net_carbs_g|default_if_none:'نامعلوم' }}</strong>{% if nutrition_guidance.manual_plan.totals.net_carbs_known %} {% trans 'گرم' %}{% endif %}</span>{% endif %}
+            </div>
+        </article>
+        {% endif %}
+        <div class="analysis-food-guidance__summary">
+            <span>{% trans 'هدف' %}: <strong>{{ nutrition_guidance.goal_label }}</strong></span>
+            <span>{% trans 'الگوی غذایی' %}: <strong>{{ nutrition_guidance.pattern_label }}</strong></span>
+            {% if nutrition_guidance.targets.protein_min_g %}<span>{% trans 'پروتئین هدف' %}: <strong>{{ nutrition_guidance.targets.protein_min_g }}–{{ nutrition_guidance.targets.protein_max_g }} {% trans 'گرم' %}</strong></span>{% endif %}
+            {% if nutrition_guidance.targets.calories_kcal %}<span>{% trans 'کالری هدف' %}: <strong>{{ nutrition_guidance.targets.calories_kcal }} {% trans 'کیلوکالری' %}</strong></span>{% endif %}
+            {% if nutrition_guidance.targets.water_ml %}<span>{% trans 'آب روزانه' %}: <strong>{{ nutrition_guidance.targets.water_ml }} {% trans 'میلی‌لیتر' %}</strong></span>{% endif %}
+        </div>
+        <p class="analysis-nutrition-note">{{ nutrition_guidance.targets.calories_basis }} {% trans 'این غذاها نمونه‌اند و جای برنامهٔ وعده‌بندی‌شدهٔ مربی یا متخصص تغذیه را نمی‌گیرند.' %}</p>
+        {% if nutrition_guidance.foods %}
+        <div class="analysis-table-card analysis-food-guidance__table">
+            <table class="analysis-table analysis-food-table">
+                <thead>
+                    <tr>
+                        <th>{% trans 'غذا' %}</th>
+                        <th>{% trans 'مقدار پیشنهادی' %}</th>
+                        <th>{% trans 'وعده' %}</th>
+                        <th>{% trans 'پروتئین' %}</th>
+                        <th>{% trans 'کالری' %}</th>
+                        {% if nutrition_guidance.is_ketogenic %}<th>{% trans 'کربوهیدرات خالص' %}</th>{% endif %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for food in nutrition_guidance.foods %}
+                    <tr>
+                        <td><strong>{{ food.name }}</strong><small>{{ food.note }}</small></td>
+                        <td>{{ food.amount }}</td>
+                        <td>{{ food.meal }}</td>
+                        <td><strong>{{ food.protein_g }}</strong> {% trans 'گرم' %}</td>
+                        <td>{{ food.calories_kcal }}</td>
+                        {% if nutrition_guidance.is_ketogenic %}<td>{{ food.net_carbs_g|default_if_none:'نامعلوم' }} {% trans 'گرم' %}</td>{% endif %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <th colspan="3">{% trans 'جمع غذاهای نمونهٔ نمایش‌داده‌شده' %}</th>
+                        <th>{{ nutrition_guidance.totals.protein_g }} {% trans 'گرم' %}</th>
+                        <th>{{ nutrition_guidance.totals.calories_kcal }}</th>
+                        {% if nutrition_guidance.is_ketogenic %}<th>—</th>{% endif %}
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+        {% elif nutrition_guidance.is_ketogenic %}
+        <p class="analysis-nutrition-note">{% trans 'غذای بازبینی‌شده با دادهٔ کربوهیدرات خالص هنوز در کتابخانه نیست؛ برنامه را با مربی تنظیم کنید.' %}</p>
+        {% endif %}
+        <div class="analysis-food-guidance__changes">
+            <h4>{% trans 'تغییرات پیشنهادی برای هفته‌های آینده' %}</h4>
+            <div class="analysis-food-guidance__change-grid">
+                {% for change in nutrition_guidance.future_changes %}
+                <article>
+                    <span>{{ change.timeframe }}</span>
+                    <strong>{{ change.title }}</strong>
+                    <p>{{ change.action }}</p>
+                </article>
+                {% endfor %}
+            </div>
+        </div>
+        {% if can_view_nutrition_private_notes %}
+            {% if nutrition_guidance.preferences_text %}<p class="analysis-nutrition-note"><strong>{% trans 'ترجیح ثبت‌شده' %}:</strong> {{ nutrition_guidance.preferences_text|linebreaksbr }}</p>{% endif %}
+            {% if nutrition_guidance.exclusions_text %}<p class="analysis-nutrition-note"><strong>{% trans 'پرهیز ثبت‌شده' %}:</strong> {{ nutrition_guidance.exclusions_text|linebreaksbr }}</p>{% endif %}
+        {% endif %}
+        {% for warning in nutrition_guidance.warnings %}<p class="analysis-nutrition-note analysis-nutrition-note--warning">{{ warning }}</p>{% endfor %}
+        {% if nutrition_guidance.somatotype %}<p class="analysis-nutrition-note">{{ nutrition_guidance.somatotype.note }}</p>{% endif %}
+    </section>
+    {% endif %}
+
     {% if performance_has_data %}
         <p class="analysis-sec-title">{% trans 'روند رکوردهای تمرینی' %}</p>
         <section class="analysis-performance-card" data-performance-chart>
@@ -361,7 +651,7 @@
 
 {% block extra_js %}
     {{ block.super }}
-    {% if analysis_has_chart_data or analysis_metric_series or analysis_smart_goal.has_chart_data or performance_has_data %}
+    {% if analysis_has_chart_data or analysis_metric_series or analysis_smart_goal.has_chart_data or performance_has_data or somatotype_chart_data %}
         <script src="{% static 'js/vendor/chart.umd.min.js' %}"></script>
         <script src="{% static 'js/account-analysis.js' %}"></script>
     {% endif %}

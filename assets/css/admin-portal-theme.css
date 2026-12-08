@@ -1,0 +1,41 @@
+.admin-dashboard {
+    --primary: #1e3a8a;
+    --primary-dark: #172554;
+    --account-brand: #1e3a8a;
+    --account-brand-dark: #172554;
+    --admin-brand: #1e3a8a;
+    --admin-brand-dark: #172554;
+    background: #f4f6fb;
+}
+
+.admin-dashboard .admin-sidebar-nav__item.is-active,
+.admin-dashboard .admin-bottom-nav__item.is-active {
+    color: #1e3a8a;
+}
+
+.admin-dashboard .admin-sidebar-nav__item.is-active {
+    background: #e9edf8;
+}
+
+.admin-dashboard .dashboard-glass-header--admin {
+    border-color: rgba(30, 58, 138, .16);
+}
+
+.dark .admin-dashboard {
+    --primary: #93a9f3;
+    --primary-dark: #748fe8;
+    --account-brand: #93a9f3;
+    --account-brand-dark: #748fe8;
+    --admin-brand: #93a9f3;
+    --admin-brand-dark: #748fe8;
+    background: #0c1222;
+}
+
+.dark .admin-dashboard .admin-sidebar-nav__item.is-active,
+.dark .admin-dashboard .admin-bottom-nav__item.is-active {
+    color: #b8c6ff;
+}
+
+.dark .admin-dashboard .admin-sidebar-nav__item.is-active {
+    background: rgba(49, 70, 142, .3);
+}

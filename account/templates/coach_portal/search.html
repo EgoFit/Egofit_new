@@ -1,0 +1,44 @@
+{% extends 'coach_portal/_shell.html' %}
+{% load i18n %}
+
+{% block title %}{% trans 'شاگردان من | پنل مربی ایگوفیت' %}{% endblock %}
+
+{% block coach_content %}
+<section class="admin-screen coach-roster-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <div>
+            <h1 class="admin-screen__title">{% trans 'شاگردان من' %}</h1>
+            <p class="admin-screen__lead">{% blocktrans with count=roster_count %}در حال حاضر {{ count }} شاگرد در فهرست شماست.{% endblocktrans %}</p>
+        </div>
+        {% if can_add_athletes %}<a class="admin-primary-btn" href="{% url 'register:coach_athlete_add' %}">{% trans 'افزودن شاگرد' %}</a>{% endif %}
+    </header>
+
+    <form method="get" action="{% url 'register:coach_athlete_search' %}" class="admin-search-form coach-roster-search">
+        {{ form.query }}
+        <button type="submit" class="admin-primary-btn">{% trans 'جست‌وجو در شاگردان' %}</button>
+        {% if search_query %}<a class="admin-secondary-btn" href="{% url 'register:coach_athlete_search' %}">{% trans 'پاک‌کردن' %}</a>{% endif %}
+    </form>
+
+    {% if search_query and not search_results %}
+        <article class="admin-empty admin-empty--center"><strong>{% trans 'شاگردی با این مشخصات پیدا نشد.' %}</strong><p>{% trans 'نام یا شماره همراه را دوباره بررسی کنید.' %}</p></article>
+    {% elif search_results %}
+        <section class="admin-result-list" aria-label="{% trans 'فهرست شاگردان' %}">
+            {% for athlete in search_results %}
+                <article class="admin-result-card coach-athlete-card">
+                    <div class="admin-result-card__meta">
+                        <span class="admin-result-card__avatar" aria-hidden="true">♙</span>
+                        <div><strong>{{ athlete.fullname }}</strong><span>{{ athlete.phone }}</span></div>
+                    </div>
+                    <div class="admin-result-card__actions">
+                        <a class="admin-primary-btn admin-primary-btn--small" href="{% url 'register:coach_athlete_hub' athlete.pk %}">{% trans 'پرونده شاگرد' %}</a>
+                        {% if can_view_athlete_health %}<a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:coach_athlete_analysis' athlete.pk %}">{% trans 'آنالیز' %}</a>{% endif %}
+                        {% if can_manage_athlete_programs %}<a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:coach_athlete_programs' athlete.pk %}">{% trans 'برنامه تمرین' %}</a>{% endif %}
+                    </div>
+                </article>
+            {% endfor %}
+        </section>
+    {% else %}
+        <article class="admin-empty admin-empty--center"><strong>{% trans 'هنوز شاگردی به فهرست شما اضافه نشده است.' %}</strong><p>{% trans 'پس از اتصال شاگرد به حساب مربی، پرونده او در این بخش نمایش داده می‌شود.' %}</p></article>
+    {% endif %}
+</section>
+{% endblock %}

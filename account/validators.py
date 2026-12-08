@@ -42,6 +42,7 @@ AUDIO_UPLOAD_TYPES = {
     "ogg": {"audio/ogg"},
     "m4a": {"audio/mp4", "audio/x-m4a"},
     "aac": {"audio/aac"},
+    "webm": {"audio/webm"},
 }
 
 
@@ -67,7 +68,7 @@ def validate_upload(
     if "\x00" in filename:
         raise ValidationError(_("نام فایل نامعتبر است."))
     extension = Path(filename).suffix.lower().lstrip(".")
-    content_type = (getattr(uploaded_file, "content_type", "") or "").lower().strip()
+    content_type = (getattr(uploaded_file, "content_type", "") or "").lower().split(";", 1)[0].strip()
 
     # Do not rely solely on client-controlled MIME metadata. Reject obvious
     # markup payloads even when an attacker spoofs an image MIME type.
@@ -136,6 +137,26 @@ def validate_pdf_upload(uploaded_file):
         allowed_content_types={"application/pdf"},
         extension_content_types={"pdf": {"application/pdf"}},
         message=_("فقط فایل PDF مجاز است."),
+    )
+
+
+def validate_audio_upload(uploaded_file):
+    if not uploaded_file:
+        return uploaded_file
+    extension = Path(str(getattr(uploaded_file, "name", "") or "")).suffix.lower().lstrip(".")
+    content_type = (getattr(uploaded_file, "content_type", "") or "").lower().split(";", 1)[0].strip()
+    allowed_types = {mime for mime_types in AUDIO_UPLOAD_TYPES.values() for mime in mime_types}
+    if extension not in AUDIO_UPLOAD_TYPES or content_type not in allowed_types:
+        raise ValidationError(_("فقط فایل‌های صوتی MP3، WAV، OGG، M4A، AAC یا WEBM مجاز هستند."))
+    if content_type not in AUDIO_UPLOAD_TYPES[extension]:
+        raise ValidationError(_("پسوند فایل صوتی با نوع آن هم‌خوانی ندارد."))
+    return validate_upload(
+        uploaded_file,
+        allowed_extensions=AUDIO_UPLOAD_TYPES,
+        allowed_content_types=allowed_types,
+        extension_content_types=AUDIO_UPLOAD_TYPES,
+        max_bytes=min(int(getattr(settings, "MAX_UPLOAD_SIZE", 100 * 1024 * 1024)), 25 * 1024 * 1024),
+        message=_("فقط فایل‌های صوتی مجاز هستند."),
     )
 
 

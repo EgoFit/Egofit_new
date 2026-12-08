@@ -1,0 +1,136 @@
+{% load i18n %}
+{% if intake_has_any_access %}
+<details class="admin-user-intake" id="admin-user-intake" aria-labelledby="admin-user-intake-title" {% if intake_expanded %}open{% endif %}>
+    <summary class="admin-user-intake__summary">
+        <span class="admin-user-intake__summary-copy">
+            <span class="admin-user-intake__eyebrow">{% trans 'ثبت مرحله‌ای پرونده' %}</span>
+            <span class="admin-user-intake__summary-title" id="admin-user-intake-title" role="heading" aria-level="2">{% trans 'اطلاعات ورزشکار' %}</span>
+            <span class="admin-user-intake__summary-description">{% trans 'هر مرحله را که لازم ندارید رد کنید؛ اطلاعات هر مرحله هنگام ذخیره جداگانه ثبت می‌شود.' %}</span>
+        </span>
+        <span class="admin-user-intake__person">{{ target_user.fullname }}</span>
+        <span class="admin-user-intake__chevron" aria-hidden="true">⌄</span>
+    </summary>
+    <div class="admin-user-intake__body">
+
+    <nav class="admin-user-intake__steps" aria-label="{% trans 'مراحل ثبت اطلاعات ورزشکار' %}">
+        <a class="admin-user-intake__step {% if intake_active_step == 1 %}is-active{% endif %}" href="?intake_step=1#admin-user-intake" {% if intake_active_step == 1 %}aria-current="step"{% endif %}>
+            <span>۱</span><strong>{% trans 'دورسنجی' %}</strong>
+        </a>
+        <a class="admin-user-intake__step {% if intake_active_step == 2 %}is-active{% endif %}" href="?intake_step=2#admin-user-intake" {% if intake_active_step == 2 %}aria-current="step"{% endif %}>
+            <span>۲</span><strong>{% trans 'کالیپر' %}</strong>
+        </a>
+        <a class="admin-user-intake__step {% if intake_active_step == 3 %}is-active{% endif %}" href="?intake_step=3#admin-user-intake" {% if intake_active_step == 3 %}aria-current="step"{% endif %}>
+            <span>۳</span><strong>{% trans 'سوماتوتیپ' %}</strong>
+        </a>
+        <a class="admin-user-intake__step {% if intake_active_step == 4 %}is-active{% endif %}" href="?intake_step=4#admin-user-intake" {% if intake_active_step == 4 %}aria-current="step"{% endif %}>
+            <span>۴</span><strong>{% trans 'فایل‌ها' %}</strong>
+        </a>
+        <a class="admin-user-intake__step {% if intake_active_step == 5 %}is-active{% endif %}" href="?intake_step=5#admin-user-intake" {% if intake_active_step == 5 %}aria-current="step"{% endif %}>
+            <span>۵</span><strong>{% trans 'سابقه سلامت' %}</strong>
+        </a>
+    </nav>
+
+    <div class="admin-user-intake__content" aria-live="polite">
+        {% if intake_active_step == 1 %}
+            <article class="admin-user-intake__panel">
+                <div class="admin-user-intake__panel-heading"><span>۱</span><div><h3>{% trans 'اندازه‌گیری محیط بدن' %}</h3><p>{% trans 'مقادیر را بر حسب سانتی‌متر ثبت کنید. این مرحله اختیاری است.' %}</p></div></div>
+                {% if intake_can_view_health %}
+                    <form method="post" action="{% url 'register:coach_athlete_hub' target_user.id %}?intake_step=1#admin-user-intake" class="admin-user-intake__form admin-form-grid admin-form-grid--cols2">
+                        {% csrf_token %}<input type="hidden" name="intake_action" value="save_circumference"><input type="hidden" name="intake_step" value="1">
+                        {% if intake_forms.circumference.non_field_errors %}<div class="admin-form-errors admin-form-grid__full">{{ intake_forms.circumference.non_field_errors }}</div>{% endif %}
+                        {% for field in intake_forms.circumference %}<div class="field-group {% if field.name == 'protocol_version' %}admin-form-grid__full{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}</div>{% endfor %}
+                        <div class="admin-user-intake__actions admin-form-grid__full"><button class="admin-primary-btn" type="submit">{% trans 'ذخیره و ادامه' %}</button><a class="admin-secondary-btn" href="?intake_step=2#admin-user-intake">{% trans 'رد کردن و ادامه' %}</a></div>
+                    </form>
+                {% else %}<p class="admin-user-intake__locked">{% trans 'برای ثبت این مرحله دسترسی سلامت لازم است.' %}</p>{% endif %}
+            </article>
+        {% elif intake_active_step == 2 %}
+            <article class="admin-user-intake__panel">
+                <div class="admin-user-intake__panel-heading"><span>۲</span><div><h3>{% trans 'اندازه‌گیری کالیپر' %}</h3><p>{% trans 'مقادیر چین پوستی را بر حسب میلی‌متر ثبت کنید. این مرحله اختیاری است.' %}</p></div></div>
+                {% if intake_can_view_health %}
+                    <form method="post" action="{% url 'register:coach_athlete_hub' target_user.id %}?intake_step=2#admin-user-intake" class="admin-user-intake__form admin-form-grid admin-form-grid--cols2">
+                        {% csrf_token %}<input type="hidden" name="intake_action" value="save_caliper"><input type="hidden" name="intake_step" value="2">
+                        {% if intake_forms.caliper.non_field_errors %}<div class="admin-form-errors admin-form-grid__full">{{ intake_forms.caliper.non_field_errors }}</div>{% endif %}
+                        {% for field in intake_forms.caliper %}<div class="field-group"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}</div>{% endfor %}
+                        <div class="admin-user-intake__actions admin-form-grid__full"><button class="admin-primary-btn" type="submit">{% trans 'ذخیره و ادامه' %}</button><a class="admin-secondary-btn" href="?intake_step=3#admin-user-intake">{% trans 'رد کردن و ادامه' %}</a></div>
+                    </form>
+                {% else %}<p class="admin-user-intake__locked">{% trans 'برای ثبت این مرحله دسترسی سلامت لازم است.' %}</p>{% endif %}
+            </article>
+        {% elif intake_active_step == 3 %}
+            <article class="admin-user-intake__panel">
+                <div class="admin-user-intake__panel-heading"><span>۳</span><div><h3>{% trans 'ارزیابی Heath–Carter' %}</h3><p>{% trans 'می‌توانید اندازه‌های ثبت‌شده را از فهرست تاریخ انتخاب و در صورت نیاز تکمیل کنید.' %}</p></div></div>
+                {% if intake_can_view_health %}
+                    <form method="post" action="{% url 'register:coach_athlete_hub' target_user.id %}?intake_step=3#admin-user-intake" class="admin-user-intake__form admin-form-grid admin-form-grid--cols2" data-somatotype-form data-autofill-on-load="true">
+                        {% csrf_token %}<input type="hidden" name="intake_action" value="save_somatotype"><input type="hidden" name="intake_step" value="3">
+                        {{ intake_forms.somatotype.protocol_version }}
+                        {% if intake_forms.somatotype.non_field_errors %}<div class="admin-form-errors admin-form-grid__full">{{ intake_forms.somatotype.non_field_errors }}</div>{% endif %}
+                        {% for field in intake_forms.somatotype %}{% if not field.is_hidden %}<div class="field-group {% if field.name == 'protocol_confirmed' %}admin-checkbox-field admin-form-grid__full{% endif %}" data-somatotype-field="{{ field.name }}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}<small class="somatotype-source-indicator" data-source-indicator hidden></small></div>{% endif %}{% endfor %}
+                        <div class="admin-user-intake__actions admin-form-grid__full"><button class="admin-primary-btn" type="submit">{% trans 'ذخیره و ادامه' %}</button><a class="admin-secondary-btn" href="?intake_step=4#admin-user-intake">{% trans 'رد کردن و ادامه' %}</a><a class="admin-secondary-btn" href="{% url 'register:coach_athlete_somatotype' target_user.id %}">{% trans 'مشاهده تاریخچه ارزیابی‌ها' %}</a></div>
+                    </form>
+                    {{ intake_measurement_prefill|json_script:'somatotype-measurement-prefill' }}
+                {% else %}<p class="admin-user-intake__locked">{% trans 'برای ثبت این مرحله دسترسی سلامت لازم است.' %}</p>{% endif %}
+            </article>
+        {% elif intake_active_step == 4 %}
+            <article class="admin-user-intake__panel">
+                <div class="admin-user-intake__panel-heading"><span>۴</span><div><h3>{% trans 'فایل‌ها و مدارک' %}</h3><p>{% trans 'افزودن تصویر، ویدیو یا فایل برنامه اختیاری است.' %}</p></div></div>
+                {% if intake_can_upload %}
+                    <div class="admin-user-intake__upload-grid">
+                        <form method="post" enctype="multipart/form-data" action="{% url 'register:coach_athlete_hub' target_user.id %}?intake_step=4#admin-user-intake" class="admin-user-intake__subform">
+                            {% csrf_token %}<input type="hidden" name="intake_action" value="upload_media"><input type="hidden" name="intake_step" value="4">
+                            <h4>{% trans 'تصویر یا ویدیو' %}</h4>
+                            {% if intake_forms.media.non_field_errors %}<div class="admin-form-errors">{{ intake_forms.media.non_field_errors }}</div>{% endif %}
+                            {% for field in intake_forms.media %}<div class="field-group"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>{% endfor %}
+                            <button class="admin-secondary-btn" type="submit">{% trans 'ذخیره فایل رسانه‌ای' %}</button>
+                        </form>
+                        <form method="post" enctype="multipart/form-data" action="{% url 'register:coach_athlete_hub' target_user.id %}?intake_step=4#admin-user-intake" class="admin-user-intake__subform">
+                            {% csrf_token %}<input type="hidden" name="intake_action" value="upload_document"><input type="hidden" name="intake_step" value="4">
+                            <h4>{% trans 'برنامه یا سند PDF' %}</h4>
+                            {% if intake_forms.document.non_field_errors %}<div class="admin-form-errors">{{ intake_forms.document.non_field_errors }}</div>{% endif %}
+                            {% for field in intake_forms.document %}<div class="field-group {% if field.name == 'access_type' %}admin-form-grid__full{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}</div>{% endfor %}
+                            <button class="admin-secondary-btn" type="submit">{% trans 'ذخیره برنامه یا سند' %}</button>
+                        </form>
+                    </div>
+                    <div class="admin-user-intake__actions"><a class="admin-secondary-btn" href="?intake_step=3#admin-user-intake">{% trans 'مرحله قبل' %}</a><a class="admin-primary-btn" href="?intake_step=5#admin-user-intake">{% trans 'ادامه به سابقه سلامت' %}</a></div>
+                {% else %}
+                    <p class="admin-user-intake__locked">{% trans 'برای افزودن فایل دسترسی آپلود لازم است.' %}</p>
+                    <div class="admin-user-intake__actions"><a class="admin-secondary-btn" href="?intake_step=3#admin-user-intake">{% trans 'مرحله قبل' %}</a><a class="admin-primary-btn" href="?intake_step=5#admin-user-intake">{% trans 'رد کردن و ادامه' %}</a></div>
+                {% endif %}
+            </article>
+        {% else %}
+            {% if intake_complete %}
+                <article class="admin-user-intake__complete" role="status">
+                    <span aria-hidden="true">✓</span>
+                    <div><h3>{% trans 'ثبت اطلاعات پایان یافت' %}</h3><p>{% trans 'سابقه سلامت و توضیح صوتی احتمالی ذخیره شدند. فایل صوتی فقط از مسیر مجاز قابل پخش است.' %}</p></div>
+                    <div class="admin-user-intake__actions"><a class="admin-primary-btn admin-primary-btn--small" href="{% url 'register:coach_athlete_health' target_user.id %}">{% trans 'مشاهده سوابق سلامت' %}</a><a class="admin-secondary-btn admin-secondary-btn--small" href="?intake_step=1#admin-user-intake">{% trans 'شروع روند جدید' %}</a></div>
+                </article>
+            {% else %}
+            <article class="admin-user-intake__panel">
+                <div class="admin-user-intake__panel-heading"><span>۵</span><div><h3>{% trans 'افزودن سابقه سلامت' %}</h3><p>{% trans 'ثبت سابقه و توضیح صوتی اختیاری است؛ برای هر توضیح، دسته و اطلاعات پایه را ثبت کنید.' %}</p></div></div>
+                {% if intake_can_view_health %}
+                    <form method="post" enctype="multipart/form-data" action="{% url 'register:coach_athlete_hub' target_user.id %}?intake_step=5#admin-user-intake" class="admin-user-intake__form admin-form-grid admin-form-grid--cols2" data-health-record-form>
+                        {% csrf_token %}<input type="hidden" name="intake_action" value="save_health"><input type="hidden" name="intake_step" value="5">
+                        {% if intake_forms.health.non_field_errors %}<div class="admin-form-errors admin-form-grid__full">{{ intake_forms.health.non_field_errors }}</div>{% endif %}
+                        {% for field in intake_forms.health %}
+                            {% if field.name == 'title' %}<div class="field-group" data-health-record-title-group><div data-health-record-title-control><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div><div data-health-record-abnormality-control hidden><label for="{{ intake_forms.health.abnormality_type.id_for_label }}">{{ intake_forms.health.abnormality_type.label }}</label>{{ intake_forms.health.abnormality_type }}{{ intake_forms.health.abnormality_type.errors }}</div></div>
+                            {% elif field.name == 'abnormality_type' and intake_forms.health.fields.title %}
+                            {% elif field.name == 'abnormality_type' %}<div class="field-group" data-health-record-abnormality-control><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
+                            {% else %}<div class="field-group {% if field.name == 'details' or field.name == 'training_restriction_notes' %}admin-form-grid__full{% endif %} {% if field.field.widget.input_type == 'checkbox' %}admin-checkbox-field{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}</div>{% endif %}
+                        {% endfor %}
+                        <fieldset class="admin-user-intake__audio admin-form-grid__full" data-audio-recorder>
+                            <legend>{% trans 'توضیح صوتی اختیاری' %}</legend>
+                            {% if intake_forms.audio.audio.errors %}<div class="admin-form-errors">{{ intake_forms.audio.audio.errors }}</div>{% endif %}
+                            <label for="{{ intake_forms.audio.audio.id_for_label }}">{{ intake_forms.audio.audio.label }}</label>
+                            {{ intake_forms.audio.audio }}
+                            <div class="admin-user-intake__audio-controls"><button class="admin-secondary-btn" type="button" data-audio-start>{% trans 'شروع ضبط' %}</button><button class="admin-secondary-btn" type="button" data-audio-stop disabled>{% trans 'توقف ضبط' %}</button><button class="admin-secondary-btn" type="button" data-audio-clear hidden>{% trans 'حذف ضبط' %}</button><span data-audio-status role="status" aria-live="polite">{% trans 'می‌توانید فایل صوتی انتخاب کنید یا با میکروفون ضبط کنید.' %}</span></div>
+                            <audio controls preload="metadata" data-audio-preview hidden aria-label="{% trans 'پیش‌نمایش توضیح صوتی' %}"></audio>
+                            <small>{% trans 'فایل صوتی خصوصی ذخیره می‌شود و فقط کارکنان مجاز می‌توانند آن را پخش کنند. حداکثر زمان ضبط ۵ دقیقه و حداکثر حجم فایل ۲۵ مگابایت است.' %}</small>
+                        </fieldset>
+                        <div class="admin-user-intake__actions admin-form-grid__full"><a class="admin-secondary-btn" href="?intake_step=4#admin-user-intake">{% trans 'مرحله قبل' %}</a><button class="admin-primary-btn" type="submit">{% trans 'ثبت سابقه و پایان' %}</button><a class="admin-secondary-btn" href="{% url 'register:coach_athlete_hub' target_user.id %}">{% trans 'پایان بدون ثبت' %}</a></div>
+                    </form>
+                {% else %}<p class="admin-user-intake__locked">{% trans 'برای ثبت سابقه سلامت دسترسی سلامت لازم است.' %}</p><a class="admin-secondary-btn" href="{% url 'register:coach_athlete_hub' target_user.id %}">{% trans 'پایان روند' %}</a>{% endif %}
+            </article>
+            {% endif %}
+        {% endif %}
+    </div>
+    </div>
+</details>
+{% endif %}

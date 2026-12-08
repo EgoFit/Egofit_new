@@ -1,14 +1,16 @@
 import datetime
+from decimal import Decimal
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.db.models.signals import pre_delete
+from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
+from account.ai_storage import private_ai_storage
 from account.domain.exercise_goals import canonical_goal_key
 from account.utils import normalize_phone_number
 
@@ -19,6 +21,7 @@ VIDEO_FILE_EXTENSIONS = frozenset(
 IMAGE_FILE_EXTENSIONS = frozenset(
     {"jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "heic", "heif"}
 )
+AUDIO_FILE_EXTENSIONS = frozenset({"mp3", "wav", "ogg", "m4a", "aac", "webm"})
 
 
 def default_mood_reminder_weekdays():
@@ -40,6 +43,17 @@ class MeasurementMethod(models.TextChoices):
     BIOIMPEDANCE = "bioimpedance", _("آنالیز امپدانس")
     SELF_REPORTED = "self_reported", _("اظهاری")
     OTHER = "other", _("سایر")
+
+
+class WeightMeasurementMethod(models.TextChoices):
+    SCALE = "scale", _("ترازو")
+    BIOIMPEDANCE = "bioimpedance", _("آنالیز امپدانس")
+    SELF_REPORTED = "self_reported", _("اظهاری")
+    OTHER = "other", _("سایر")
+
+
+CIRCUMFERENCE_PROTOCOL_VERSION = "tape-v1"
+CALIPER_PROTOCOL_VERSION = "skinfold-v1"
 
 
 class TrainingGoal(models.TextChoices):
@@ -422,6 +436,44 @@ class UserHealthRecord(models.Model):
         return f"{self.user.fullname} - {self.get_category_display()} - {self.title}"
 
 
+class HealthRecordAudio(models.Model):
+    health_record = models.ForeignKey(
+        UserHealthRecord,
+        on_delete=models.CASCADE,
+        related_name="audio_recordings",
+        verbose_name=_("سابقه سلامت"),
+    )
+    uploaded_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="uploaded_health_record_audio",
+        verbose_name=_("ثبت‌کننده"),
+    )
+    file = models.FileField(
+        upload_to="health-record-audio/",
+        storage=private_ai_storage,
+        verbose_name=_("فایل صوتی"),
+    )
+    content_type = models.CharField(max_length=80, verbose_name=_("نوع فایل"))
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name=_("زمان ثبت"))
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        verbose_name = _("توضیح صوتی سابقه سلامت")
+        verbose_name_plural = _("توضیحات صوتی سوابق سلامت")
+
+    def __str__(self):
+        return f"{self.health_record} - {self.created_at:%Y-%m-%d %H:%M}"
+
+
+@receiver(post_delete, sender=HealthRecordAudio)
+def delete_health_record_audio_file(sender, instance, **kwargs):
+    if instance.file:
+        instance.file.delete(save=False)
+
+
 class DailyMoodEntry(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="mood_entries", verbose_name=_("کاربر"))
     entry_date = models.DateField(default=timezone.localdate, verbose_name=_("تاریخ"))
@@ -582,6 +634,9 @@ class AthleteHealthAlert(models.Model):
         verbose_name=_("شاگرد"),
     )
     observed_date = models.DateField(verbose_name=_("تاریخ بررسی"))
+    # "trend" for mood/heart-rate trend alerts, a psychometric test_key
+    # (e.g. "phq9") for self-test result alerts.
+    source = models.CharField(max_length=12, default="trend", db_index=True, verbose_name=_("منبع اعلان"))
     changes = models.JSONField(default=list, verbose_name=_("تغییرات وضعیت در دو ماه گذشته"))
     created_at = models.DateTimeField(auto_now_add=True, verbose_name=_("زمان اعلان"))
     reviewed_at = models.DateTimeField(null=True, blank=True, verbose_name=_("زمان بررسی"))
@@ -592,14 +647,66 @@ class AthleteHealthAlert(models.Model):
         ordering = ["-created_at", "-id"]
         constraints = [
             models.UniqueConstraint(
-                fields=["recipient", "athlete", "observed_date"],
-                name="unique_health_alert_recipient_athlete_day",
+                fields=["recipient", "athlete", "observed_date", "source"],
+                name="unique_health_alert_recipient_athlete_day_source",
             ),
         ]
         indexes = [models.Index(fields=["recipient", "reviewed_at", "created_at"])]
 
     def __str__(self):
-        return f"{self.athlete.fullname} - {self.observed_date}"
+        return f"{self.athlete.fullname} - {self.observed_date} - {self.source}"
+
+
+class PsychologicalTestResult(models.Model):
+    """A scored self-test submission (PHQ-9 / GAD-7 / PSS-10 / ASRS v1.1 Part A)."""
+
+    class TestKey(models.TextChoices):
+        PHQ9 = "phq9", _("PHQ-9 (افسردگی)")
+        GAD7 = "gad7", _("GAD-7 (اضطراب)")
+        PSS10 = "pss10", _("PSS-10 (استرس)")
+        ASRS = "asrs", _("ASRS (اختلال توجه)")
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="psych_test_results", verbose_name=_("کاربر"))
+    test_key = models.CharField(max_length=12, choices=TestKey.choices, db_index=True, verbose_name=_("آزمون"))
+    # Raw submitted values in item order (reverse-scored items are stored raw).
+    answers = models.JSONField(default=list, verbose_name=_("پاسخ‌ها"))
+    total_score = models.PositiveSmallIntegerField(verbose_name=_("نمره کل"))
+    max_score = models.PositiveSmallIntegerField(verbose_name=_("بیشینه نمره"))
+    band_key = models.CharField(max_length=24, verbose_name=_("کلید وضعیت"))
+    band_label = models.CharField(max_length=64, verbose_name=_("برچسب وضعیت"))
+    screen_positive = models.BooleanField(null=True, blank=True, default=None, verbose_name=_("غربالگری مثبت"))
+    critical_flag = models.BooleanField(default=False, db_index=True, verbose_name=_("پاسخ نیازمند پیگیری فوری"))
+    is_concerning = models.BooleanField(default=False, db_index=True, verbose_name=_("نیازمند اطلاع مربی"))
+    taken_at = models.DateTimeField(auto_now_add=True, verbose_name=_("زمان انجام"))
+    observed_date = models.DateField(default=timezone.localdate, verbose_name=_("تاریخ انجام"))
+
+    class Meta:
+        ordering = ["-taken_at", "-id"]
+        verbose_name = _("نتیجه آزمون سلامت روان")
+        verbose_name_plural = _("نتایج آزمون‌های سلامت روان")
+        indexes = [models.Index(fields=["user", "test_key"]), models.Index(fields=["user", "observed_date"])]
+
+    def __str__(self):
+        return f"{self.user.fullname} - {self.get_test_key_display()} - {self.observed_date}"
+
+
+class PsychTestSuggestionState(models.Model):
+    """Per-user dismissal state for automatic psych-test suggestions."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="psych_suggestion_states", verbose_name=_("کاربر"))
+    test_key = models.CharField(max_length=12, choices=PsychologicalTestResult.TestKey.choices, verbose_name=_("آزمون"))
+    muted_until = models.DateField(null=True, blank=True, verbose_name=_("بی‌خبر تا تاریخ"))
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("وضعیت پیشنهاد آزمون سلامت روان")
+        verbose_name_plural = _("وضعیت‌های پیشنهاد آزمون سلامت روان")
+        constraints = [
+            models.UniqueConstraint(fields=["user", "test_key"], name="unique_psych_suggestion_state_user_test"),
+        ]
+
+    def __str__(self):
+        return f"{self.user.fullname} - {self.test_key}"
 
 
 class Otp(models.Model):
@@ -819,6 +926,13 @@ class BodyCircumferenceMeasurement(models.Model):
     )
     height_cm = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True, verbose_name=_("قد (سانتی‌متر)"))
     weight_kg = models.DecimalField(max_digits=6, decimal_places=1, null=True, blank=True, verbose_name=_("وزن (کیلوگرم)"))
+    weight_measurement_method = models.CharField(
+        max_length=20,
+        choices=WeightMeasurementMethod.choices,
+        blank=True,
+        default="",
+        verbose_name=_("روش اندازه‌گیری وزن"),
+    )
     wrist_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور مچ دست"))
     forearm_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور ساعد"))
     arm_rest_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور بازو در حالت استراحت"))
@@ -847,7 +961,7 @@ class BodyCircumferenceMeasurement(models.Model):
     arm_length_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("طول بازو"))
     recorded_at = models.DateTimeField(auto_now_add=True)
     measured_at_jalali = models.CharField(max_length=10, null=True, blank=True, verbose_name=_("تاریخ ثبت اندازه‌گیری (شمسی)"))
-    legacy_id = models.PositiveIntegerField(null=True, blank=True, db_index=True)
+    legacy_id = models.PositiveIntegerField(null=True, blank=True, db_index=True, editable=False)
 
     class Meta:
         ordering = ["-measured_at", "-pk"]
@@ -900,7 +1014,7 @@ class CaliperMeasurement(models.Model):
     calf_mm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("پشت ساق پا"))
     recorded_at = models.DateTimeField(auto_now_add=True)
     measured_at_jalali = models.CharField(max_length=10, null=True, blank=True, verbose_name=_("تاریخ ثبت اندازه‌گیری (شمسی)"))
-    legacy_id = models.PositiveIntegerField(null=True, blank=True, db_index=True)
+    legacy_id = models.PositiveIntegerField(null=True, blank=True, db_index=True, editable=False)
 
     class Meta:
         ordering = ["-measured_at", "-pk"]
@@ -931,7 +1045,7 @@ class ClientDocument(models.Model):
     title = models.CharField(max_length=120, verbose_name=_("عنوان"))
     file = models.FileField(upload_to="client_media/documents/", verbose_name=_("فایل"))
     uploaded_at = models.DateTimeField(auto_now_add=True)
-    legacy_id = models.PositiveIntegerField(null=True, blank=True, db_index=True)
+    legacy_id = models.PositiveIntegerField(null=True, blank=True, db_index=True, editable=False)
     requires_payment = models.BooleanField(default=False, verbose_name=_("نیازمند پرداخت"))
     price = models.PositiveIntegerField(default=0, verbose_name=_("هزینه (تومان)"))
 
@@ -1046,14 +1160,23 @@ class CoachRequest(models.Model):
     height_cm = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True, verbose_name=_("قد (سانتی‌متر)"))
     weight_kg = models.DecimalField(max_digits=6, decimal_places=1, null=True, blank=True, verbose_name=_("وزن (کیلوگرم)"))
     wrist_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور مچ دست"))
+    wrist_left_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور مچ دست (چپ)"))
     forearm_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور ساعد"))
+    forearm_left_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور ساعد (چپ)"))
     arm_rest_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور بازو آزاد"))
+    arm_rest_left_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور بازو آزاد (چپ)"))
     arm_flexed_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور بازو منقبض"))
+    arm_flexed_left_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور بازو منقبض (چپ)"))
     chest_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور سینه"))
     shoulders_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور سرشانه"))
     waist_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور کمر"))
     abdomen_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور شکم"))
     hips_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور باسن"))
+    sit_height_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("قد نشسته"))
+    shoulder_width_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("عرض شانه"))
+    hip_width_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("عرض لگن"))
+    elbow_width_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("عرض آرنج"))
+    knee_width_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("عرض زانو"))
     thigh_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور ران"))
     calf_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور ساق پا"))
     thigh_left_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور ران (چپ)"))
@@ -1095,9 +1218,12 @@ class CoachRequest(models.Model):
         return any(
             getattr(self, field) is not None
             for field in (
-                "height_cm", "weight_kg", "wrist_cm", "forearm_cm", "arm_rest_cm",
-                "arm_flexed_cm", "chest_cm", "shoulders_cm", "waist_cm", "abdomen_cm",
-                "hips_cm", "thigh_cm", "calf_cm", "thigh_left_cm", "calf_left_cm",
+                "height_cm", "weight_kg", "wrist_cm", "wrist_left_cm", "forearm_cm",
+                "forearm_left_cm", "arm_rest_cm", "arm_rest_left_cm", "arm_flexed_cm",
+                "arm_flexed_left_cm", "chest_cm", "shoulders_cm", "waist_cm", "abdomen_cm",
+                "hips_cm", "sit_height_cm", "shoulder_width_cm", "hip_width_cm",
+                "elbow_width_cm", "knee_width_cm", "thigh_cm", "calf_cm", "thigh_left_cm",
+                "calf_left_cm",
             )
         )
 
@@ -1137,6 +1263,11 @@ class CoachRequestAttachment(models.Model):
     def is_image(self) -> bool:
         suffix = str(self.file.name or "").rsplit(".", 1)
         return len(suffix) == 2 and suffix[1].lower() in IMAGE_FILE_EXTENSIONS
+
+    @property
+    def is_audio(self) -> bool:
+        suffix = str(self.file.name or "").rsplit(".", 1)
+        return len(suffix) == 2 and suffix[1].lower() in AUDIO_FILE_EXTENSIONS
 
 
 class Muscle(models.Model):
@@ -1399,6 +1530,35 @@ class ExerciseRestType(models.Model):
         return f"{self.rest_time} ({self.goal})" if self.goal else self.rest_time
 
 
+class ExerciseMovementFeature(models.Model):
+    """Editable movement labels and name aliases used by prescription rules."""
+
+    code = models.SlugField(max_length=40, unique=True, verbose_name=_("شناسه"))
+    name = models.CharField(max_length=80, verbose_name=_("ویژگی حرکتی"))
+    name_en = models.CharField(max_length=100, blank=True, verbose_name=_("نام انگلیسی"))
+    match_terms = models.JSONField(default=list, blank=True, verbose_name=_("کلیدواژه‌های تشخیص خودکار"))
+    enforces_repetition_cap = models.BooleanField(
+        default=False,
+        verbose_name=_("اعمال سقف ۱۵ تکرار در هر ست"),
+        help_text=_("برای حرکت‌های یک‌طرفه و جانبی فعال باشد."),
+    )
+    is_active = models.BooleanField(default=True, verbose_name=_("فعال"))
+
+    class Meta:
+        ordering = ["name", "pk"]
+        verbose_name = _("ویژگی حرکتی")
+        verbose_name_plural = _("ویژگی‌های حرکتی")
+
+    def clean(self):
+        super().clean()
+        if not isinstance(self.match_terms, list) or any(not isinstance(item, str) for item in self.match_terms):
+            raise ValidationError({"match_terms": _("کلیدواژه‌ها باید به‌شکل فهرست متن ثبت شوند.")})
+        self.match_terms = list(dict.fromkeys(item.strip() for item in self.match_terms if item.strip()))
+
+    def __str__(self):
+        return self.name
+
+
 class Exercise(models.Model):
     name = models.CharField(max_length=120, verbose_name=_("نام حرکت"))
     name_en = models.CharField(max_length=160, blank=True, verbose_name=_("نام انگلیسی حرکت"))
@@ -1440,6 +1600,13 @@ class Exercise(models.Model):
         related_name="exercises_requiring_equipment",
         verbose_name=_("تجهیزات لازم"),
         help_text=_("در صورت خالی بودن، مقدار قدیمی فیلد تجهیزات استفاده می‌شود."),
+    )
+    movement_features = models.ManyToManyField(
+        ExerciseMovementFeature,
+        blank=True,
+        related_name="exercises",
+        verbose_name=_("ویژگی‌های حرکتی"),
+        help_text=_("برچسب‌های تشخیص خودکار حرکت؛ برچسب‌های دارای سقف، تکرار هر ست را حداکثر ۱۵ می‌کنند."),
     )
     excluded_abnormalities = models.ManyToManyField(
         ExerciseAbnormalityType,
@@ -1857,6 +2024,1271 @@ class AthleteTrainingProfile(models.Model):
         from account.services.exercise_goal_service import ExerciseGoalService
 
         return ExerciseGoalService.label(self.primary_goal)
+
+
+class SomatotypeAssessment(models.Model):
+    """A protocol-specific Heath–Carter assessment, separate from body identity."""
+
+    class Status(models.TextChoices):
+        INCOMPLETE = "incomplete", _("اندازه‌ها ناقص است")
+        UNVERIFIED = "unverified", _("پروتکل تأیید نشده")
+        COMPLETE = "complete", _("قابل محاسبه")
+
+    class StatureMethod(models.TextChoices):
+        STADIOMETER = "stadiometer", _("قدسنج ایستاده")
+        OTHER = "other", _("روش دیگر")
+
+    class WeightMethod(models.TextChoices):
+        SCALE = "scale", _("ترازو")
+        BIOIMPEDANCE = "bioimpedance", _("دستگاه آنالیز ترکیب بدن")
+        OTHER = "other", _("روش دیگر")
+
+    class TapeMethod(models.TextChoices):
+        TAPE = "tape", _("متر نواری")
+        OTHER = "other", _("روش دیگر")
+
+    class SkinfoldMethod(models.TextChoices):
+        CALIPER = "skinfold_caliper", _("کالیپر چین پوستی")
+        OTHER = "other", _("روش دیگر")
+
+    class BreadthMethod(models.TextChoices):
+        BREADTH_CALIPER = "breadth_caliper", _("کولیس پهنای استخوان")
+        OTHER = "other", _("روش دیگر")
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="somatotype_assessments",
+        verbose_name=_("ورزشکار"),
+    )
+    measured_on = models.DateField(default=timezone.localdate, db_index=True, verbose_name=_("تاریخ ارزیابی"))
+    measurement_source = models.CharField(
+        max_length=12,
+        choices=MeasurementSource.choices,
+        default=MeasurementSource.LEGACY,
+        verbose_name=_("منبع ثبت"),
+    )
+    recorded_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="recorded_somatotype_assessments",
+        verbose_name=_("ثبت‌کننده"),
+    )
+    source_circumference_measurement = models.ForeignKey(
+        BodyCircumferenceMeasurement,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="somatotype_assessments",
+        verbose_name=_("منبع اندازه‌های دورسنجی"),
+    )
+    source_caliper_measurement = models.ForeignKey(
+        CaliperMeasurement,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="somatotype_assessments",
+        verbose_name=_("منبع اندازه‌های کالیپر"),
+    )
+    protocol_version = models.CharField(max_length=40, default="heath-carter-2002-v1", verbose_name=_("نسخه پروتکل"))
+    protocol_confirmed = models.BooleanField(default=False, verbose_name=_("تطابق محل‌ها و روش با پروتکل تأیید شد"))
+    stature_method = models.CharField(max_length=16, choices=StatureMethod.choices, default=StatureMethod.STADIOMETER)
+    weight_method = models.CharField(max_length=16, choices=WeightMethod.choices, default=WeightMethod.SCALE)
+    tape_method = models.CharField(max_length=8, choices=TapeMethod.choices, default=TapeMethod.TAPE)
+    skinfold_method = models.CharField(max_length=20, choices=SkinfoldMethod.choices, default=SkinfoldMethod.CALIPER)
+    breadth_method = models.CharField(max_length=20, choices=BreadthMethod.choices, default=BreadthMethod.BREADTH_CALIPER)
+    height_cm = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True, verbose_name=_("قد (سانتی‌متر)"))
+    weight_kg = models.DecimalField(max_digits=6, decimal_places=1, null=True, blank=True, verbose_name=_("وزن (کیلوگرم)"))
+    triceps_skinfold_mm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("چین پوستی پشت بازو (میلی‌متر)"))
+    subscapular_skinfold_mm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("چین پوستی زیرکتف (میلی‌متر)"))
+    supraspinale_skinfold_mm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("چین پوستی سوپرااسپاینال (میلی‌متر)"))
+    medial_calf_skinfold_mm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("چین پوستی پشت ساق میانی (میلی‌متر)"))
+    humerus_breadth_cm = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, verbose_name=_("پهنای اپی‌کندیلی بازو (سانتی‌متر)"))
+    femur_breadth_cm = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True, verbose_name=_("پهنای اپی‌کندیلی ران (سانتی‌متر)"))
+    flexed_arm_girth_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور بازوی منقبض (سانتی‌متر)"))
+    calf_girth_cm = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True, verbose_name=_("دور ساق (سانتی‌متر)"))
+    endomorphy = models.DecimalField(max_digits=4, decimal_places=1, null=True, blank=True, verbose_name=_("اندومورفی"))
+    mesomorphy = models.DecimalField(max_digits=4, decimal_places=1, null=True, blank=True, verbose_name=_("مزومورفی"))
+    ectomorphy = models.DecimalField(max_digits=4, decimal_places=1, null=True, blank=True, verbose_name=_("اکتومورفی"))
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.INCOMPLETE, db_index=True)
+    missing_measurements = models.JSONField(default=list, blank=True)
+    warnings = models.JSONField(default=list, blank=True)
+    input_units = models.JSONField(default=dict, blank=True, verbose_name=_("واحدهای ورودی API"))
+    formula_version = models.CharField(max_length=24, default="heath-carter-2002-v1")
+    derived_metrics = models.JSONField(default=dict, blank=True, verbose_name=_("شاخص‌های وابسته به جنسیت"))
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-measured_on", "-pk"]
+        indexes = [models.Index(fields=["user", "measured_on"])]
+        verbose_name = _("ارزیابی سوماتوتیپ")
+        verbose_name_plural = _("ارزیابی‌های سوماتوتیپ")
+
+    def save(self, *args, **kwargs):
+        from account.services.somatotype_service import apply_heath_carter_result
+
+        apply_heath_carter_result(self)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            kwargs["update_fields"] = set(update_fields) | {
+                "endomorphy", "mesomorphy", "ectomorphy", "status",
+                "missing_measurements", "warnings", "formula_version",
+                "derived_metrics", "updated_at",
+            }
+        super().save(*args, **kwargs)
+
+    @property
+    def is_complete(self):
+        return self.status == self.Status.COMPLETE
+
+    @property
+    def missing_measurement_labels(self):
+        from account.services.somatotype_service import MEASUREMENTS
+
+        labels = {name: str(label) for name, label in MEASUREMENTS}
+        return [labels.get(name, name) for name in self.missing_measurements]
+
+
+class NutritionPreferenceProfile(models.Model):
+    """Optional food preferences; allergies and medical history stay in health records."""
+
+    class Goal(models.TextChoices):
+        GENERAL = "general", _("سلامت عمومی")
+        PERFORMANCE = "performance", _("عملکرد ورزشی")
+        MUSCLE_GAIN = "muscle_gain", _("عضله‌سازی")
+        BODY_COMPOSITION = "body_composition", _("ترکیب بدنی")
+        HABITS = "habits", _("بهبود عادت‌های غذایی")
+
+    class Pattern(models.TextChoices):
+        NO_PREFERENCE = "none", _("بدون الگوی خاص")
+        OMNIVORE = "omnivore", _("همه‌چیزخوار")
+        VEGETARIAN = "vegetarian", _("گیاه‌خواری")
+        VEGAN = "vegan", _("وگان")
+        PESCATARIAN = "pescatarian", _("پسکتارین")
+        KETOGENIC = "ketogenic", _("کتوژنیک")
+        MEDITERRANEAN = "mediterranean", _("مدیترانه‌ای")
+        OTHER = "other", _("سایر")
+
+    class EnergyGoal(models.TextChoices):
+        LOSS = "loss", _("کاهش وزن")
+        MAINTAIN = "maintain", _("حفظ وزن")
+        GAIN = "gain", _("افزایش وزن")
+        UNSURE = "unsure", _("هنوز مشخص نیست")
+
+    class TrainingTime(models.TextChoices):
+        MORNING = "morning", _("صبح")
+        NOON = "noon", _("ظهر")
+        AFTERNOON = "afternoon", _("بعدازظهر")
+        EVENING = "evening", _("شب")
+        NIGHT = "night", _("دیروقت")
+        VARIABLE = "variable", _("متغیر")
+        NONE = "none", _("روز تمرین ندارد")
+
+    class BudgetLevel(models.TextChoices):
+        LOW = "low", _("اقتصادی")
+        MEDIUM = "medium", _("متوسط")
+        HIGH = "high", _("بالا")
+        FLEXIBLE = "flexible", _("انعطاف‌پذیر")
+
+    class FastingProtocol(models.TextChoices):
+        NONE = "", _("بدون ترجیح فستینگ")
+        FOURTEEN_TEN = "14:10", _("۱۴:۱۰")
+        SIXTEEN_EIGHT = "16:8", _("۱۶:۸")
+        EIGHTEEN_SIX = "18:6", _("۱۸:۶")
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="nutrition_preferences", verbose_name=_("کاربر"))
+    goal = models.CharField(max_length=24, choices=Goal.choices, blank=True, default="", verbose_name=_("هدف غذایی"))
+    dietary_pattern = models.CharField(max_length=20, choices=Pattern.choices, blank=True, default="", verbose_name=_("الگوی غذایی"))
+    energy_goal = models.CharField(
+        max_length=12,
+        choices=EnergyGoal.choices,
+        blank=True,
+        default="",
+        verbose_name=_("هدف انرژی"),
+    )
+    meals_per_day = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(2), MaxValueValidator(6)],
+        verbose_name=_("تعداد وعده در روز"),
+    )
+    training_time = models.CharField(
+        max_length=12,
+        choices=TrainingTime.choices,
+        blank=True,
+        default="",
+        verbose_name=_("زمان تمرین"),
+    )
+    fasting_protocol = models.CharField(
+        max_length=5,
+        choices=FastingProtocol.choices,
+        blank=True,
+        default="",
+        verbose_name=_("ترجیح فستینگ زمان‌محدود"),
+    )
+    preferred_eating_window_start = models.TimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("شروع ترجیحی پنجرهٔ غذا"),
+    )
+    preferred_eating_window_end = models.TimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("پایان ترجیحی پنجرهٔ غذا"),
+    )
+    max_prep_minutes = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(10), MaxValueValidator(120)],
+        verbose_name=_("حداکثر زمان آماده‌سازی (دقیقه)"),
+    )
+    budget_level = models.CharField(
+        max_length=10,
+        choices=BudgetLevel.choices,
+        blank=True,
+        default="",
+        verbose_name=_("سطح بودجه"),
+    )
+    food_preferences = models.TextField(blank=True, verbose_name=_("ترجیحات غذایی"))
+    dietary_exclusions = models.TextField(blank=True, verbose_name=_("مواد غذایی یا گروه‌های غذایی که پرهیز می‌کنید"))
+    structured_exclusions = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name=_("پرهیزهای ساختاریافته"),
+        help_text=_("فهرست کلیدهای استاندارد مثل dairy، gluten، nuts، shellfish، pork، soy."),
+    )
+    disliked_foods = models.TextField(blank=True, verbose_name=_("غذاهای ناخوشایند"))
+    cuisine_preferences = models.JSONField(
+        default=list,
+        blank=True,
+        verbose_name=_("سلیقه‌های آشپزی"),
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("ترجیحات غذایی")
+        verbose_name_plural = _("ترجیحات غذایی")
+
+    def __str__(self):
+        return f"{self.user.fullname} - {self.get_goal_display() or _('بدون هدف ثبت‌شده')}"
+
+    def clean(self):
+        super().clean()
+        from account.domain.nutrition_timing import validate_fasting_window
+
+        error = validate_fasting_window(
+            self.fasting_protocol,
+            self.preferred_eating_window_start,
+            self.preferred_eating_window_end,
+            allow_missing=True,
+        )
+        if error == "window_without_protocol":
+            raise ValidationError({"fasting_protocol": _("برای ثبت ساعت پنجره، یک ترجیح فستینگ انتخاب کنید.")})
+        if error == "duration_mismatch":
+            raise ValidationError({"preferred_eating_window_end": _("فاصلهٔ ساعت‌ها با پنجرهٔ انتخاب‌شده هماهنگ نیست.")})
+        if error == "missing_window":
+            raise ValidationError({"preferred_eating_window_start": _("ساعت شروع و پایان را با هم وارد کنید یا هر دو را خالی بگذارید.")})
+        if error:
+            raise ValidationError({"fasting_protocol": _("پروتکل فستینگ معتبر نیست.")})
+
+    @property
+    def structured_exclusions_list(self):
+        return [str(item) for item in (self.structured_exclusions or []) if str(item).strip()]
+
+    @property
+    def cuisine_preferences_list(self):
+        return [str(item) for item in (self.cuisine_preferences or []) if str(item).strip()]
+
+
+def default_nutrition_somatotype_tags():
+    return []
+
+
+class NutritionFoodItem(models.Model):
+    """A reviewable food-library entry that feeds automatic nutrition guidance."""
+
+    MICRONUTRIENT_FIELDS = {
+        "calcium_mg": _("کلسیم (mg/100g)"),
+        "iron_mg": _("آهن (mg/100g)"),
+        "magnesium_mg": _("منیزیم (mg/100g)"),
+        "potassium_mg": _("پتاسیم (mg/100g)"),
+        "sodium_mg": _("سدیم (mg/100g)"),
+        "zinc_mg": _("روی (mg/100g)"),
+        "selenium_mcg": _("سلنیوم (mcg/100g)"),
+        "vitamin_c_mg": _("ویتامین C (mg/100g)"),
+        "vitamin_b12_mcg": _("ویتامین B12 (mcg/100g)"),
+        "vitamin_d_mcg": _("ویتامین D (mcg/100g)"),
+    }
+
+    class Category(models.TextChoices):
+        PROTEIN = "protein", _("پروتئین")
+        CARBOHYDRATE = "carbohydrate", _("کربوهیدرات")
+        FAT = "fat", _("چربی")
+        VEGETABLE = "vegetable", _("سبزیجات")
+        FRUIT = "fruit", _("میوه")
+        DAIRY = "dairy", _("لبنیات")
+        LEGUME = "legume", _("حبوبات")
+        BEVERAGE = "beverage", _("نوشیدنی")
+        MIXED = "mixed", _("ترکیبی")
+        OTHER = "other", _("سایر")
+
+    class Source(models.TextChoices):
+        SEED = "seed", _("داده اولیه")
+        ADMIN = "admin", _("ثبت ادمین")
+        IMPORT = "import", _("ورود دسته‌جمعی")
+
+    name = models.CharField(max_length=120, unique=True, verbose_name=_("نام غذا"))
+    name_en = models.CharField(max_length=120, blank=True, verbose_name=_("نام انگلیسی"))
+    category = models.CharField(max_length=16, choices=Category.choices, default=Category.OTHER, verbose_name=_("دسته"))
+    serving_description = models.CharField(max_length=160, blank=True, verbose_name=_("توضیح واحد مصرف"))
+    serving_grams = models.DecimalField(
+        max_digits=7,
+        decimal_places=1,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        verbose_name=_("وزن واحد مصرف (گرم)"),
+    )
+    note = models.CharField(max_length=240, blank=True, verbose_name=_("یادداشت کوتاه"))
+    calories_kcal = models.DecimalField(
+        max_digits=7,
+        decimal_places=1,
+        validators=[MinValueValidator(Decimal("0"))],
+        verbose_name=_("کالری (کیلوکالری)"),
+    )
+    protein_g = models.DecimalField(
+        max_digits=6,
+        decimal_places=1,
+        validators=[MinValueValidator(Decimal("0"))],
+        verbose_name=_("پروتئین (گرم)"),
+    )
+    carbs_g = models.DecimalField(
+        max_digits=6,
+        decimal_places=1,
+        default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0"))],
+        verbose_name=_("کربوهیدرات (گرم)"),
+    )
+    fat_g = models.DecimalField(
+        max_digits=6,
+        decimal_places=1,
+        default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0"))],
+        verbose_name=_("چربی (گرم)"),
+    )
+    fiber_g = models.DecimalField(
+        max_digits=6,
+        decimal_places=1,
+        default=Decimal("0"),
+        validators=[MinValueValidator(Decimal("0"))],
+        verbose_name=_("فیبر (گرم)"),
+    )
+    sugar_alcohols_g = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        verbose_name=_("الکل‌های قندی (گرم/۱۰۰ گرم)"),
+        help_text=_("خالی یعنی مقدار از منبع مشخص نیست؛ صفر را فقط در صورت تأیید ثبت کنید."),
+    )
+    micronutrients = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name=_("ریز‌مغذی‌ها در ۱۰۰ گرم"),
+        help_text=_("مقادیر استانداردشده؛ مقدار ثبت‌نشده باید حذف شود، نه صفر فرض شود."),
+    )
+    evidence_sources = models.TextField(
+        blank=True,
+        verbose_name=_("منبع دادهٔ تغذیه‌ای"),
+        help_text=_("نام منبع یا شناسهٔ رکورد؛ برای تأیید مورد تازه، این فیلد را تکمیل کنید."),
+    )
+    meal_slots = models.JSONField(default=list, blank=True, verbose_name=_("وعده‌های مناسب"))
+    dietary_patterns = models.JSONField(default=list, blank=True, verbose_name=_("الگوهای غذایی سازگار"))
+    goal_tags = models.JSONField(default=list, blank=True, verbose_name=_("اهداف سازگار"))
+    somatotype_tags = models.JSONField(
+        default=default_nutrition_somatotype_tags,
+        blank=True,
+        verbose_name=_("تگ‌های سوماتوتیپ"),
+    )
+    exclusion_tags = models.JSONField(default=list, blank=True, verbose_name=_("تگ‌های حساسیت/پرهیز"))
+    cuisine_tags = models.JSONField(default=list, blank=True, verbose_name=_("سلیقه‌های آشپزی"))
+    endomorphy_multiplier = models.DecimalField(
+        max_digits=3,
+        decimal_places=2,
+        default=Decimal("1.00"),
+        validators=[MinValueValidator(Decimal("0.80")), MaxValueValidator(Decimal("1.20"))],
+        verbose_name=_("ضریب مقدار برای اندومورف"),
+    )
+    mesomorphy_multiplier = models.DecimalField(
+        max_digits=3,
+        decimal_places=2,
+        default=Decimal("1.00"),
+        validators=[MinValueValidator(Decimal("0.80")), MaxValueValidator(Decimal("1.20"))],
+        verbose_name=_("ضریب مقدار برای مزومورف"),
+    )
+    ectomorphy_multiplier = models.DecimalField(
+        max_digits=3,
+        decimal_places=2,
+        default=Decimal("1.00"),
+        validators=[MinValueValidator(Decimal("0.80")), MaxValueValidator(Decimal("1.20"))],
+        verbose_name=_("ضریب مقدار برای اکتومورف"),
+    )
+    source = models.CharField(max_length=12, choices=Source.choices, default=Source.ADMIN, verbose_name=_("منبع"))
+    external_source = models.CharField(max_length=16, null=True, blank=True, verbose_name=_("منبع بیرونی"))
+    external_record_id = models.CharField(max_length=80, null=True, blank=True, verbose_name=_("شناسه رکورد بیرونی"))
+    external_data_type = models.CharField(max_length=40, blank=True, verbose_name=_("نوع داده منبع بیرونی"))
+    source_imported_at = models.DateTimeField(null=True, blank=True, verbose_name=_("زمان دریافت از منبع"))
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name=_("فعال"))
+    is_reviewed = models.BooleanField(default=False, verbose_name=_("بازبینی علمی شده"))
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_nutrition_foods",
+        verbose_name=_("بازبین"),
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True, verbose_name=_("زمان بازبینی"))
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_nutrition_foods",
+        verbose_name=_("ثبت‌کننده"),
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name", "pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=("external_source", "external_record_id"),
+                name="uniq_nutri_external_food",
+            ),
+        ]
+        verbose_name = _("غذای کتابخانه")
+        verbose_name_plural = _("کتابخانه غذا")
+
+    def __str__(self):
+        return self.name
+
+    def clean(self):
+        super().clean()
+        if self.sugar_alcohols_g is not None and (
+            Decimal(str(self.fiber_g or 0)) + Decimal(str(self.sugar_alcohols_g))
+        ) > Decimal(str(self.carbs_g or 0)):
+            raise ValidationError({
+                "sugar_alcohols_g": _("مجموع فیبر و الکل‌های قندی نباید از کربوهیدرات کل بیشتر باشد.")
+            })
+
+    @property
+    def net_carbs_g(self):
+        if self.sugar_alcohols_g is None:
+            return None
+        return Decimal(str(self.carbs_g)) - Decimal(str(self.fiber_g)) - Decimal(str(self.sugar_alcohols_g))
+
+    @property
+    def is_eligible_for_guidance(self):
+        return self.is_active and self.is_reviewed
+
+
+class NutritionRecommendationPlan(models.Model):
+    """A manually curated nutrition plan written by a coach or administrator."""
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", _("پیش‌نویس")
+        PUBLISHED = "published", _("منتشرشده")
+        ARCHIVED = "archived", _("بایگانی‌شده")
+
+    class KetogenicProtocol(models.TextChoices):
+        NONE = "", _("بدون پروتکل کتو")
+        SKD = "skd", _("کتوژنیک استاندارد (SKD)")
+        TKD = "tkd", _("کتوژنیک هدفمند (TKD)")
+        CKD = "ckd", _("کتوژنیک چرخه‌ای (CKD)")
+
+    class FastingProtocol(models.TextChoices):
+        NONE = "", _("بدون فستینگ زمان‌محدود")
+        FOURTEEN_TEN = "14:10", _("۱۴:۱۰")
+        SIXTEEN_EIGHT = "16:8", _("۱۶:۸")
+        EIGHTEEN_SIX = "18:6", _("۱۸:۶")
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="nutrition_plans",
+        verbose_name=_("ورزشکار"),
+    )
+    title = models.CharField(max_length=160, verbose_name=_("عنوان برنامه"))
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT, db_index=True)
+    ketogenic_protocol = models.CharField(
+        max_length=4,
+        choices=KetogenicProtocol.choices,
+        blank=True,
+        default="",
+        verbose_name=_("پروتکل کتوژنیک"),
+    )
+    fasting_protocol = models.CharField(
+        max_length=5,
+        choices=FastingProtocol.choices,
+        blank=True,
+        default="",
+        verbose_name=_("پروتکل فستینگ تأییدشده"),
+    )
+    eating_window_start = models.TimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("شروع پنجرهٔ غذا"),
+    )
+    eating_window_end = models.TimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("پایان پنجرهٔ غذا"),
+    )
+    workout_time = models.TimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("زمان تمرین (اختیاری)"),
+    )
+    athlete_note = models.TextField(blank=True, verbose_name=_("یادداشت برای ورزشکار"))
+    internal_note = models.TextField(blank=True, verbose_name=_("یادداشت داخلی (فقط مربی/ادمین)"))
+    valid_from = models.DateField(null=True, blank=True, verbose_name=_("معتبر از"))
+    valid_to = models.DateField(null=True, blank=True, verbose_name=_("معتبر تا"))
+    total_calories_kcal = models.DecimalField(max_digits=8, decimal_places=1, default=Decimal("0"), verbose_name=_("کالری کل"))
+    total_protein_g = models.DecimalField(max_digits=7, decimal_places=1, default=Decimal("0"), verbose_name=_("پروتئین کل"))
+    total_carbs_g = models.DecimalField(max_digits=7, decimal_places=1, default=Decimal("0"), verbose_name=_("کربوهیدرات کل"))
+    total_fat_g = models.DecimalField(max_digits=7, decimal_places=1, default=Decimal("0"), verbose_name=_("چربی کل"))
+    total_fiber_g = models.DecimalField(
+        max_digits=7, decimal_places=1, null=True, blank=True, verbose_name=_("فیبر کل")
+    )
+    total_net_carbs_g = models.DecimalField(
+        max_digits=7, decimal_places=1, null=True, blank=True, verbose_name=_("کربوهیدرات خالص کل")
+    )
+    created_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_nutrition_plans",
+        verbose_name=_("سازنده"),
+    )
+    published_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="published_nutrition_plans",
+        verbose_name=_("منتشرکننده"),
+    )
+    published_at = models.DateTimeField(null=True, blank=True, verbose_name=_("زمان انتشار"))
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-pk"]
+        indexes = [
+            models.Index(fields=["user", "status"]),
+            models.Index(fields=["user", "published_at"]),
+        ]
+        verbose_name = _("برنامه تغذیه دستی")
+        verbose_name_plural = _("برنامه‌های تغذیه دستی")
+
+    def __str__(self):
+        return f"{self.user.fullname} - {self.title}"
+
+    def clean(self):
+        super().clean()
+        if self.valid_from and self.valid_to and self.valid_to < self.valid_from:
+            raise ValidationError({"valid_to": _("تاریخ پایان نباید قبل از تاریخ شروع باشد.")})
+        from account.domain.nutrition_timing import validate_fasting_window
+
+        error = validate_fasting_window(
+            self.fasting_protocol,
+            self.eating_window_start,
+            self.eating_window_end,
+        )
+        if error == "window_without_protocol":
+            raise ValidationError({"fasting_protocol": _("برای ساعت پنجرهٔ غذا، پروتکل فستینگ انتخاب کنید.")})
+        if error == "missing_window":
+            raise ValidationError({"eating_window_start": _("پروتکل فستینگ نیازمند ساعت شروع و پایان پنجرهٔ غذاست.")})
+        if error == "duration_mismatch":
+            raise ValidationError({"eating_window_end": _("فاصلهٔ ساعت‌ها با پروتکل فستینگ هماهنگ نیست.")})
+        if error:
+            raise ValidationError({"fasting_protocol": _("پروتکل فستینگ معتبر نیست.")})
+
+    def recalculate_totals(self, *, save=True):
+        totals = self.items.aggregate(
+            calories=models.Sum("calories_kcal"),
+            protein=models.Sum("protein_g"),
+            carbs=models.Sum("carbs_g"),
+            fat=models.Sum("fat_g"),
+            fiber=models.Sum("fiber_g"),
+        )
+        self.total_calories_kcal = totals["calories"] or Decimal("0")
+        self.total_protein_g = totals["protein"] or Decimal("0")
+        self.total_carbs_g = totals["carbs"] or Decimal("0")
+        self.total_fat_g = totals["fat"] or Decimal("0")
+        items = self.items.all()
+        has_unknown_fiber = items.filter(fiber_g__isnull=True).exists()
+        has_unknown_sugar_alcohols = items.filter(sugar_alcohols_g__isnull=True).exists()
+        self.total_fiber_g = None if has_unknown_fiber else (totals["fiber"] or Decimal("0"))
+        if has_unknown_fiber or has_unknown_sugar_alcohols:
+            self.total_net_carbs_g = None
+        else:
+            self.total_net_carbs_g = sum(
+                (item.carbs_g - item.fiber_g - item.sugar_alcohols_g)
+                for item in items.only("carbs_g", "fiber_g", "sugar_alcohols_g")
+            )
+        if save:
+            self.save(update_fields=[
+                "total_calories_kcal", "total_protein_g", "total_carbs_g", "total_fat_g", "updated_at",
+                "total_fiber_g", "total_net_carbs_g",
+            ])
+        return self
+
+
+class NutritionRecommendationItem(models.Model):
+    """A snapshot row inside a manual nutrition plan."""
+
+    plan = models.ForeignKey(
+        NutritionRecommendationPlan,
+        on_delete=models.CASCADE,
+        related_name="items",
+        verbose_name=_("برنامه"),
+    )
+    food = models.ForeignKey(
+        NutritionFoodItem,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="plan_items",
+        verbose_name=_("غذای کتابخانه"),
+    )
+    name_snapshot = models.CharField(max_length=160, verbose_name=_("نام غذا"))
+    amount_text = models.CharField(max_length=160, blank=True, verbose_name=_("مقدار"))
+    meal = models.CharField(max_length=24, verbose_name=_("وعده"))
+    meal_time = models.TimeField(
+        null=True,
+        blank=True,
+        verbose_name=_("ساعت وعده"),
+    )
+    calories_kcal = models.DecimalField(max_digits=7, decimal_places=1, default=Decimal("0"), verbose_name=_("کالری"))
+    protein_g = models.DecimalField(max_digits=6, decimal_places=1, default=Decimal("0"), verbose_name=_("پروتئین"))
+    carbs_g = models.DecimalField(max_digits=6, decimal_places=1, default=Decimal("0"), verbose_name=_("کربوهیدرات"))
+    fat_g = models.DecimalField(max_digits=6, decimal_places=1, default=Decimal("0"), verbose_name=_("چربی"))
+    fiber_g = models.DecimalField(
+        max_digits=6,
+        decimal_places=1,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        verbose_name=_("فیبر"),
+    )
+    sugar_alcohols_g = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        verbose_name=_("الکل‌های قندی"),
+    )
+    note = models.CharField(max_length=240, blank=True, verbose_name=_("یادداشت"))
+    sort_order = models.PositiveSmallIntegerField(default=0, verbose_name=_("ترتیب"))
+
+    class Meta:
+        ordering = ["sort_order", "pk"]
+        verbose_name = _("ردیف برنامه تغذیه")
+        verbose_name_plural = _("ردیف‌های برنامه تغذیه")
+
+    def __str__(self):
+        return f"{self.name_snapshot} - {self.meal}"
+
+
+class SupplementCatalogItem(models.Model):
+    """Evidence and safety record for a generic supplement ingredient."""
+
+    class AISGroup(models.TextChoices):
+        UNCLASSIFIED = "unclassified", _("طبقه‌بندی‌نشده")
+        A = "a", _("گروه A — شواهد پشتیبان برای کاربرد مشخص")
+        B = "b", _("گروه B — شواهد در حال بررسی")
+        C = "c", _("گروه C — شواهد ناکافی برای توصیه عمومی")
+        D = "d", _("گروه D — ممنوع یا پرخطر")
+
+    class UseFamily(models.TextChoices):
+        SPORTS_FOOD = "sports_food", _("غذای ورزشی")
+        DIETARY = "dietary", _("مکمل غذایی")
+        MEDICAL = "medical", _("مکمل پزشکی")
+        PERFORMANCE = "performance", _("مکمل عملکردی")
+        OTHER = "other", _("سایر")
+
+    class Category(models.TextChoices):
+        PROTEIN = "protein", _("پروتئین")
+        PERFORMANCE = "performance", _("عملکرد ورزشی")
+        MICRONUTRIENT = "micronutrient", _("ریز‌مغذی")
+        RECOVERY = "recovery", _("ریکاوری")
+        OTHER = "other", _("سایر")
+
+    class Form(models.TextChoices):
+        POWDER = "powder", _("پودر")
+        CAPSULE = "capsule", _("کپسول")
+        TABLET = "tablet", _("قرص")
+        LIQUID = "liquid", _("مایع")
+        OTHER = "other", _("سایر")
+
+    class EvidenceLevel(models.TextChoices):
+        HIGH = "high", _("قوی")
+        MODERATE = "moderate", _("متوسط")
+        LIMITED = "limited", _("محدود")
+        INSUFFICIENT = "insufficient", _("ناکافی")
+
+    class DietaryCompatibility(models.TextChoices):
+        ANY = "any", _("بدون محدودیت ثبت‌شده")
+        VEGETARIAN = "vegetarian", _("گیاه‌خواری")
+        VEGAN = "vegan", _("وگان")
+        PESCATARIAN = "pescatarian", _("پسکتارین")
+        OMNIVORE = "omnivore", _("همه‌چیزخوار")
+
+    class KetogenicCompatibility(models.TextChoices):
+        UNKNOWN = "unknown", _("بررسی‌نشده")
+        COMPATIBLE = "compatible", _("سازگار با کتو")
+        INCOMPATIBLE = "incompatible", _("ناسازگار با کتو")
+
+    name = models.CharField(max_length=120, unique=True, verbose_name=_("نام فارسی مکمل یا ماده مؤثره"))
+    name_en = models.CharField(max_length=120, blank=True, verbose_name=_("نام انگلیسی مرجع"))
+    active_ingredient = models.CharField(max_length=120, blank=True, verbose_name=_("ماده مؤثره"))
+    category = models.CharField(max_length=24, choices=Category.choices, default=Category.OTHER, verbose_name=_("دسته"))
+    use_family = models.CharField(
+        max_length=16,
+        choices=UseFamily.choices,
+        default=UseFamily.OTHER,
+        verbose_name=_("نوع کاربرد"),
+    )
+    ais_group = models.CharField(
+        max_length=16,
+        choices=AISGroup.choices,
+        default=AISGroup.UNCLASSIFIED,
+        db_index=True,
+        verbose_name=_("گروه شواهد AIS"),
+    )
+    form = models.CharField(max_length=16, choices=Form.choices, default=Form.OTHER, verbose_name=_("شکل مصرف"))
+    dietary_compatibility = models.CharField(
+        max_length=16,
+        choices=DietaryCompatibility.choices,
+        default=DietaryCompatibility.ANY,
+        verbose_name=_("سازگاری با الگوی غذایی"),
+    )
+    ketogenic_compatibility = models.CharField(
+        max_length=16,
+        choices=KetogenicCompatibility.choices,
+        default=KetogenicCompatibility.UNKNOWN,
+        verbose_name=_("سازگاری با کتوژنیک"),
+    )
+    serving_description = models.CharField(
+        max_length=120,
+        blank=True,
+        verbose_name=_("مبنای مقدار کربوهیدرات"),
+        help_text=_("برای نمونه: هر وعده ۳۰ گرم؛ مطابق برچسب محصول."),
+    )
+    net_carbs_g_per_serving = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        verbose_name=_("کربوهیدرات خالص هر وعده (گرم)"),
+    )
+    evidence_level = models.CharField(
+        max_length=16,
+        choices=EvidenceLevel.choices,
+        default=EvidenceLevel.INSUFFICIENT,
+        verbose_name=_("سطح شواهد"),
+    )
+    evidence_summary = models.TextField(blank=True, verbose_name=_("خلاصه شواهد"))
+    evidence_sources = models.TextField(blank=True, verbose_name=_("منابع و ارجاعات"))
+    safety_notes = models.TextField(blank=True, verbose_name=_("هشدارها و ملاحظات ایمنی"))
+    contraindications = models.TextField(blank=True, verbose_name=_("موارد منع مصرف"))
+    drug_interactions = models.TextField(blank=True, verbose_name=_("تداخل دارویی"))
+    product_verification = models.TextField(blank=True, verbose_name=_("راستی‌آزمایی محصول"))
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name=_("فعال"))
+    is_reviewed = models.BooleanField(default=False, verbose_name=_("بازبینی علمی شده"))
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_supplement_items",
+        verbose_name=_("بازبین"),
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True, verbose_name=_("زمان بازبینی"))
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name", "pk"]
+        verbose_name = _("مکمل کتابخانه")
+        verbose_name_plural = _("کتابخانه مکمل")
+
+    def __str__(self):
+        return self.name
+
+
+class SupplementRecommendationRule(models.Model):
+    class Goal(models.TextChoices):
+        ANY = "any", _("همه اهداف")
+        GENERAL = "general", _("سلامت عمومی")
+        PERFORMANCE = "performance", _("عملکرد ورزشی")
+        BODY_COMPOSITION = "body_composition", _("ترکیب بدنی")
+        STRENGTH = "strength", _("افزایش قدرت")
+        HYPERTROPHY = "hypertrophy", _("افزایش حجم عضلانی")
+        ENDURANCE = "endurance", _("استقامت")
+        RECOVERY = "recovery", _("ریکاوری")
+
+    class DoseUnit(models.TextChoices):
+        G = "g", _("گرم")
+        MG = "mg", _("میلی‌گرم")
+        MCG = "mcg", _("میکروگرم")
+        ML = "ml", _("میلی‌لیتر")
+        CAPSULE = "capsule", _("کپسول")
+        TABLET = "tablet", _("قرص")
+        SERVING = "serving", _("وعده مصرف")
+
+    supplement = models.ForeignKey(
+        SupplementCatalogItem,
+        on_delete=models.PROTECT,
+        related_name="recommendation_rules",
+        verbose_name=_("مکمل"),
+    )
+    goal = models.CharField(max_length=24, choices=Goal.choices, default=Goal.ANY, verbose_name=_("هدف مصرف"))
+    dose_min = models.DecimalField(max_digits=9, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))], verbose_name=_("حداقل مقدار"))
+    dose_max = models.DecimalField(max_digits=9, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))], verbose_name=_("حداکثر مقدار"))
+    suggested_dose = models.DecimalField(max_digits=9, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))], verbose_name=_("مقدار پیشنهادی"))
+    dose_unit = models.CharField(max_length=12, choices=DoseUnit.choices, verbose_name=_("واحد مقدار"))
+    frequency = models.CharField(max_length=120, verbose_name=_("دفعات مصرف"))
+    timing = models.CharField(max_length=120, blank=True, verbose_name=_("زمان مصرف"))
+    rationale = models.TextField(blank=True, verbose_name=_("دلیل پیشنهاد"))
+    duration = models.CharField(max_length=120, blank=True, verbose_name=_("مدت مصرف یا زمان بازبینی"))
+    monitoring_notes = models.TextField(blank=True, verbose_name=_("پایش و معیار توقف"))
+    age_min = models.PositiveSmallIntegerField(default=18, verbose_name=_("حداقل سن مجاز"))
+    age_max = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name=_("حداکثر سن مجاز"))
+    requires_human_review = models.BooleanField(default=False, verbose_name=_("نیازمند بازبینی انسانی"))
+    is_auto_suggested = models.BooleanField(default=True, verbose_name=_("نمایش در پیشنهاد خودکار"))
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name=_("فعال"))
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["goal", "supplement__name", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["supplement", "goal"], name="supplement_rule_unique_goal"),
+        ]
+        verbose_name = _("قاعده پیشنهاد مکمل")
+        verbose_name_plural = _("قواعد پیشنهاد مکمل")
+
+    def clean(self):
+        super().clean()
+        if (
+            self.supplement_id
+            and self.supplement.ais_group != SupplementCatalogItem.AISGroup.A
+            and self.is_auto_suggested
+        ):
+            raise ValidationError({"is_auto_suggested": _("پیشنهاد خودکار فقط برای مکمل‌های گروه A مجاز است.")})
+        if self.dose_min is not None and self.dose_max is not None and self.dose_max < self.dose_min:
+            raise ValidationError({"dose_max": _("حداکثر مقدار نباید از حداقل کمتر باشد.")})
+        if self.suggested_dose is not None:
+            if self.dose_min is not None and self.suggested_dose < self.dose_min:
+                raise ValidationError({"suggested_dose": _("مقدار پیشنهادی باید داخل بازه مجاز باشد.")})
+            if self.dose_max is not None and self.suggested_dose > self.dose_max:
+                raise ValidationError({"suggested_dose": _("مقدار پیشنهادی باید داخل بازه مجاز باشد.")})
+        if self.age_max is not None and self.age_max < self.age_min:
+            raise ValidationError({"age_max": _("حداکثر سن نباید از حداقل سن کمتر باشد.")})
+
+    def __str__(self):
+        return f"{self.supplement} · {self.get_goal_display()}"
+
+
+class SupplementBrand(models.Model):
+    name = models.CharField(max_length=120, unique=True, verbose_name=_("نام برند"))
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name", "pk"]
+        verbose_name = _("برند مکمل")
+        verbose_name_plural = _("برندهای مکمل")
+
+    def __str__(self):
+        return self.name
+
+
+class SupplementBrandProduct(models.Model):
+    class RegistryStatus(models.TextChoices):
+        PENDING = "pending", _("در انتظار بازبینی")
+        VERIFIED = "verified", _("تأییدشده در فهرست")
+        STALE = "stale", _("دیگر در فهرست جاری نیست")
+
+    brand = models.ForeignKey(
+        SupplementBrand,
+        on_delete=models.CASCADE,
+        related_name="products",
+        verbose_name=_("برند"),
+    )
+    name_en = models.CharField(max_length=200, verbose_name=_("نام دقیق محصول در فهرست رسمی"))
+    name_fa = models.CharField(max_length=200, blank=True, verbose_name=_("نام فارسی محصول"))
+    product_type = models.CharField(
+        max_length=16,
+        choices=SupplementCatalogItem.UseFamily.choices,
+        blank=True,
+        verbose_name=_("نوع محصول"),
+    )
+    supplements = models.ManyToManyField(
+        SupplementCatalogItem,
+        blank=True,
+        related_name="brand_products",
+        verbose_name=_("مواد مؤثره مرتبط"),
+    )
+    registry_status = models.CharField(
+        max_length=12,
+        choices=RegistryStatus.choices,
+        default=RegistryStatus.PENDING,
+        db_index=True,
+        verbose_name=_("وضعیت فهرست رسمی"),
+    )
+    registry_month = models.CharField(max_length=32, blank=True, verbose_name=_("نسخهٔ فهرست"))
+    last_seen_at = models.DateTimeField(null=True, blank=True, verbose_name=_("آخرین مشاهده در فهرست"))
+    source_url = models.URLField(max_length=500, blank=True, verbose_name=_("منبع فهرست"))
+    reviewed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_supplement_products",
+        verbose_name=_("بازبین محصول"),
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True, verbose_name=_("زمان بازبینی محصول"))
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["brand__name", "name_en", "pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["brand", "name_en"], name="supplement_brand_product_unique_name"),
+        ]
+        verbose_name = _("محصول برند مکمل")
+        verbose_name_plural = _("محصول‌های برندهای مکمل")
+
+    def __str__(self):
+        return f"{self.brand.name} · {self.name_en}"
+
+
+class SupplementRegistrySync(models.Model):
+    class Status(models.TextChoices):
+        SUCCESS = "success", _("موفق")
+        FAILED = "failed", _("ناموفق")
+
+    source_url = models.URLField(max_length=500)
+    source_month = models.CharField(max_length=32, blank=True)
+    content_hash = models.CharField(max_length=64, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, db_index=True)
+    brand_count = models.PositiveIntegerField(default=0)
+    product_count = models.PositiveIntegerField(default=0)
+    new_product_count = models.PositiveIntegerField(default=0)
+    stale_product_count = models.PositiveIntegerField(default=0)
+    error_message = models.TextField(blank=True)
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-started_at", "-pk"]
+        verbose_name = _("همگام‌سازی فهرست مکمل")
+        verbose_name_plural = _("سوابق همگام‌سازی فهرست مکمل")
+
+    def __str__(self):
+        label = self.source_month or self.started_at.strftime("%Y-%m-%d")
+        return f"{label} · {self.get_status_display()}"
+
+
+class WorkoutProgramSupplement(models.Model):
+    class Source(models.TextChoices):
+        AUTO = "auto", _("پیشنهاد خودکار")
+        MANUAL = "manual", _("افزوده‌شده توسط مربی یا ادمین")
+
+    program = models.ForeignKey(
+        WorkoutProgram,
+        on_delete=models.CASCADE,
+        related_name="supplement_items",
+        verbose_name=_("برنامه"),
+    )
+    supplement = models.ForeignKey(
+        SupplementCatalogItem,
+        on_delete=models.PROTECT,
+        related_name="program_prescriptions",
+        verbose_name=_("مکمل کتابخانه"),
+    )
+    brand_product = models.ForeignKey(
+        SupplementBrandProduct,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="program_prescriptions",
+        verbose_name=_("محصول برند انتخاب‌شده"),
+    )
+    rule = models.ForeignKey(
+        SupplementRecommendationRule,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="program_prescriptions",
+        verbose_name=_("قاعده پیشنهاد"),
+    )
+    name_snapshot = models.CharField(max_length=120, verbose_name=_("نام در زمان تجویز"))
+    active_ingredient_snapshot = models.CharField(max_length=120, blank=True, verbose_name=_("ماده مؤثره در زمان تجویز"))
+    use_family_snapshot = models.CharField(
+        max_length=16,
+        choices=SupplementCatalogItem.UseFamily.choices,
+        blank=True,
+        verbose_name=_("نوع کاربرد در زمان تجویز"),
+    )
+    ais_group_snapshot = models.CharField(
+        max_length=16,
+        choices=SupplementCatalogItem.AISGroup.choices,
+        blank=True,
+        verbose_name=_("گروه AIS در زمان تجویز"),
+    )
+    brand_product_snapshot = models.CharField(max_length=240, blank=True, verbose_name=_("برند و محصول در زمان تجویز"))
+    dose = models.DecimalField(max_digits=9, decimal_places=3, validators=[MinValueValidator(Decimal("0.001"))], verbose_name=_("مقدار"))
+    dose_unit = models.CharField(max_length=12, choices=SupplementRecommendationRule.DoseUnit.choices, verbose_name=_("واحد"))
+    frequency = models.CharField(max_length=120, verbose_name=_("دفعات مصرف"))
+    timing = models.CharField(max_length=120, blank=True, verbose_name=_("زمان مصرف"))
+    duration_snapshot = models.CharField(max_length=120, blank=True, verbose_name=_("مدت مصرف در زمان تجویز"))
+    monitoring_notes_snapshot = models.TextField(blank=True, verbose_name=_("پایش در زمان تجویز"))
+    goal_snapshot = models.CharField(max_length=24, blank=True, verbose_name=_("هدف مصرف"))
+    rationale_snapshot = models.TextField(blank=True, verbose_name=_("دلیل تجویز"))
+    safety_notes_snapshot = models.TextField(blank=True, verbose_name=_("هشدارهای زمان تجویز"))
+    rule_snapshot = models.TextField(blank=True, verbose_name=_("منبع قاعده در زمان تجویز"))
+    prescribed_by_snapshot = models.CharField(max_length=150, blank=True, verbose_name=_("تجویزکننده در زمان تجویز"))
+    source = models.CharField(max_length=12, choices=Source.choices, default=Source.MANUAL, verbose_name=_("منبع"))
+    human_reviewed = models.BooleanField(default=True, verbose_name=_("تأیید انسانی"))
+    review_note = models.TextField(blank=True, verbose_name=_("یادداشت بازبینی انسانی"))
+    added_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="added_program_supplements",
+        verbose_name=_("تجویزکننده"),
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["program", "supplement"], name="program_supplement_unique_item"),
+        ]
+        verbose_name = _("مکمل برنامه")
+        verbose_name_plural = _("مکمل‌های برنامه")
+
+    def __str__(self):
+        return f"{self.name_snapshot} · {self.program}"
+
+
+class AgeTrainingRule(models.Model):
+    class ExperienceBand(models.TextChoices):
+        ANY = "any", _("همهٔ سطوح")
+        BEGINNER = "beginner", _("مبتدی")
+        NOVICE = "novice", _("مقدماتی")
+        INTERMEDIATE = "intermediate", _("متوسط")
+        EXPERIENCED = "experienced", _("پیشرفته")
+        VERY_ADVANCED = "very_advanced", _("بسیار پیشرفته")
+        UNSPECIFIED = "unspecified", _("سابقه نامشخص")
+
+    class ReadinessBand(models.TextChoices):
+        ANY = "any", _("همهٔ وضعیت‌ها")
+        LOW = "low", _("آمادگی پایین")
+
+    age_group = models.CharField(max_length=80, verbose_name=_("گروه سنی"))
+    rule_version = models.CharField(max_length=24, default="1", verbose_name=_("نسخه قاعده"))
+    age_min = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name=_("حداقل سن"))
+    age_max = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name=_("حداکثر سن"))
+    goal = models.CharField(max_length=80, blank=True, default="", verbose_name=_("هدف تمرین"), help_text=_("خالی یعنی همهٔ هدف‌ها."))
+    method = models.CharField(
+        max_length=32,
+        choices=[("", _("همهٔ روش‌ها")), *ExerciseTrainingMethod.choices],
+        blank=True,
+        default="",
+        verbose_name=_("روش تمرین"),
+    )
+    experience_band = models.CharField(
+        max_length=20,
+        choices=ExperienceBand.choices,
+        default=ExperienceBand.ANY,
+        verbose_name=_("سابقه تمرین"),
+    )
+    readiness_band = models.CharField(
+        max_length=8,
+        choices=ReadinessBand.choices,
+        default=ReadinessBand.ANY,
+        verbose_name=_("آمادگی"),
+    )
+    sets_min = models.PositiveSmallIntegerField(verbose_name=_("حداقل ست"))
+    sets_max = models.PositiveSmallIntegerField(verbose_name=_("حداکثر ست"))
+    reps_min = models.PositiveSmallIntegerField(verbose_name=_("حداقل تکرار"))
+    reps_max = models.PositiveSmallIntegerField(verbose_name=_("حداکثر تکرار"))
+    rest_seconds_min = models.PositiveSmallIntegerField(verbose_name=_("حداقل استراحت، ثانیه"))
+    rest_seconds_max = models.PositiveSmallIntegerField(verbose_name=_("حداکثر استراحت، ثانیه"))
+    target_rpe = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(1), MaxValueValidator(10)], verbose_name=_("RPE هدف"))
+    target_rir = models.PositiveSmallIntegerField(null=True, blank=True, validators=[MinValueValidator(0), MaxValueValidator(10)], verbose_name=_("RIR هدف"))
+    selection_reason = models.CharField(max_length=240, blank=True, verbose_name=_("دلیل انتخاب نسخه"))
+    review_warning = models.CharField(max_length=300, blank=True, verbose_name=_("هشدار بازبینی"))
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name=_("فعال"))
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["age_min", "age_max", "goal", "method", "experience_band", "readiness_band", "pk"]
+        verbose_name = _("قاعده تمرینی گروه سنی")
+        verbose_name_plural = _("قواعد تمرینی گروه‌های سنی")
+
+    def clean(self):
+        super().clean()
+        if self.age_min is not None and self.age_max is not None and self.age_max < self.age_min:
+            raise ValidationError({"age_max": _("حداکثر سن نباید از حداقل سن کمتر باشد.")})
+        for low_field, high_field in (
+            ("sets_min", "sets_max"),
+            ("reps_min", "reps_max"),
+            ("rest_seconds_min", "rest_seconds_max"),
+        ):
+            low, high = getattr(self, low_field), getattr(self, high_field)
+            if low and high and high < low:
+                raise ValidationError({high_field: _("حداکثر باید برابر یا بیشتر از حداقل باشد.")})
+        self.goal = canonical_goal_key(self.goal) if self.goal else ""
+
+    def __str__(self):
+        age_range = f"{self.age_min if self.age_min is not None else '…'}–{self.age_max if self.age_max is not None else '…'}"
+        return f"{self.age_group} ({age_range}) · {self.goal or 'همهٔ هدف‌ها'} · {self.get_method_display()}"
+
+
+class SomatotypeTrainingRule(models.Model):
+    """Editable prescription band for an athlete's dominant somatotype."""
+
+    class Somatotype(models.TextChoices):
+        ENDOMORPHY = "endomorphy", _("اندومورف")
+        MESOMORPHY = "mesomorphy", _("مزومورف")
+        ECTOMORPHY = "ectomorphy", _("اکتومورف")
+
+    somatotype = models.CharField(
+        max_length=12,
+        choices=Somatotype.choices,
+        db_index=True,
+        verbose_name=_("تیپ بدنی"),
+    )
+    rule_version = models.CharField(max_length=24, default="1", verbose_name=_("نسخه قاعده"))
+    goal = models.CharField(
+        max_length=80,
+        blank=True,
+        default="",
+        verbose_name=_("هدف تمرین"),
+        help_text=_("خالی یعنی همهٔ هدف‌ها."),
+    )
+    method = models.CharField(
+        max_length=32,
+        choices=[("", _("همهٔ روش‌ها")), *ExerciseTrainingMethod.choices],
+        blank=True,
+        default="",
+        verbose_name=_("روش تمرین"),
+    )
+    experience_band = models.CharField(
+        max_length=20,
+        choices=AgeTrainingRule.ExperienceBand.choices,
+        default=AgeTrainingRule.ExperienceBand.ANY,
+        verbose_name=_("سابقه تمرین"),
+    )
+    sets_min = models.PositiveSmallIntegerField(verbose_name=_("حداقل ست"))
+    sets_max = models.PositiveSmallIntegerField(verbose_name=_("حداکثر ست"))
+    reps_min = models.PositiveSmallIntegerField(verbose_name=_("حداقل تکرار"))
+    reps_max = models.PositiveSmallIntegerField(verbose_name=_("حداکثر تکرار"))
+    rest_seconds_min = models.PositiveSmallIntegerField(verbose_name=_("حداقل استراحت، ثانیه"))
+    rest_seconds_max = models.PositiveSmallIntegerField(verbose_name=_("حداکثر استراحت، ثانیه"))
+    target_rpe = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(10)],
+        verbose_name=_("RPE هدف"),
+    )
+    target_rir = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(10)],
+        verbose_name=_("RIR هدف"),
+    )
+    session_duration_max_minutes = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(15), MaxValueValidator(180)],
+        verbose_name=_("سقف مدت جلسه، دقیقه"),
+    )
+    deload_cycle_weeks = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(16)],
+        verbose_name=_("طول چرخه تا هفتهٔ تخلیه"),
+    )
+    allow_advanced_methods = models.BooleanField(
+        default=True,
+        verbose_name=_("اجازهٔ تکنیک‌های پیشرفته"),
+    )
+    recommended_sessions_min = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(7)],
+        verbose_name=_("حداقل جلسهٔ پیشنهادی در هفته"),
+    )
+    recommended_sessions_max = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(7)],
+        verbose_name=_("حداکثر جلسهٔ پیشنهادی در هفته"),
+    )
+    recommended_cardio_sessions = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(7)],
+        verbose_name=_("جلسهٔ کاردیوی پیشنهادی در هفته"),
+    )
+    compound_ratio = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+        verbose_name=_("سهم حرکات ترکیبی (درصد)"),
+    )
+    selection_reason = models.CharField(max_length=240, blank=True, verbose_name=_("دلیل انتخاب نسخه"))
+    review_warning = models.CharField(max_length=300, blank=True, verbose_name=_("هشدار بازبینی"))
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name=_("فعال"))
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["somatotype", "goal", "method", "experience_band", "pk"]
+        verbose_name = _("قاعده تمرینی تیپ بدنی")
+        verbose_name_plural = _("قواعد تمرینی تیپ‌های بدنی")
+
+    def clean(self):
+        super().clean()
+        for low_field, high_field in (
+            ("sets_min", "sets_max"),
+            ("reps_min", "reps_max"),
+            ("rest_seconds_min", "rest_seconds_max"),
+            ("recommended_sessions_min", "recommended_sessions_max"),
+        ):
+            low, high = getattr(self, low_field), getattr(self, high_field)
+            if low is not None and high is not None and high < low:
+                raise ValidationError({high_field: _("حداکثر باید برابر یا بیشتر از حداقل باشد.")})
+        self.goal = canonical_goal_key(self.goal) if self.goal else ""
+
+    def __str__(self):
+        return f"{self.get_somatotype_display()} · {self.goal or 'همهٔ هدف‌ها'} · {self.get_method_display()}"
 
 
 class WorkoutProgramExercise(models.Model):

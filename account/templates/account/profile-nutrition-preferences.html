@@ -1,0 +1,191 @@
+{% extends 'account/_shell.html' %}
+{% load i18n %}
+{% load static %}
+
+{% block title %}{% trans 'ترجیحات غذایی | ایگوفیت' %}{% endblock %}
+
+{% block account_content %}
+<section class="nutrition-preferences" data-nutrition-preferences>
+    <header class="nutrition-preferences__header">
+        <div>
+            <span class="nutrition-kicker">{% trans 'شخصی‌سازی تغذیه' %}</span>
+            <h1 class="nutrition-preferences__title">{% trans 'ترجیحات غذایی' %}</h1>
+            <p>{% trans 'این اطلاعات پیشنهادهای غذایی خودکار را با هدف، سبک زندگی و محدودیت‌های شما هماهنگ می‌کند. سوماتوتیپ به‌تنهایی مبنای رژیم نیست.' %}</p>
+        </div>
+        <div class="nutrition-preferences__meta">
+            <span class="nutrition-completion" data-nutrition-completion>
+                <span class="nutrition-completion__bar"><i style="width: 0%"></i></span>
+                <small>{% trans 'تکمیل پروفایل' %}: <strong data-nutrition-completion-value>0%</strong></small>
+            </span>
+            {% if nutrition_preview.updated_at %}
+                <small class="nutrition-preferences__updated">{% trans 'آخرین به‌روزرسانی' %}: {{ nutrition_preview.updated_at|date:'Y/m/d H:i' }}</small>
+            {% endif %}
+        </div>
+    </header>
+
+    <div class="nutrition-preferences__layout">
+        <form method="post" class="nutrition-form" data-nutrition-form novalidate>
+            {% csrf_token %}
+            {% if form.non_field_errors %}<div class="nutrition-alert">{{ form.non_field_errors }}</div>{% endif %}
+
+            <section class="nutrition-card">
+                <header class="nutrition-card__head">
+                    <span class="nutrition-card__step">۱</span>
+                    <div><h2>{% trans 'هدف انرژی' %}</h2><p>{% trans 'برای تنظیم کالری هدف استفاده می‌شود.' %}</p></div>
+                </header>
+                <div class="nutrition-goal-grid" role="radiogroup" aria-label="{% trans 'هدف انرژی' %}">
+                    {% for value, label in form.energy_goal.field.choices %}
+                        {% if value %}
+                        <label class="nutrition-goal-card">
+                            <input type="radio" name="{{ form.energy_goal.html_name }}" value="{{ value }}" {% if form.energy_goal.value == value %}checked{% endif %}>
+                            <span class="nutrition-goal-card__body">
+                                <span class="nutrition-goal-card__icon" aria-hidden="true">{% if value == 'loss' %}▼{% elif value == 'gain' %}▲{% elif value == 'maintain' %}◆{% else %}؟{% endif %}</span>
+                                <strong>{{ label }}</strong>
+                            </span>
+                        </label>
+                        {% endif %}
+                    {% endfor %}
+                </div>
+                {{ form.energy_goal.errors }}
+            </section>
+
+            <section class="nutrition-card">
+                <header class="nutrition-card__head">
+                    <span class="nutrition-card__step">۲</span>
+                    <div><h2>{% trans 'الگو و هدف غذایی' %}</h2><p>{% trans 'الگوی غذایی و هدف اصلی برنامه.' %}</p></div>
+                </header>
+                <div class="nutrition-grid-2">
+                    <div class="field-group">
+                        <label for="{{ form.goal.id_for_label }}">{{ form.goal.label }}</label>
+                        {{ form.goal }}{{ form.goal.errors }}
+                        <small>{% trans 'برای هدف عضله‌سازی، هدف انرژی را نیز بر اساس ارزیابی و نظر مربی روی افزایش وزن تنظیم کنید.' %}</small>
+                    </div>
+                    <div class="field-group">
+                        <label for="{{ form.dietary_pattern.id_for_label }}">{{ form.dietary_pattern.label }}</label>
+                        {{ form.dietary_pattern }}{{ form.dietary_pattern.errors }}
+                        <small>{% trans 'مدیترانه‌ای یک الگوی غذایی مستقل است؛ سلیقهٔ آشپزی در بخش جداگانه انتخاب می‌شود. اگر کتوژنیک را انتخاب می‌کنید، پروتکل اجرایی و هدف‌های برنامه را مربی با توجه به شرایط شما تعیین می‌کند.' %}</small>
+                    </div>
+                </div>
+            </section>
+
+            <section class="nutrition-card">
+                <header class="nutrition-card__head">
+                    <span class="nutrition-card__step">۳</span>
+                    <div><h2>{% trans 'زمان‌بندی و سبک زندگی' %}</h2><p>{% trans 'وعده‌ها و زمان تمرین را مشخص کنید.' %}</p></div>
+                </header>
+                <div class="nutrition-grid-3">
+                    <div class="field-group">
+                        <label for="{{ form.meals_per_day.id_for_label }}">{{ form.meals_per_day.label }}</label>
+                        {{ form.meals_per_day }}{{ form.meals_per_day.errors }}
+                    </div>
+                    <div class="field-group">
+                        <label for="{{ form.training_time.id_for_label }}">{{ form.training_time.label }}</label>
+                        {{ form.training_time }}{{ form.training_time.errors }}
+                    </div>
+                    <div class="field-group">
+                        <label for="{{ form.fasting_protocol.id_for_label }}">{{ form.fasting_protocol.label }}</label>
+                        {{ form.fasting_protocol }}{{ form.fasting_protocol.errors }}
+                    </div>
+                    <div class="field-group">
+                        <label for="{{ form.preferred_eating_window_start.id_for_label }}">{{ form.preferred_eating_window_start.label }}</label>
+                        {{ form.preferred_eating_window_start }}{{ form.preferred_eating_window_start.errors }}
+                    </div>
+                    <div class="field-group">
+                        <label for="{{ form.preferred_eating_window_end.id_for_label }}">{{ form.preferred_eating_window_end.label }}</label>
+                        {{ form.preferred_eating_window_end }}{{ form.preferred_eating_window_end.errors }}
+                    </div>
+                    <div class="field-group">
+                        <label for="{{ form.max_prep_minutes.id_for_label }}">{{ form.max_prep_minutes.label }}</label>
+                        {{ form.max_prep_minutes }}{{ form.max_prep_minutes.errors }}
+                    </div>
+                    <div class="field-group">
+                        <label for="{{ form.budget_level.id_for_label }}">{{ form.budget_level.label }}</label>
+                        {{ form.budget_level }}{{ form.budget_level.errors }}
+                    </div>
+                </div>
+                <p class="nutrition-form__hint">{% trans 'فستینگ فقط ترجیح زمانی شماست؛ پنجره و زمان تمرین تا تأیید مربی برنامهٔ اجرایی نیست. فستینگ برای همه مناسب نیست و در صورت بیماری، مصرف دارو یا سابقهٔ اختلال خوردن با متخصص مشورت کنید.' %}</p>
+            </section>
+
+            <section class="nutrition-card">
+                <header class="nutrition-card__head">
+                    <span class="nutrition-card__step">۴</span>
+                    <div><h2>{% trans 'غذاهای مورد علاقه و ناخوشایند' %}</h2><p>{% trans 'برای تنوع و پایبندی بیشتر.' %}</p></div>
+                </header>
+                <div class="field-group">
+                    <label for="{{ form.food_preferences.id_for_label }}">{{ form.food_preferences.label }}</label>
+                    {{ form.food_preferences }}{{ form.food_preferences.errors }}
+                </div>
+                <div class="field-group">
+                    <label for="{{ form.disliked_foods.id_for_label }}">{{ form.disliked_foods.label }}</label>
+                    {{ form.disliked_foods }}{{ form.disliked_foods.errors }}
+                </div>
+            </section>
+
+            <section class="nutrition-card">
+                <header class="nutrition-card__head">
+                    <span class="nutrition-card__step">۵</span>
+                    <div><h2>{% trans 'پرهیزهای ساختاریافته' %}</h2><p>{% trans 'این موارد به‌صورت خودکار غذاهای ناسازگار را حذف می‌کنند.' %}</p></div>
+                </header>
+                <div class="nutrition-chip-grid">{{ form.structured_exclusions }}{{ form.structured_exclusions.errors }}</div>
+                <div class="field-group">
+                    <label for="{{ form.dietary_exclusions.id_for_label }}">{{ form.dietary_exclusions.label }}</label>
+                    {{ form.dietary_exclusions }}
+                    <small>{% trans 'این متن فقط برای بازبینی مربی است و به‌صورت خودکار تفسیر نمی‌شود.' %}</small>
+                    {{ form.dietary_exclusions.errors }}
+                </div>
+            </section>
+
+            <section class="nutrition-card">
+                <header class="nutrition-card__head">
+                    <span class="nutrition-card__step">۶</span>
+                    <div><h2>{% trans 'سلیقه‌های آشپزی' %}</h2><p>{% trans 'سبک آشپزی مورد علاقه را انتخاب کنید.' %}</p></div>
+                </header>
+                <div class="nutrition-chip-grid">{{ form.cuisine_preferences }}{{ form.cuisine_preferences.errors }}</div>
+            </section>
+
+            <p class="nutrition-form__hint">{% trans 'حساسیت‌ها و سوابق سلامت را در بخش سوابق سلامت ثبت کنید تا دسترسی مطابق مجوزها بماند.' %}</p>
+
+            <div class="nutrition-savebar" data-nutrition-savebar>
+                <span class="nutrition-savebar__status" data-nutrition-status data-dirty-label="{% trans 'تغییرات ذخیره نشده' %}">{% trans 'همهٔ تغییرات ذخیره شده' %}</span>
+                <button type="submit" class="nutrition-btn nutrition-btn--primary" data-nutrition-submit>
+                    <span class="nutrition-btn__label">{% trans 'ذخیرهٔ ترجیحات' %}</span>
+                    <span class="nutrition-btn__spinner" aria-hidden="true"></span>
+                </button>
+            </div>
+        </form>
+
+        <aside class="nutrition-preview" aria-label="{% trans 'پیش‌نمایش برنامه' %}">
+            <h2>{% trans 'پیش‌نمایش خودکار' %}</h2>
+            <div class="nutrition-preview__stat">
+                <span>{% trans 'کالری هدف' %}</span>
+                <strong>{{ nutrition_preview.targets.calories_kcal|default:'—' }}</strong>
+                <small>{% trans 'کیلوکالری در روز' %}</small>
+            </div>
+            <div class="nutrition-preview__stat">
+                <span>{% trans 'پروتئین هدف' %}</span>
+                <strong>{% if nutrition_preview.targets.protein_min_g %}{{ nutrition_preview.targets.protein_min_g }}–{{ nutrition_preview.targets.protein_max_g }}{% else %}—{% endif %}</strong>
+                <small>{% trans 'گرم در روز' %}</small>
+            </div>
+            <div class="nutrition-preview__stat">
+                <span>{% trans 'غذاهای هماهنگ' %}</span>
+                <strong>{{ nutrition_preview.food_count }}</strong>
+                <small>{% trans 'در کتابخانه' %}</small>
+            </div>
+            <div class="nutrition-preview__stat">
+                <span>{% trans 'وضعیت سوماتوتیپ' %}</span>
+                <strong>{% if nutrition_preview.somatotype %}{{ nutrition_preview.somatotype.dominant_label }}{% else %}—{% endif %}</strong>
+                <small>{% if nutrition_preview.somatotype and nutrition_preview.somatotype.complete %}{% trans 'ارزیابی کامل' %}{% else %}{% trans 'ارزیابی ناقص' %}{% endif %}</small>
+            </div>
+            {% if nutrition_preview.has_manual_plan %}
+                <p class="nutrition-preview__badge">{% trans 'برنامه اختصاصی مربی فعال است' %}</p>
+            {% endif %}
+            <a class="nutrition-preview__link" href="{% url 'register:profile_analysis' %}">{% trans 'مشاهدهٔ آنالیز و راهنمای غذایی' %} ←</a>
+        </aside>
+    </div>
+</section>
+{% endblock %}
+
+{% block extra_js %}
+    {{ block.super }}
+    <script src="{% static 'js/nutrition-preferences.js' %}"></script>
+{% endblock %}

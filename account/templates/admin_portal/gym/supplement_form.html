@@ -1,0 +1,49 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n static %}
+
+{% block title %}{{ page_title }} | ایگوفیت{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen">
+    <header class="admin-screen__header admin-screen__header--split"><a class="admin-back-link" href="{% url 'register:admin_supplement_list' %}" aria-label="{% trans 'بازگشت' %}">→</a><h1 class="admin-screen__title">{{ page_title }}</h1></header>
+    <form method="post" class="admin-form-panel supplement-edit-form" data-supplement-translate data-translate-url="{{ translate_url }}">
+        {% csrf_token %}
+        {% if form.non_field_errors %}<div class="admin-form-errors">{{ form.non_field_errors }}</div>{% endif %}
+        <section class="nutrition-library-form-section">
+            <h2>{% trans 'مشخصات ماده و سازگاری غذایی' %}</h2>
+            <p class="admin-form-tip">{% trans 'سازگاری و کربوهیدرات را بر اساس برچسب همان محصول و اندازهٔ وعده ثبت کنید؛ مقدار نامشخص را خالی بگذارید و سازگاری بررسی‌نشده را تأییدشده فرض نکنید. این اطلاعات به‌تنهایی دوز یا تجویز شخصی ایجاد نمی‌کند.' %}</p>
+            <div class="nutrition-library-form-grid">
+            {% for field in identity_fields %}
+                <div class="field-group"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}
+                    {% if field.name == 'name_en' %}<button class="admin-secondary-btn admin-secondary-btn--small" type="button" data-translate-button data-source-name="name_en" data-target-name="name">{% trans 'ترجمه نام به فارسی با Google Translate' %}</button><small data-translate-status aria-live="polite"></small>{% endif %}
+                    {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}
+                </div>
+            {% endfor %}
+            </div>
+        </section>
+        <section class="nutrition-library-form-section">
+            <h2>{% trans 'شواهد و منابع' %}</h2>
+            {% for field in evidence_fields %}<div class="field-group"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>{% endfor %}
+        </section>
+        <section class="nutrition-library-form-section">
+            <h2>{% trans 'ایمنی و کنترل کیفیت محصول' %}</h2>
+            {% for field in safety_fields %}<div class="field-group"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>{% endfor %}
+        </section>
+        <section class="nutrition-library-form-section nutrition-library-form-section--status">
+            <h2>{% trans 'وضعیت نمایش و بازبینی' %}</h2>
+            <p class="admin-form-tip">{% trans 'تأیید علمی فقط پس از تکمیل شواهد و اطلاعات ایمنی انجام شود.' %}</p>
+            {% for field in status_fields %}<div class="field-group admin-checkbox-field"><label for="{{ field.id_for_label }}">{{ field }} {{ field.label }}</label>{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>{% endfor %}
+        </section>
+        <div class="supplement-form-actions"><button class="admin-primary-btn" type="submit">{% trans 'ذخیره' %}</button><a class="admin-secondary-btn" href="{% url 'register:admin_supplement_list' %}">{% trans 'انصراف' %}</a></div>
+    </form>
+    {% if item %}
+        <section class="admin-form-panel supplement-linked-products">
+            <h2>{% trans 'محصول‌های برند مرتبط با این ماده' %}</h2>
+            <p class="admin-form-tip">{% trans 'برای اتصال محصول رسمی، آن را از فهرست برند بازبینی کنید. حضور نام در فهرست به‌تنهایی تأیید مادهٔ مؤثره یا هر بچ محصول نیست.' %}</p>
+            {% if brand_products %}<ul>{% for product in brand_products %}<li><strong>{{ product.brand.name }}</strong> · {{ product.name_fa|default:product.name_en }} · {{ product.get_registry_status_display }}{% if product.registry_month %} · {{ product.registry_month }}{% endif %} <a href="{% url 'register:admin_supplement_product_review' product.pk %}">{% trans 'بازبینی' %}</a></li>{% endfor %}</ul>{% else %}<p>{% trans 'هنوز محصول برندی به این ماده متصل نشده است.' %}</p>{% endif %}
+        </section>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block extra_js %}<script src="{% static 'js/admin-supplement.js' %}" defer></script>{% endblock %}

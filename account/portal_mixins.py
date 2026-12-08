@@ -1,5 +1,6 @@
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied
+from django.http import HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
 from functools import wraps
@@ -25,11 +26,7 @@ class AdminRequiredMixin(LoginRequiredMixin):
             return self.handle_no_permission()
         if not request.user.is_admin:
             if getattr(request.user, "is_coach", False):
-                # A coach hitting an administrator-only page (library CRUD,
-                # role management, automatic programming) is sent back to their
-                # own roster instead of the athlete portal, which would bounce
-                # them straight back here.
-                return redirect("register:admin_search")
+                return redirect("register:coach_dashboard")
             return redirect("register:profile")
         permission = getattr(self, "admin_permission_required", None)
         if permission and not has_admin_permission(request.user, permission):
@@ -46,7 +43,7 @@ class UserPortalRequiredMixin(LoginRequiredMixin):
         if request.user.is_admin:
             return redirect("register:admin_search")
         if request.user.is_coach:
-            return redirect("register:admin_search")
+            return redirect("register:coach_dashboard")
         return super().dispatch(request, *args, **kwargs)
 
 
@@ -58,7 +55,7 @@ def user_portal_required(view_func):
         if request.user.is_admin:
             return redirect("register:admin_search")
         if request.user.is_coach:
-            return redirect("register:admin_search")
+            return redirect("register:coach_dashboard")
         return view_func(request, *args, **kwargs)
 
     return _wrapped_view
@@ -82,24 +79,24 @@ class StaffRequiredMixin(LoginRequiredMixin):
     def dispatch(self, request, *args, **kwargs):
         if not request.user.is_authenticated:
             return self.handle_no_permission()
+        if (
+            request.user.is_coach
+            and not request.user.is_admin
+            and getattr(request, "portal_access_mode", None) != "coach"
+        ):
+            return redirect_legacy_coach_route(request, kwargs)
         if not (request.user.is_admin or request.user.is_coach):
             return redirect("register:profile")
         if getattr(request, "portal_access_mode", None) == "coach" and request.user.is_coach:
             capability = getattr(self, "coach_capability_required", None)
-            if capability and not has_coach_capability(request.user, capability):
-                raise PermissionDenied
+            if capability and getattr(request, "_coach_capability_checked", None) != capability:
+                if not has_coach_capability(request.user, capability):
+                    raise PermissionDenied
+                request._coach_capability_checked = capability
         elif request.user.is_admin:
             permission = getattr(self, "admin_permission_required", None)
             if permission and not has_admin_permission(request.user, permission):
-                capability = getattr(self, "coach_capability_required", None)
-                if not (
-                    getattr(self, "allow_coach_fallback", False)
-                    and request.user.is_coach
-                    and capability
-                    and has_coach_capability(request.user, capability)
-                ):
-                    raise PermissionDenied
-                request.portal_access_mode = "coach"
+                raise PermissionDenied
             else:
                 request.portal_access_mode = "admin"
         elif getattr(self, "coach_capability_required", None):
@@ -125,9 +122,6 @@ class CoachPortalRequiredMixin(StaffRequiredMixin):
             if request.user.is_admin:
                 return redirect("register:admin_search")
             return redirect("register:profile")
-        capability = getattr(self, "coach_capability_required", None)
-        if capability and not has_coach_capability(request.user, capability):
-            raise PermissionDenied
         request.portal_access_mode = "coach"
         return super().dispatch(request, *args, **kwargs)
 
@@ -147,3 +141,66 @@ def coach_roster_queryset(coach):
     from account.models import User
 
     return User.objects.filter(coach=coach, is_active=True, is_admin=False, is_coach=False)
+
+
+COACH_ROUTE_ALIASES = {
+    "admin_search": ("coach_athlete_search", ()),
+    "admin_user_hub": ("coach_athlete_hub", ("user_id",)),
+    "admin_personal_info": ("coach_athlete_personal", ("user_id",)),
+    "admin_health": ("coach_athlete_health", ("user_id",)),
+    "admin_health_edit": ("coach_athlete_health_edit", ("user_id", "pk")),
+    "admin_health_delete": ("coach_athlete_health_delete", ("user_id", "pk")),
+    "admin_health_audio": ("coach_athlete_health_audio", ("user_id", "audio_id")),
+    "admin_circumference": ("coach_athlete_circumference", ("user_id",)),
+    "admin_circumference_edit": ("coach_athlete_circumference_edit", ("user_id", "pk")),
+    "admin_caliper": ("coach_athlete_caliper", ("user_id",)),
+    "admin_caliper_edit": ("coach_athlete_caliper_edit", ("user_id", "pk")),
+    "admin_measurement_history": ("coach_athlete_measurements", ("user_id",)),
+    "admin_user_analysis": ("coach_athlete_analysis", ("user_id",)),
+    "admin_nutrition_plan": ("coach_athlete_nutrition", ("user_id",)),
+    "admin_somatotype": ("coach_athlete_somatotype", ("user_id",)),
+    "admin_somatotype_edit": ("coach_athlete_somatotype_edit", ("user_id", "pk")),
+    "admin_upload": ("coach_athlete_upload", ("user_id",)),
+    "admin_user_files": ("coach_athlete_files", ("user_id",)),
+    "admin_user_file_delete": ("coach_athlete_file_delete", ("user_id", "file_kind", "pk")),
+    "admin_user_coach_requests_read": ("coach_athlete_requests_read", ("user_id",)),
+    "admin_user_coach_request_delete": ("coach_athlete_request_delete", ("user_id", "pk")),
+    "admin_coach_request_handled": ("coach_request_handled", ("pk",)),
+    "admin_training_recommendations": ("coach_training_recommendations", ()),
+    "training_recommendation_queue_review": ("coach_training_recommendation_review", ("recommendation_id",)),
+    "training_recommendation_review": ("coach_athlete_training_recommendation_review", ("user_id", "recommendation_id")),
+    "admin_automatic_programming": ("coach_automatic_programming", ()),
+    "admin_program_templates": ("coach_program_templates", ()),
+    "admin_program_template_add": ("coach_program_template_add", ()),
+    "admin_program_template_edit": ("coach_program_template_edit", ("pk",)),
+    "admin_program_list": ("coach_athlete_programs", ("user_id",)),
+    "admin_program_add": ("coach_athlete_program_add", ("user_id",)),
+    "admin_program_edit": ("coach_athlete_program_edit", ("user_id", "pk")),
+    "admin_program_copy": ("coach_athlete_program_copy", ("user_id", "pk")),
+    "admin_program_delete": ("coach_athlete_program_delete", ("user_id", "pk")),
+    "admin_program_pdf": ("coach_athlete_program_pdf", ("user_id", "pk")),
+    "health_alert_review": ("coach_health_alert_review", ("pk",)),
+    "admin_password_change": ("coach_password_change", ()),
+}
+
+
+def redirect_legacy_coach_route(request, route_kwargs):
+    """Keep old coach bookmarks working while moving them to coach URLs."""
+    from django.http import HttpResponseRedirect
+
+    route_name = getattr(getattr(request, "resolver_match", None), "url_name", None)
+    alias = COACH_ROUTE_ALIASES.get(route_name)
+    if alias is None:
+        return redirect("register:coach_dashboard")
+
+    target_name, required_kwargs = alias
+    values = {key: route_kwargs[key] for key in required_kwargs if key in route_kwargs}
+    target = reverse(f"register:{target_name}", kwargs=values or None)
+    query = request.META.get("QUERY_STRING")
+    if query:
+        target = f"{target}?{query}"
+    if request.method in {"GET", "HEAD"}:
+        return HttpResponseRedirect(target)
+    response = HttpResponse(status=307)
+    response["Location"] = target
+    return response

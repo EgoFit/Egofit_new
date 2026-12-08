@@ -1,0 +1,92 @@
+{% extends 'coach_portal/_shell.html' %}
+{% load i18n %}
+
+{% block title %}{% blocktrans %}برنامه‌های بدنسازی | ایگوفیت{% endblocktrans %}{% endblock %}
+
+{% block coach_content %}
+<section class="admin-screen admin-program-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <a href="{% url 'register:coach_athlete_hub' target_user.id %}" class="admin-back-link" aria-label="{% trans 'بازگشت' %}">→</a>
+        <h1 class="admin-screen__title">{% trans 'برنامه‌های بدنسازی' %}</h1>
+    </header>
+
+    <article class="admin-user-summary">
+        <div>
+            <span>{% trans 'ورزشکار' %}</span>
+            <strong>{{ target_user.fullname }}</strong>
+            <small>{{ target_user.phone }}</small>
+        </div>
+        <a href="{% url 'register:coach_athlete_program_add' target_user.id %}" class="admin-primary-btn admin-primary-btn--small">
+            + {% trans 'افزودن برنامه' %}
+        </a>
+    </article>
+
+    <section class="admin-program-list">
+        {% for program in programs %}
+            <article class="admin-program-card">
+                <div class="admin-program-card__head">
+                    <div>
+                        <h2>{{ program.title }}</h2>
+                        <p>
+                            {% trans 'شروع' %}: {{ program.start_date|date:"Y/m/d" }}
+                            {% if program.end_date %} — {% trans 'پایان' %}: {{ program.end_date|date:"Y/m/d" }}{% endif %}
+                            — {% if program.requires_payment %}{% blocktrans with price=program.price %}پولی، {{ price }} تومان{% endblocktrans %}{% else %}{% trans 'رایگان' %}{% endif %}
+                        </p>
+                        {% if program.generation_seed %}<small>{% trans 'بذر تولید' %}: <code dir="ltr">{{ program.generation_seed }}</code></small>{% endif %}
+                    </div>
+                    <span class="admin-program-status {% if program.is_published %}is-published{% endif %}">
+                        {% if program.is_published %}{% trans 'نمایش برای کاربر' %}{% else %}{% trans 'پیش‌نویس' %}{% endif %}
+                    </span>
+                </div>
+                {% if program.notes %}<p class="admin-screen__note">{{ program.notes|truncatechars:180 }}</p>{% endif %}
+                {% if program.session_feedbacks or program.legacy_feedback %}
+                    <section class="admin-program-feedback" aria-label="{% trans 'بازخورد دشواری کاربر' %}">
+                        <strong class="admin-program-feedback__title">{% trans 'بازخورد دشواری کاربر' %}</strong>
+                        <ul class="admin-program-feedback__list">
+                            {% for feedback in program.session_feedbacks %}
+                                <li class="admin-program-feedback__item">
+                                    <span>{% trans 'جلسه' %}: {{ feedback.day.name }}</span>
+                                    <strong>{{ feedback.difficulty }}/10</strong>
+                                </li>
+                            {% endfor %}
+                            {% if program.legacy_feedback %}
+                                <li class="admin-program-feedback__item">
+                                    <span>{% trans 'بازخورد کلی برنامه' %}</span>
+                                    <strong>{{ program.legacy_feedback.difficulty }}/10</strong>
+                                </li>
+                            {% endif %}
+                        </ul>
+                    </section>
+                {% endif %}
+                <div class="admin-program-card__actions">
+                    <a href="{% url 'register:coach_athlete_program_edit' target_user.id program.pk %}" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'ویرایش' %}</a>
+                    <form method="post" action="{% url 'register:coach_athlete_program_copy' target_user.id program.pk %}">
+                        {% csrf_token %}
+                        <button type="submit" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'کپی برنامه' %}</button>
+                    </form>
+                    <a
+                        href="{% url 'register:coach_athlete_program_pdf' target_user.id program.pk %}"
+                        class="admin-secondary-btn admin-secondary-btn--small admin-program-pdf-download"
+                        download
+                        aria-label="{% trans 'دریافت PDF برنامه' %}"
+                    >
+                        <span class="admin-program-pdf-download__icon" aria-hidden="true">⇩</span>
+                        <span>{% trans 'دریافت PDF' %}</span>
+                    </a>
+                    <form method="post" action="{% url 'register:coach_athlete_program_delete' target_user.id program.pk %}" onsubmit="return confirm('{% trans "آیا از حذف این برنامه اطمینان دارید؟" %}');">
+                        {% csrf_token %}
+                        <button type="submit" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'حذف' %}</button>
+                    </form>
+                </div>
+            </article>
+        {% empty %}
+            <article class="admin-empty admin-empty--center">
+                <strong>{% trans 'هنوز برنامه بدنسازی برای این کاربر ثبت نشده است.' %}</strong>
+                <p>{% trans 'حرکت‌ها را از کتابخانه انتخاب کنید و برنامه را برای کاربر منتشر کنید.' %}</p>
+            </article>
+        {% endfor %}
+    </section>
+
+    {% include 'admin_portal/gym/_pagination.html' %}
+</section>
+{% endblock %}

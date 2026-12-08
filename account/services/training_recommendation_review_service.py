@@ -166,6 +166,71 @@ class TrainingRecommendationReviewService:
         return recommendation, len(older_ids)
 
     @classmethod
+    @transaction.atomic
+    def review_session(
+        cls,
+        *,
+        staff_user,
+        recommendation_id,
+        decisions,
+        coach_note,
+        coach_scope=None,
+    ):
+        """Save every current movement decision from one workout as one transaction."""
+        anchor = (
+            cls.visible_queryset(staff_user, coach_scope=coach_scope)
+            .select_for_update()
+            .filter(pk=recommendation_id)
+            .first()
+        )
+        if anchor is None:
+            raise TrainingAdjustmentRecommendation.DoesNotExist
+        if anchor.status != TrainingAdjustmentRecommendation.Status.PENDING:
+            raise ValidationError({"status": _("این جلسه قبلاً از صف بازبینی خارج شده است؛ صف را تازه‌سازی کنید.")})
+
+        session_recommendations = list(
+            cls.pending_group_queryset(staff_user, coach_scope=coach_scope)
+            .filter(user_id=anchor.user_id, source_session_id=anchor.source_session_id)
+            .order_by("pk")
+        )
+        current_ids = {item.pk for item in session_recommendations}
+        submitted_ids = {int(pk) for pk in decisions}
+        if anchor.pk not in current_ids or submitted_ids != current_ids:
+            raise ValidationError({"status": _("پیشنهادهای این جلسه تغییر کرده‌اند؛ صفحه را تازه‌سازی و دوباره بازبینی کنید.")})
+
+        results = []
+        merged_count = 0
+        for item in session_recommendations:
+            decision = decisions[item.pk]
+            action = decision.get("action")
+            reviewed_load = decision.get("reviewed_load")
+            if action == "reject":
+                status = TrainingAdjustmentRecommendation.Status.REJECTED
+                reviewed_load = None
+            elif action == "approve":
+                suggested = item.suggested_load_kg
+                expected_load = suggested if suggested is not None else item.baseline_load_kg
+                status = (
+                    TrainingAdjustmentRecommendation.Status.ACCEPTED
+                    if reviewed_load == expected_load
+                    else TrainingAdjustmentRecommendation.Status.EDITED
+                )
+            else:
+                raise ValidationError({"status": _("تصمیم یکی از حرکت‌های جلسه معتبر نیست.")})
+
+            reviewed, merged = cls.review(
+                staff_user=staff_user,
+                recommendation_id=item.pk,
+                status=status,
+                reviewed_load=reviewed_load,
+                coach_note=coach_note,
+                coach_scope=coach_scope,
+            )
+            results.append(reviewed)
+            merged_count += merged
+        return results, merged_count
+
+    @classmethod
     def lock_applicable_recommendations(cls, *, athlete, recommendation_ids, program=None):
         """Lock and validate approved recommendations embedded in a signed preview."""
         ids = list(dict.fromkeys(int(value) for value in recommendation_ids))

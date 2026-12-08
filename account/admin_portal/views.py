@@ -5,11 +5,11 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
 from django.contrib.auth.views import PasswordChangeView
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Q
-from django.http import JsonResponse
+from django.db.models import Count, Max, Q
+from django.http import FileResponse, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils.decorators import method_decorator
@@ -37,8 +37,11 @@ from account.admin_forms import (
     AdminUserCreateForm,
     CoachAthleteCreateForm,
     AdminHealthRecordForm,
+    AdminHealthRecordAudioForm,
     AdminUserSearchForm,
     DailyMoodForm,
+    SomatotypeAssessmentForm,
+    NutritionPlanMetaForm,
 )
 from account.froms import (
     CoachApplicationForm,
@@ -61,6 +64,11 @@ from account.models import (
     TrainingAdjustmentRecommendation,
     User,
     UserHealthRecord,
+    HealthRecordAudio,
+    SomatotypeAssessment,
+    NutritionPreferenceProfile,
+    NutritionFoodItem,
+    NutritionRecommendationPlan,
     WorkoutSetResult,
 )
 from home.models import ArticleBlogModel, Comment, CommentSectionModel, Reply
@@ -72,6 +80,7 @@ from account.portal_mixins import (
     StaffRequiredMixin,
     coach_roster_queryset,
     is_coach_only,
+    redirect_legacy_coach_route,
     staff_portal_role,
 )
 from account.access_control import has_admin_permission, has_coach_capability
@@ -83,7 +92,9 @@ from account.services.exercise_suggestion_service import ExerciseSuggestionServi
 from account.services.health_alert_service import HealthAlertService
 from account.services.mood_service import MoodService
 from account.services.notification_service import NotificationService
+from account.services.somatotype_service import dominant_somatotype
 from account.services.training_recommendation_review_service import TrainingRecommendationReviewService
+from account.utils import normalize_digits
 
 admin_portal_service = AdminPortalService()
 coach_application_service = CoachApplicationService()
@@ -143,15 +154,20 @@ class StaffUserMixin(StaffPageMixin):
     allow_coach_fallback = True
 
     def dispatch(self, request, *args, **kwargs):
-        coach_mode = is_coach_only(request.user)
-        if request.user.is_admin and request.user.is_coach and not has_admin_permission(
+        coach_mode = getattr(request, "portal_access_mode", None) == "coach"
+        if is_coach_only(request.user) and not coach_mode:
+            return redirect_legacy_coach_route(request, kwargs)
+        if request.user.is_admin and not coach_mode and not has_admin_permission(
             request.user, self.admin_permission_required
         ):
-            coach_mode = bool(
-                self.allow_coach_fallback
-                and has_coach_capability(request.user, self.coach_capability_required)
-            )
+            raise PermissionDenied
         if coach_mode:
+            if (
+                self.coach_capability_required
+                and not has_coach_capability(request.user, self.coach_capability_required)
+            ):
+                raise PermissionDenied
+            request._coach_capability_checked = self.coach_capability_required
             request.portal_access_mode = "coach"
             self.target_user = get_object_or_404(
                 User,
@@ -173,34 +189,23 @@ class StaffUserMixin(StaffPageMixin):
 
 class AdminSearchView(StaffPageMixin, TemplateView):
     coach_capability_required = "coach_view_assigned_athletes"
-    allow_coach_fallback = True
+    allow_coach_fallback = False
     template_name = "admin_portal/search.html"
     active_section = "search"
-
-    def dispatch(self, request, *args, **kwargs):
-        if (
-            request.user.is_authenticated
-            and request.user.is_admin
-            and request.user.is_coach
-            and not has_admin_permission(request.user, "manage_users")
-            and has_coach_capability(request.user, "coach_view_assigned_athletes")
-        ):
-            request.portal_access_mode = "coach"
-        return super().dispatch(request, *args, **kwargs)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         query = (self.request.GET.get("query") or "").strip()
         form = AdminUserSearchForm(initial={"query": query})
-        context.update(
-            {
-                "can_manage_users": has_admin_permission(self.request.user, "manage_users"),
-                "can_manage_coaches": has_admin_permission(self.request.user, "manage_coaches"),
-                "can_manage_health_records": has_admin_permission(self.request.user, "manage_health_records"),
-                "can_manage_access_groups": has_admin_permission(self.request.user, "manage_access_groups"),
-            }
-        )
         if getattr(self.request, "portal_access_mode", None) == "coach":
+            context.update(
+                {
+                    "can_manage_users": False,
+                    "can_manage_coaches": False,
+                    "can_manage_health_records": False,
+                    "can_manage_access_groups": False,
+                }
+            )
             roster = coach_roster_queryset(self.request.user).select_related("coach")
             if query:
                 roster = UserSelector.search_clients(roster, query)
@@ -214,6 +219,14 @@ class AdminSearchView(StaffPageMixin, TemplateView):
                 }
             )
             return context
+        context.update(
+            {
+                "can_manage_users": has_admin_permission(self.request.user, "manage_users"),
+                "can_manage_coaches": has_admin_permission(self.request.user, "manage_coaches"),
+                "can_manage_health_records": has_admin_permission(self.request.user, "manage_health_records"),
+                "can_manage_access_groups": has_admin_permission(self.request.user, "manage_access_groups"),
+            }
+        )
         can_manage_users = context["can_manage_users"]
         if can_manage_users:
             results = admin_portal_service.search_users(query=query) if query else []
@@ -370,7 +383,9 @@ class AdminUserHubView(StaffUserMixin, TemplateView):
         context.update(
             {
                 "can_view_health_records": can_view_health_records,
-                "can_manage_health_records": has_admin_permission(actor, "manage_health_records"),
+                "can_manage_health_records": (
+                    not coach_mode and has_admin_permission(actor, "manage_health_records")
+                ),
                 "can_manage_programs": can_manage_programs,
                 "can_manage_access_groups": (
                     not coach_mode and has_admin_permission(actor, "manage_access_groups")
@@ -410,13 +425,248 @@ class AdminUserHubView(StaffUserMixin, TemplateView):
         else:
             context["training_recommendation_pending_count"] = 0
             context["training_recommendation_history_count"] = 0
+        context.update(self._intake_form_context(
+            active_step=kwargs.get("intake_step", self.request.GET.get("intake_step", 1)),
+            overrides=kwargs.get("intake_form_overrides") or {},
+        ))
+        context["intake_complete"] = self.request.GET.get("intake_complete") == "1"
+        context["intake_expanded"] = (
+            "intake_step" in self.request.GET or context["intake_complete"]
+        )
         return context
+
+    def _intake_form_context(self, *, active_step, overrides):
+        try:
+            active_step = int(active_step)
+        except (TypeError, ValueError):
+            active_step = 1
+        if active_step not in range(1, 6):
+            active_step = 1
+
+        coach_mode = getattr(self.request, "portal_access_mode", None) == "coach"
+        can_view_health = has_coach_capability(
+            self.request.user, "coach_view_health_records"
+        ) if coach_mode else has_admin_permission(self.request.user, "manage_health_records")
+        can_upload = has_coach_capability(
+            self.request.user, "coach_manage_programs"
+        ) if coach_mode else has_admin_permission(self.request.user, "manage_users")
+
+        forms = {}
+        measurement_prefill = {}
+        if can_view_health:
+            forms["circumference"] = overrides.get("circumference") or AdminCircumferenceForm(
+                instance=admin_portal_service.get_or_create_circumference(self.target_user)
+            )
+            forms["caliper"] = overrides.get("caliper") or AdminCaliperForm(
+                instance=admin_portal_service.get_or_create_caliper(self.target_user)
+            )
+            measurement_dates, date_choices, measurement_prefill = _somatotype_measurement_sources(self.target_user)
+            initial = {
+                "measurement_source": "coach" if coach_mode else "admin",
+            }
+            selected_date = measurement_dates[0]["date_key"] if measurement_dates else None
+            if selected_date:
+                source_data = measurement_prefill[selected_date]
+                from datetime import date
+
+                initial["source_measurement_date"] = selected_date
+                initial["measured_on"] = date.fromisoformat(source_data["measured_on"])
+                initial.update(source_data["values"])
+            forms["somatotype"] = overrides.get("somatotype") or SomatotypeAssessmentForm(
+                initial=initial,
+                measurement_date_choices=date_choices,
+            )
+            health_form = overrides.get("health") or AdminHealthRecordForm()
+            if coach_mode:
+                health_form.fields["category"].choices = tuple(
+                    choice for choice in health_form.fields["category"].choices
+                    if choice[0] in {
+                        UserHealthRecord.CategoryChoices.INJURY,
+                        UserHealthRecord.CategoryChoices.ABNORMALITY,
+                    }
+                )
+                health_form.fields.pop("details", None)
+                health_form.fields.pop("title", None)
+            forms["health"] = health_form
+            forms["audio"] = overrides.get("audio") or AdminHealthRecordAudioForm()
+
+        if can_upload:
+            forms["media"] = overrides.get("media") or AdminClientMediaForm()
+            forms["document"] = overrides.get("document") or AdminClientDocumentForm()
+
+        allowed_steps = [1, 2, 3, 5] if can_view_health else []
+        if can_upload:
+            allowed_steps.append(4)
+        allowed_steps.sort()
+        return {
+            "intake_active_step": active_step,
+            "intake_forms": forms,
+            "intake_measurement_prefill": measurement_prefill,
+            "intake_can_view_health": can_view_health,
+            "intake_can_upload": can_upload,
+            "intake_available_steps": allowed_steps,
+            "intake_has_any_access": bool(allowed_steps),
+        }
+
+    @staticmethod
+    def _intake_redirect(user_id, step):
+        return redirect(f"{reverse('register:admin_user_hub', args=[user_id])}?intake_step={step}#admin-user-intake")
+
+    @staticmethod
+    def _has_measurement_values(form):
+        return any(
+            value not in (None, "")
+            for name, value in form.cleaned_data.items()
+            if name.endswith(("_cm", "_kg", "_mm"))
+        )
+
+    def _render_intake_error(self, step, **overrides):
+        return self.render_to_response(self.get_context_data(
+            intake_step=step,
+            intake_form_overrides=overrides,
+        ))
+
+    def post(self, request, user_id):
+        action = request.POST.get("intake_action", "")
+        step = request.POST.get("intake_step", "1")
+        coach_mode = getattr(request, "portal_access_mode", None) == "coach"
+        can_view_health = has_coach_capability(
+            request.user, "coach_view_health_records"
+        ) if coach_mode else has_admin_permission(request.user, "manage_health_records")
+        can_upload = has_coach_capability(
+            request.user, "coach_manage_programs"
+        ) if coach_mode else has_admin_permission(request.user, "manage_users")
+
+        if action in {"save_circumference", "save_caliper", "save_somatotype", "save_health"} and not can_view_health:
+            raise PermissionDenied
+        if action in {"upload_media", "upload_document"} and not can_upload:
+            raise PermissionDenied
+
+        if action == "save_circumference":
+            form = AdminCircumferenceForm(
+                request.POST,
+                instance=admin_portal_service.get_or_create_circumference(self.target_user),
+            )
+            if form.is_valid():
+                if self._has_measurement_values(form):
+                    admin_portal_service.save_circumference(
+                        user=self.target_user,
+                        form=form,
+                        actor=request.user,
+                        source=MeasurementSource.COACH if coach_mode else MeasurementSource.ADMIN,
+                    )
+                    messages.success(request, _("اندازه‌گیری محیط بدن ذخیره شد."))
+                return self._intake_redirect(user_id, 2)
+            return self._render_intake_error(1, circumference=form)
+
+        if action == "save_caliper":
+            form = AdminCaliperForm(
+                request.POST,
+                instance=admin_portal_service.get_or_create_caliper(self.target_user),
+            )
+            if form.is_valid():
+                if self._has_measurement_values(form):
+                    admin_portal_service.save_caliper(
+                        user=self.target_user,
+                        form=form,
+                        actor=request.user,
+                        source=MeasurementSource.COACH if coach_mode else MeasurementSource.ADMIN,
+                    )
+                    messages.success(request, _("اندازه‌گیری کالیپر ذخیره شد."))
+                return self._intake_redirect(user_id, 3)
+            return self._render_intake_error(2, caliper=form)
+
+        if action == "save_somatotype":
+            measurement_dates, date_choices, prefill_data = _somatotype_measurement_sources(self.target_user)
+            post_data = request.POST.copy()
+            selected_date = post_data.get("source_measurement_date")
+            source_data = prefill_data.get(selected_date)
+            if source_data:
+                post_data["measured_on"] = source_data["measured_on"]
+                for field_name, value in source_data["values"].items():
+                    if not str(post_data.get(field_name) or "").strip():
+                        post_data[field_name] = value
+            form = SomatotypeAssessmentForm(post_data, measurement_date_choices=date_choices)
+            if form.is_valid():
+                if self._has_measurement_values(form):
+                    assessment = form.save(commit=False)
+                    assessment.user = self.target_user
+                    assessment.recorded_by = request.user
+                    assessment.measurement_source = "coach" if coach_mode else "admin"
+                    if source_data:
+                        from datetime import date
+
+                        assessment.measured_on = date.fromisoformat(source_data["measured_on"])
+                        assessment.source_circumference_measurement = BodyCircumferenceMeasurement.objects.filter(
+                            pk=source_data["circumference_id"], user=self.target_user
+                        ).first() if source_data["circumference_id"] else None
+                        assessment.source_caliper_measurement = CaliperMeasurement.objects.filter(
+                            pk=source_data["caliper_id"], user=self.target_user
+                        ).first() if source_data["caliper_id"] else None
+                    assessment.save()
+                    messages.success(request, _("ارزیابی سوماتوتیپ ذخیره شد."))
+                return self._intake_redirect(user_id, 4)
+            return self._render_intake_error(3, somatotype=form)
+
+        if action == "upload_media":
+            form = AdminClientMediaForm(request.POST, request.FILES)
+            if form.is_valid():
+                if form.cleaned_data.get("image") or form.cleaned_data.get("video"):
+                    admin_portal_service.save_media(user=self.target_user, uploaded_by=request.user, form=form)
+                    messages.success(request, _("فایل رسانه‌ای ذخیره شد. برای افزودن مورد دیگر همین مرحله را ادامه دهید."))
+                return self._intake_redirect(user_id, 4)
+            return self._render_intake_error(4, media=form)
+
+        if action == "upload_document":
+            form = AdminClientDocumentForm(request.POST, request.FILES)
+            if form.is_valid():
+                admin_portal_service.save_document(user=self.target_user, uploaded_by=request.user, form=form)
+                messages.success(request, _("فایل یا برنامه ذخیره شد. برای افزودن مورد دیگر همین مرحله را ادامه دهید."))
+                return self._intake_redirect(user_id, 4)
+            return self._render_intake_error(4, document=form)
+
+        if action == "save_health":
+            health_form = AdminHealthRecordForm(request.POST)
+            audio_form = AdminHealthRecordAudioForm(request.POST, request.FILES)
+            if coach_mode:
+                health_form.fields["category"].choices = tuple(
+                    choice for choice in health_form.fields["category"].choices
+                    if choice[0] in {
+                        UserHealthRecord.CategoryChoices.INJURY,
+                        UserHealthRecord.CategoryChoices.ABNORMALITY,
+                    }
+                )
+                health_form.fields.pop("details", None)
+                health_form.fields.pop("title", None)
+            if health_form.is_valid() and audio_form.is_valid():
+                if coach_mode:
+                    if health_form.cleaned_data.get("abnormality_type"):
+                        health_form.instance.title = health_form.cleaned_data["abnormality_type"].name
+                    else:
+                        health_form.instance.title = dict(health_form.fields["category"].choices).get(
+                            health_form.cleaned_data["category"], "سابقه تمرینی"
+                        )
+                with transaction.atomic():
+                    record = admin_portal_service.save_health_record(user=self.target_user, form=health_form)
+                    audio_file = audio_form.cleaned_data.get("audio")
+                    if audio_file:
+                        HealthRecordAudio.objects.create(
+                            health_record=record,
+                            uploaded_by=request.user,
+                            file=audio_file,
+                            content_type=(audio_file.content_type or "application/octet-stream")[:80],
+                        )
+                messages.success(request, _("سابقه سلامت ذخیره شد."))
+                return redirect(f"{reverse('register:admin_user_hub', args=[user_id])}?intake_step=5&intake_complete=1#admin-user-intake")
+            return self._render_intake_error(5, health=health_form, audio=audio_form)
+
+        return self._intake_redirect(user_id, 1)
 
 
 class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
     admin_permission_required = "manage_training_programs"
     coach_capability_required = "coach_manage_programs"
-    allow_coach_fallback = True
+    allow_coach_fallback = False
     template_name = "admin_portal/training_recommendations.html"
     active_section = "recommendations"
     page_size = 25
@@ -454,11 +704,27 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
         pending_groups = self._apply_filters(
             service.pending_group_queryset(self.request.user, coach_scope=coach_scope), query, user_id
         )
+        pending_session_rows = (
+            pending_groups.order_by()
+            .values("source_session_id", "user_id")
+            .annotate(
+                pending_count=Count("pk"),
+                representative_id=Max("pk"),
+                user_name=Max("user__fullname"),
+                user_phone=Max("user__phone"),
+                session_started_at=Max("source_session__started_at"),
+                session_duration_seconds=Max("source_session__duration_seconds"),
+                session_difficulty=Max("source_session__difficulty"),
+                program_title=Max("source_session__program__title"),
+                program_day_name=Max("source_session__program_day__name"),
+            )
+            .order_by("-session_started_at", "-source_session_id")
+        )
         history = self._apply_filters(
             visible.exclude(status=TrainingAdjustmentRecommendation.Status.PENDING), query, user_id
         )
         if tab == "pending":
-            queryset = pending_groups
+            queryset = pending_session_rows
         elif tab == "approved":
             queryset = history.filter(status__in=service.APPROVED_STATUSES)
         elif tab == "rejected":
@@ -467,10 +733,11 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
             queryset = history.filter(status=TrainingAdjustmentRecommendation.Status.SUPERSEDED)
         else:
             queryset = history
-        queryset = queryset.order_by("-created_at", "-pk")
+        if tab != "pending":
+            queryset = queryset.order_by("-created_at", "-pk")
 
         tabs = [
-            {"key": "pending", "label": _("در انتظار"), "count": pending_groups.count()},
+            {"key": "pending", "label": _("در انتظار"), "count": pending_session_rows.count()},
             {"key": "approved", "label": _("تأیید یا اصلاح‌شده"), "count": history.filter(status__in=service.APPROVED_STATUSES).count()},
             {"key": "rejected", "label": _("ردشده"), "count": history.filter(status=TrainingAdjustmentRecommendation.Status.REJECTED).count()},
             {"key": "merged", "label": _("ادغام‌شده"), "count": history.filter(status=TrainingAdjustmentRecommendation.Status.SUPERSEDED).count()},
@@ -480,22 +747,49 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
             item["url"] = self._page_url(item["key"], query, user_id, 1)
         paginator = Paginator(queryset, self.page_size)
         selected_id = (self.request.GET.get("selected") or "").strip()
-        selected = queryset.filter(pk=selected_id).first() if selected_id.isdigit() else None
-        if selected:
-            ahead = queryset.filter(
-                Q(created_at__gt=selected.created_at)
-                | Q(created_at=selected.created_at, pk__gt=selected.pk)
-            ).count()
-            requested_page = ahead // self.page_size + 1
+        selected = None
+        selected_session_row = None
+        if tab == "pending":
+            if selected_id.isdigit():
+                selected_session_row = pending_session_rows.filter(representative_id=selected_id).first()
+            if selected_session_row:
+                ahead = pending_session_rows.filter(
+                    Q(session_started_at__gt=selected_session_row["session_started_at"])
+                    | Q(
+                        session_started_at=selected_session_row["session_started_at"],
+                        source_session_id__gt=selected_session_row["source_session_id"],
+                    )
+                ).count()
+                requested_page = ahead // self.page_size + 1
+            else:
+                requested_page = self.request.GET.get("page", 1)
         else:
-            requested_page = self.request.GET.get("page", 1)
+            selected = queryset.filter(pk=selected_id).first() if selected_id.isdigit() else None
+            if selected:
+                ahead = queryset.filter(
+                    Q(created_at__gt=selected.created_at)
+                    | Q(created_at=selected.created_at, pk__gt=selected.pk)
+                ).count()
+                requested_page = ahead // self.page_size + 1
+            else:
+                requested_page = self.request.GET.get("page", 1)
         page_obj = paginator.get_page(requested_page)
-        if selected is None:
-            selected = page_obj.object_list[0] if page_obj.object_list else None
-
-        for row in page_obj.object_list:
-            row.queue_select_url = self._page_url(tab, query, user_id, page_obj.number, row.pk)
+        if tab == "pending":
+            if selected_session_row is None and page_obj.object_list:
+                selected_session_row = page_obj.object_list[0]
+            if selected_session_row:
+                selected = pending_groups.filter(pk=selected_session_row["representative_id"]).first()
+            for row in page_obj.object_list:
+                row["queue_select_url"] = self._page_url(
+                    tab, query, user_id, page_obj.number, row["representative_id"]
+                )
+        else:
+            if selected is None:
+                selected = page_obj.object_list[0] if page_obj.object_list else None
+            for row in page_obj.object_list:
+                row.queue_select_url = self._page_url(tab, query, user_id, page_obj.number, row.pk)
         selected_group = []
+        selected_session_recommendations = []
         set_results = []
         if selected:
             if tab == "pending":
@@ -506,6 +800,35 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
                         coach_scope=coach_scope,
                     )
                 )
+                selected_session_recommendations = list(
+                    service.pending_group_queryset(self.request.user, coach_scope=coach_scope)
+                    .filter(user_id=selected.user_id, source_session_id=selected.source_session_id)
+                    .order_by("slot", "pk")
+                )
+                evidence_sessions = {}
+                for item in selected_session_recommendations:
+                    ids = set((item.evidence or {}).get("session_ids", []))
+                    ids.add(selected.source_session_id)
+                    evidence_sessions[(item.exercise_id, item.slot)] = ids
+                all_session_ids = set().union(*evidence_sessions.values()) if evidence_sessions else set()
+                all_exercise_ids = {exercise_id for exercise_id, _slot in evidence_sessions}
+                evidence_results = list(
+                    WorkoutSetResult.objects.filter(
+                        session_id__in=all_session_ids,
+                        exercise_id__in=all_exercise_ids,
+                    ).select_related("session").order_by("-session__started_at", "-session_id", "set_number")
+                )
+                results_by_movement = {}
+                for result in evidence_results:
+                    results_by_movement.setdefault(
+                        (result.exercise_id, result.slot, result.session_id), []
+                    ).append(result)
+                for item in selected_session_recommendations:
+                    item.recent_set_results = [
+                        result
+                        for session_id in evidence_sessions[(item.exercise_id, item.slot)]
+                        for result in results_by_movement.get((item.exercise_id, item.slot, session_id), [])
+                    ]
             else:
                 selected_group = [selected]
             session_ids = {selected.source_session_id}
@@ -530,8 +853,13 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
                 "recommendation_page": page_obj,
                 "selected_recommendation": selected,
                 "selected_recommendation_group": selected_group,
+                "selected_session_recommendations": selected_session_recommendations,
                 "selected_set_results": set_results,
-                "selected_is_pending": bool(selected and selected.status == TrainingAdjustmentRecommendation.Status.PENDING),
+                "selected_is_pending": bool(
+                    selected
+                    and tab == "pending"
+                    and selected.status == TrainingAdjustmentRecommendation.Status.PENDING
+                ),
                 "search_query": query,
                 "user_filter": user_id,
                 "queue_filter_action": self.request.path,
@@ -541,8 +869,7 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
         )
         return context
 
-    @staticmethod
-    def _page_url(tab, query, user_id, page, selected=None):
+    def _page_url(self, tab, query, user_id, page, selected=None):
         params = {"tab": tab, "page": page}
         if query:
             params["q"] = query
@@ -550,7 +877,12 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
             params["user"] = user_id
         if selected:
             params["selected"] = selected
-        return f"{reverse('register:admin_training_recommendations')}?{urlencode(params)}"
+        route_name = (
+            "coach_training_recommendations"
+            if getattr(self.request, "portal_access_mode", None) == "coach"
+            else "admin_training_recommendations"
+        )
+        return f"{reverse(f'register:{route_name}')}?{urlencode(params)}"
 
 
 class TrainingRecommendationReviewView(StaffPageMixin, View):
@@ -558,7 +890,7 @@ class TrainingRecommendationReviewView(StaffPageMixin, View):
 
     admin_permission_required = "manage_training_programs"
     coach_capability_required = "coach_manage_programs"
-    allow_coach_fallback = True
+    allow_coach_fallback = False
 
     def post(self, request, recommendation_id, user_id=None):
         service = TrainingRecommendationReviewService()
@@ -567,21 +899,48 @@ class TrainingRecommendationReviewView(StaffPageMixin, View):
         if user_id is not None:
             get_object_or_404(visible, pk=recommendation_id, user_id=user_id)
 
-        status = request.POST.get("status")
         from account.services.training_data_service import TrainingDataService
 
         try:
-            reviewed_load = TrainingDataService._decimal(
-                request.POST.get("reviewed_load_kg"), "reviewed_load_kg"
-            )
-            recommendation, merged_count = service.review(
-                staff_user=request.user,
-                recommendation_id=recommendation_id,
-                status=status,
-                reviewed_load=reviewed_load,
-                coach_note=(request.POST.get("coach_note") or "").strip(),
-                coach_scope=coach_scope,
-            )
+            coach_note = (request.POST.get("coach_note") or "").strip()
+            if request.POST.get("review_scope") == "session":
+                anchor = get_object_or_404(visible, pk=recommendation_id)
+                session_recommendations = service.pending_group_queryset(
+                    request.user,
+                    coach_scope=coach_scope,
+                ).filter(user_id=anchor.user_id, source_session_id=anchor.source_session_id)
+                decisions = {}
+                for item in session_recommendations:
+                    action = request.POST.get(f"action_{item.pk}") or ""
+                    reviewed_load = None
+                    if action == "approve":
+                        reviewed_load = TrainingDataService._decimal(
+                            request.POST.get(f"reviewed_load_{item.pk}"),
+                            f"reviewed_load_{item.pk}",
+                        )
+                    decisions[item.pk] = {"action": action, "reviewed_load": reviewed_load}
+                reviewed_items, merged_count = service.review_session(
+                    staff_user=request.user,
+                    recommendation_id=recommendation_id,
+                    decisions=decisions,
+                    coach_note=coach_note,
+                    coach_scope=coach_scope,
+                )
+                reviewed_count = len(reviewed_items)
+            else:
+                status = request.POST.get("status")
+                reviewed_load = TrainingDataService._decimal(
+                    request.POST.get("reviewed_load_kg"), "reviewed_load_kg"
+                )
+                _recommendation, merged_count = service.review(
+                    staff_user=request.user,
+                    recommendation_id=recommendation_id,
+                    status=status,
+                    reviewed_load=reviewed_load,
+                    coach_note=coach_note,
+                    coach_scope=coach_scope,
+                )
+                reviewed_count = 1
         except TrainingAdjustmentRecommendation.DoesNotExist:
             return get_object_or_404(visible, pk=recommendation_id)
         except ValidationError as exc:
@@ -592,10 +951,14 @@ class TrainingRecommendationReviewView(StaffPageMixin, View):
         if merged_count:
             messages.success(
                 request,
-                _("تصمیم ثبت شد؛ پیشنهادهای قدیمی‌تر همین حرکت در سوابق به این مورد پیوند خوردند."),
+                _("بازبینی %(count)s حرکت جلسه ثبت شد؛ پیشنهادهای قدیمی‌تر همین حرکت‌ها به سوابق پیوند خوردند.")
+                % {"count": reviewed_count},
             )
         else:
-            messages.success(request, _("تصمیم ثبت شد و پیشنهاد از صف انتظار خارج شد."))
+            messages.success(
+                request,
+                _("بازبینی %(count)s حرکت جلسه ثبت شد و از صف انتظار خارج شد.") % {"count": reviewed_count},
+            )
 
         remaining = service.pending_group_queryset(
             request.user,
@@ -612,10 +975,19 @@ class TrainingRecommendationReviewView(StaffPageMixin, View):
                 | Q(movement_name__icontains=query)
                 | Q(exercise__name__icontains=query)
             )
-        next_recommendation = remaining.order_by("-created_at", "-pk").first()
+        next_session = (
+            remaining.order_by()
+            .values("source_session_id")
+            .annotate(
+                representative_id=Max("pk"),
+                session_started_at=Max("source_session__started_at"),
+            )
+            .order_by("-session_started_at", "-source_session_id")
+            .first()
+        )
         return self._redirect_to_queue(
             request,
-            selected_id=next_recommendation.pk if next_recommendation else None,
+            selected_id=next_session["representative_id"] if next_session else None,
             tab="pending",
         )
 
@@ -753,6 +1125,9 @@ class AdminHealthRecordView(StaffUserMixin, View):
 
     def _context(self, form, instance=None):
         context = admin_portal_service.get_user_health_context(self.target_user)
+        context["health_records"] = list(
+            self.target_user.health_records.prefetch_related("audio_recordings").all()
+        )
         coach_scoped = getattr(self.request, "portal_access_mode", None) == "coach"
         if coach_scoped:
             context["health_records"] = [
@@ -797,6 +1172,98 @@ class AdminHealthRecordDeleteView(StaffUserMixin, View):
         record.delete()
         messages.success(request, _("سابقه سلامت حذف شد."))
         return redirect("register:admin_health", user_id=self.target_user.pk)
+
+
+class AdminHealthRecordAudioView(StaffRequiredMixin, View):
+    """Stream a health-record recording from private storage after a portal check."""
+
+    def get(self, request, user_id, audio_id):
+        target_user = get_object_or_404(User, pk=user_id)
+        coach_mode = getattr(request, "portal_access_mode", None) == "coach"
+        if coach_mode:
+            if target_user.coach_id != request.user.pk or not target_user.is_active:
+                raise PermissionDenied
+            if not (
+                has_coach_capability(request.user, "coach_view_health_records")
+                or has_coach_capability(request.user, "coach_use_automatic_programming")
+            ):
+                raise PermissionDenied
+        elif not (
+            has_admin_permission(request.user, "manage_health_records")
+            or has_admin_permission(request.user, "manage_training_programs")
+        ):
+            raise PermissionDenied
+
+        recordings = HealthRecordAudio.objects.select_related("health_record", "health_record__user")
+        if coach_mode:
+            recordings = recordings.filter(
+                health_record__status=UserHealthRecord.Status.ACTIVE,
+                health_record__category__in=(
+                    UserHealthRecord.CategoryChoices.INJURY,
+                    UserHealthRecord.CategoryChoices.ABNORMALITY,
+                ),
+            )
+        recording = get_object_or_404(
+            recordings,
+            pk=audio_id,
+            health_record__user=target_user,
+        )
+        content_type = (recording.content_type or "audio/webm").split(";", 1)[0]
+        file_size = recording.file.size
+        range_header = request.headers.get("Range", "")
+        file_handle = recording.file.open("rb")
+        if range_header:
+            unit, separator, value = range_header.partition("=")
+            first, dash, last = value.partition("-")
+            if unit != "bytes" or not separator or not dash or "," in value or not (first or last):
+                file_handle.close()
+                response = HttpResponse(status=416)
+                response["Content-Range"] = f"bytes */{file_size}"
+                response["Accept-Ranges"] = "bytes"
+                return response
+            try:
+                if not first:
+                    suffix_size = int(last)
+                    start = max(file_size - suffix_size, 0)
+                    end = file_size - 1
+                else:
+                    start = int(first)
+                    end = min(int(last), file_size - 1) if last else file_size - 1
+            except ValueError:
+                start, end = file_size, file_size - 1
+            if start < 0 or start >= file_size or end < start:
+                file_handle.close()
+                response = HttpResponse(status=416)
+                response["Content-Range"] = f"bytes */{file_size}"
+                response["Accept-Ranges"] = "bytes"
+                return response
+            file_handle.seek(start)
+
+            def stream_range():
+                remaining = end - start + 1
+                try:
+                    while remaining:
+                        chunk = file_handle.read(min(64 * 1024, remaining))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                        yield chunk
+                finally:
+                    file_handle.close()
+
+            response = StreamingHttpResponse(stream_range(), status=206, content_type=content_type)
+            response._resource_closers.append(file_handle.close)
+            response["Content-Length"] = str(end - start + 1)
+            response["Content-Range"] = f"bytes {start}-{end}/{file_size}"
+        else:
+            response = FileResponse(file_handle, content_type=content_type)
+            response["Content-Length"] = str(file_size)
+        response["Accept-Ranges"] = "bytes"
+        response["Content-Disposition"] = "inline"
+        response["Cache-Control"] = "private, no-store, max-age=0"
+        response["Pragma"] = "no-cache"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
 
 
 class AdminCircumferenceView(StaffUserMixin, View):
@@ -934,8 +1401,110 @@ class AdminCaliperEditView(StaffUserMixin, View):
 def _measurement_date_label(record) -> str:
     if record.measured_at_jalali:
         return record.measured_at_jalali
-    local = timezone.localtime(record.recorded_at)
+    local = timezone.localtime(record.measured_at or record.recorded_at)
     return jdatetime.datetime.fromgregorian(datetime=local).strftime("%Y/%m/%d")
+
+
+def _measurement_date_iso(label: str, record) -> str:
+    normalized = normalize_digits(str(label or "")).strip().replace("-", "/")
+    try:
+        parts = [int(part) for part in normalized.split("/")]
+        if len(parts) == 3 and 1300 <= parts[0] <= 1600:
+            return jdatetime.date(*parts).togregorian().isoformat()
+        if len(parts) == 3:
+            from datetime import date
+
+            return date(*parts).isoformat()
+    except (TypeError, ValueError):
+        pass
+    return timezone.localtime(record.measured_at or record.recorded_at).date().isoformat()
+
+
+def _somatotype_measurement_sources(user):
+    """Group saved tape and skinfold records into selectable assessment dates."""
+    circumference_map = {
+        "height_cm": "height_cm",
+        "weight_kg": "weight_kg",
+        "humerus_breadth_cm": "elbow_width_cm",
+        "femur_breadth_cm": "knee_width_cm",
+        "flexed_arm_girth_cm": "arm_flexed_cm",
+        "calf_girth_cm": "calf_cm",
+    }
+    caliper_map = {
+        "triceps_skinfold_mm": "triceps_mm",
+        "subscapular_skinfold_mm": "subscapular_mm",
+        # The legacy form's "سه‌تیغ خاصره" field is the requested supraspinale source.
+        "supraspinale_skinfold_mm": "suprailiac_mm",
+        "medial_calf_skinfold_mm": "calf_mm",
+    }
+    grouped = {}
+
+    def add_records(records, record_type, field_map):
+        for record in records:
+            date_label = _measurement_date_label(record)
+            date_key = _measurement_date_iso(date_label, record)
+            bundle = grouped.setdefault(
+                date_key,
+                {
+                    "date_key": date_key,
+                    "date_label": date_label,
+                    "measured_on": date_key,
+                    "values": {},
+                    "circumference_id": None,
+                    "caliper_id": None,
+                    "sources": set(),
+                },
+            )
+            if record_type == "circumference":
+                if bundle["circumference_id"] is None:
+                    bundle["circumference_id"] = record.pk
+            else:
+                if bundle["caliper_id"] is None:
+                    bundle["caliper_id"] = record.pk
+            bundle["sources"].add(record_type)
+            for target_field, source_field in field_map.items():
+                value = getattr(record, source_field, None)
+                if value is not None and target_field not in bundle["values"]:
+                    bundle["values"][target_field] = str(value)
+
+    add_records(
+        user.circumference_records.only(
+            "id", "measured_at", "recorded_at", "measured_at_jalali", *circumference_map.values()
+        ).order_by("-measured_at", "-pk"),
+        "circumference",
+        circumference_map,
+    )
+    add_records(
+        user.caliper_records.only(
+            "id", "measured_at", "recorded_at", "measured_at_jalali", *caliper_map.values()
+        ).order_by("-measured_at", "-pk"),
+        "caliper",
+        caliper_map,
+    )
+
+    items = list(grouped.values())
+    items.sort(key=lambda item: item["date_key"], reverse=True)
+    for item in items:
+        source_labels = []
+        if "circumference" in item["sources"]:
+            source_labels.append(str(_("دورسنجی")))
+        if "caliper" in item["sources"]:
+            source_labels.append(str(_("کالیپر")))
+        item["label"] = f"{item['date_label']} — {' + '.join(source_labels)}"
+        item["sources"] = source_labels
+
+    choices = [(item["date_key"], item["label"]) for item in items]
+    prefill_data = {
+        item["date_key"]: {
+            "measured_on": item["measured_on"],
+            "values": item["values"],
+            "circumference_id": item["circumference_id"],
+            "caliper_id": item["caliper_id"],
+            "sources": item["sources"],
+        }
+        for item in items
+    }
+    return items, choices, prefill_data
 
 
 class AdminMeasurementHistoryView(StaffUserMixin, TemplateView):
@@ -951,7 +1520,12 @@ class AdminMeasurementHistoryView(StaffUserMixin, TemplateView):
                 "kind": "circumference",
                 "label": _("اندازه‌گیری محیط بدن"),
                 "date": _measurement_date_label(record),
-                "edit_url": reverse("register:admin_circumference_edit", args=[self.target_user.pk, record.pk]),
+                "edit_url": reverse(
+                    "register:coach_athlete_circumference_edit"
+                    if getattr(self.request, "portal_access_mode", None) == "coach"
+                    else "register:admin_circumference_edit",
+                    args=[self.target_user.pk, record.pk],
+                ),
             }
             for record in self.target_user.circumference_records.all()
         ] + [
@@ -959,7 +1533,12 @@ class AdminMeasurementHistoryView(StaffUserMixin, TemplateView):
                 "kind": "caliper",
                 "label": _("اندازه‌گیری کالیپر"),
                 "date": _measurement_date_label(record),
-                "edit_url": reverse("register:admin_caliper_edit", args=[self.target_user.pk, record.pk]),
+                "edit_url": reverse(
+                    "register:coach_athlete_caliper_edit"
+                    if getattr(self.request, "portal_access_mode", None) == "coach"
+                    else "register:admin_caliper_edit",
+                    args=[self.target_user.pk, record.pk],
+                ),
             }
             for record in self.target_user.caliper_records.all()
         ]
@@ -1006,7 +1585,325 @@ class AdminUserAnalysisView(StaffUserMixin, TemplateView):
             end=end,
         )
         context["page_title"] = self.target_user.fullname
+        context["somatotype_assessment_url"] = reverse(
+            "register:coach_athlete_somatotype"
+            if getattr(self.request, "portal_access_mode", None) == "coach"
+            else "register:admin_somatotype",
+            args=[self.target_user.pk],
+        )
+        context["somatotype_assessments"] = list(self.target_user.somatotype_assessments.all()[:20])
+        context["somatotype_assessment"] = (
+            context["somatotype_assessments"][0] if context["somatotype_assessments"] else None
+        )
+        assessment = context["somatotype_assessment"]
+        context["somatotype_dominant"] = dominant_somatotype(assessment)
+        context["somatotype_chart_data"] = (
+            {
+                "labels": [_("اندومورفی"), _("مزومورفی"), _("اکتومورفی")],
+                "values": [
+                    float(assessment.endomorphy or 0),
+                    float(assessment.mesomorphy or 0),
+                    float(assessment.ectomorphy or 0),
+                ],
+            }
+            if assessment is not None and assessment.is_complete
+            else None
+        )
+        context["nutrition_preferences"] = NutritionPreferenceProfile.objects.filter(
+            user=self.target_user
+        ).first()
+        from account.services.nutrition_guidance_service import NutritionGuidanceService
+
+        context["nutrition_guidance"] = NutritionGuidanceService.build(
+            self.target_user,
+            body_composition=context.get("analysis_body_composition"),
+            somatotype=context.get("somatotype_assessment"),
+        )
+        context["nutrition_plan_editor_url"] = reverse(
+            "register:admin_nutrition_plan", args=[self.target_user.pk]
+        )
         return context
+
+
+class AdminNutritionPlanView(StaffUserMixin, View):
+    """Coach/admin editor for manually curated athlete nutrition plans."""
+
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
+    template_name = "admin_portal/nutrition_plan_editor.html"
+    active_section = "analysis"
+
+    def _draft(self):
+        return (
+            NutritionRecommendationPlan.objects.filter(
+                user=self.target_user,
+                status=NutritionRecommendationPlan.Status.DRAFT,
+            )
+            .prefetch_related("items")
+            .order_by("-updated_at", "-pk")
+            .first()
+        )
+
+    def _context(self, form, draft):
+        from account.services.nutrition_guidance_service import NutritionGuidanceService
+
+        analysis = admin_portal_service.get_analysis_context(self.target_user)
+        guidance = NutritionGuidanceService.build(
+            self.target_user,
+            body_composition=analysis.get("analysis_body_composition"),
+            somatotype=self.target_user.somatotype_assessments.first(),
+        )
+        preferences = getattr(self.target_user, "nutrition_preferences", None)
+        dietary_pattern = getattr(preferences, "dietary_pattern", "") or ""
+        foods = list(NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name"))
+        foods = [
+            food for food in foods
+            if NutritionGuidanceService.food_matches_pattern(food, dietary_pattern)
+        ]
+        vegan_example_foods = [
+            food for food in NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name")
+            if NutritionGuidanceService.food_matches_pattern(food, NutritionPreferenceProfile.Pattern.VEGAN)
+        ][:12] if dietary_pattern != NutritionPreferenceProfile.Pattern.KETOGENIC else []
+        mediterranean_example_foods = [
+            food for food in NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name")
+            if NutritionGuidanceService.food_matches_pattern(
+                food, NutritionPreferenceProfile.Pattern.MEDITERRANEAN
+            )
+        ][:12] if dietary_pattern == NutritionPreferenceProfile.Pattern.MEDITERRANEAN else []
+        return {
+            "target_user": self.target_user,
+            "athlete_fasting_preference": (
+                {
+                    "protocol_label": preferences.get_fasting_protocol_display(),
+                    "window_start": preferences.preferred_eating_window_start.strftime("%H:%M")
+                    if preferences.preferred_eating_window_start else None,
+                    "window_end": preferences.preferred_eating_window_end.strftime("%H:%M")
+                    if preferences.preferred_eating_window_end else None,
+                }
+                if preferences and preferences.fasting_protocol else None
+            ),
+            "form": form,
+            "draft": draft,
+            "items": list(draft.items.all()) if draft else [],
+            "library_foods": foods,
+            "vegan_example_foods": vegan_example_foods,
+            "mediterranean_example_foods": mediterranean_example_foods,
+            "library_foods_are_pattern_filtered": dietary_pattern not in {
+                "", NutritionPreferenceProfile.Pattern.NO_PREFERENCE, NutritionPreferenceProfile.Pattern.OTHER,
+            },
+            "published_plan": NutritionRecommendationPlan.objects.filter(
+                user=self.target_user,
+                status=NutritionRecommendationPlan.Status.PUBLISHED,
+            ).prefetch_related("items").order_by("-published_at", "-pk").first(),
+            "targets": guidance["targets"],
+            "meal_choices": [
+                ("breakfast", _("صبحانه")),
+                ("lunch", _("ناهار")),
+                ("dinner", _("شام")),
+                ("snack", _("میان‌وعده")),
+                ("pre_workout", _("قبل از تمرین")),
+                ("post_workout", _("بعد از تمرین")),
+            ],
+            "active_section": "analysis",
+            "portal_page_title": _("برنامه تغذیه"),
+        }
+
+    def get(self, request, user_id):
+        draft = self._draft()
+        initial = {
+            "title": draft.title if draft else _("برنامه تغذیه %(name)s") % {"name": self.target_user.fullname},
+            "ketogenic_protocol": draft.ketogenic_protocol if draft else "",
+            "fasting_protocol": draft.fasting_protocol if draft else "",
+            "eating_window_start": draft.eating_window_start if draft else None,
+            "eating_window_end": draft.eating_window_end if draft else None,
+            "workout_time": draft.workout_time if draft else None,
+            "athlete_note": draft.athlete_note if draft else "",
+            "internal_note": draft.internal_note if draft else "",
+            "valid_from": draft.valid_from if draft else None,
+            "valid_to": draft.valid_to if draft else None,
+        }
+        return render(request, self.template_name, self._context(NutritionPlanMetaForm(initial=initial), draft))
+
+    def post(self, request, user_id):
+        from account.services.nutrition_plan_service import NutritionPlanService
+
+        if request.POST.get("action") == "archive":
+            published = NutritionRecommendationPlan.objects.filter(
+                user=self.target_user,
+                status=NutritionRecommendationPlan.Status.PUBLISHED,
+            ).order_by("-published_at", "-pk").first()
+            if published is not None:
+                NutritionPlanService.archive(plan=published)
+                messages.success(request, _("برنامه تغذیه بایگانی شد."))
+            return redirect("register:admin_nutrition_plan", user_id=self.target_user.pk)
+
+        draft = self._draft()
+        form = NutritionPlanMetaForm(request.POST)
+        if not form.is_valid():
+            return render(request, self.template_name, self._context(form, draft))
+        action = request.POST.get("action", "save")
+        items = self._parse_items(request)
+        try:
+            plan = NutritionPlanService.save_plan(
+                user=self.target_user,
+                data={**form.cleaned_data, "items": items},
+                instance=draft,
+                actor=request.user,
+            )
+            if action == "publish":
+                NutritionPlanService.publish(plan=plan, actor=request.user)
+                messages.success(request, _("برنامه تغذیه منتشر شد و برای ورزشکار نمایش داده می‌شود."))
+            else:
+                messages.success(request, _("پیش‌نویس برنامه تغذیه ذخیره شد."))
+        except ValidationError as exc:
+            messages.error(request, "; ".join(exc.messages))
+            return render(request, self.template_name, self._context(form, draft))
+        return redirect("register:admin_nutrition_plan", user_id=self.target_user.pk)
+
+    @staticmethod
+    def _parse_items(request):
+        names = request.POST.getlist("item_name")
+        amounts = request.POST.getlist("item_amount")
+        meals = request.POST.getlist("item_meal")
+        calories = request.POST.getlist("item_calories")
+        proteins = request.POST.getlist("item_protein")
+        carbs = request.POST.getlist("item_carbs")
+        fats = request.POST.getlist("item_fat")
+        fibers = request.POST.getlist("item_fiber")
+        sugar_alcohols = request.POST.getlist("item_sugar_alcohols")
+        meal_times = request.POST.getlist("item_meal_time")
+        notes = request.POST.getlist("item_note")
+        food_ids = request.POST.getlist("item_food_id")
+
+        def at(values, index, default=""):
+            return values[index] if index < len(values) else default
+
+        items = []
+        for index, name in enumerate(names):
+            if not (name or "").strip():
+                continue
+            items.append({
+                "food_id": at(food_ids, index) or None,
+                "name": name,
+                "amount": at(amounts, index),
+                "meal": at(meals, index) or "lunch",
+                "meal_time": at(meal_times, index),
+                "calories_kcal": at(calories, index) or 0,
+                "protein_g": at(proteins, index) or 0,
+                "carbs_g": at(carbs, index) or 0,
+                "fat_g": at(fats, index) or 0,
+                "fiber_g": at(fibers, index),
+                "sugar_alcohols_g": at(sugar_alcohols, index),
+                "note": at(notes, index),
+            })
+        return items
+
+
+class AdminSomatotypeAssessmentView(StaffUserMixin, View):
+    """Record protocol-verified Heath–Carter data for a permitted athlete."""
+
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
+    template_name = "admin_portal/somatotype_assessment.html"
+    active_section = "analysis"
+
+    def get(self, request, user_id, pk=None):
+        instance = get_object_or_404(SomatotypeAssessment, pk=pk, user=self.target_user) if pk else None
+        measurement_dates, date_choices, prefill_data = _somatotype_measurement_sources(self.target_user)
+        source = "coach" if getattr(request, "portal_access_mode", None) == "coach" else "admin"
+        initial = {"measurement_source": source}
+        selected_date = None
+        if instance is not None:
+            for source_record in (instance.source_circumference_measurement, instance.source_caliper_measurement):
+                if source_record is not None:
+                    selected_date = _measurement_date_iso(_measurement_date_label(source_record), source_record)
+                    break
+        elif measurement_dates:
+            selected_date = measurement_dates[0]["date_key"]
+        if selected_date in prefill_data:
+            source_data = prefill_data[selected_date]
+            initial["source_measurement_date"] = selected_date
+            if instance is None:
+                from datetime import date
+
+                initial["measured_on"] = date.fromisoformat(source_data["measured_on"])
+                initial.update(source_data["values"])
+        form = SomatotypeAssessmentForm(
+            instance=instance,
+            initial=initial,
+            measurement_date_choices=date_choices,
+        )
+        return render(
+            request,
+            self.template_name,
+            self._context(form, instance, measurement_dates, prefill_data),
+        )
+
+    def post(self, request, user_id, pk=None):
+        instance = get_object_or_404(SomatotypeAssessment, pk=pk, user=self.target_user) if pk else None
+        measurement_dates, date_choices, prefill_data = _somatotype_measurement_sources(self.target_user)
+        post_data = request.POST.copy()
+        selected_date = post_data.get("source_measurement_date")
+        selected_source = prefill_data.get(selected_date)
+        if selected_source:
+            post_data["measured_on"] = selected_source["measured_on"]
+            for field_name, value in selected_source["values"].items():
+                if not str(post_data.get(field_name) or "").strip():
+                    post_data[field_name] = value
+        form = SomatotypeAssessmentForm(
+            post_data,
+            instance=instance,
+            measurement_date_choices=date_choices,
+        )
+        if form.is_valid():
+            assessment = form.save(commit=False)
+            assessment.user = self.target_user
+            assessment.recorded_by = request.user
+            assessment.measurement_source = (
+                "coach" if getattr(request, "portal_access_mode", None) == "coach" else "admin"
+            )
+            selected_date = form.cleaned_data.get("source_measurement_date")
+            source_data = prefill_data.get(selected_date)
+            if source_data:
+                from datetime import date
+
+                assessment.measured_on = date.fromisoformat(source_data["measured_on"])
+                assessment.source_circumference_measurement = BodyCircumferenceMeasurement.objects.filter(
+                    pk=source_data["circumference_id"], user=self.target_user
+                ).first() if source_data["circumference_id"] else None
+                assessment.source_caliper_measurement = CaliperMeasurement.objects.filter(
+                    pk=source_data["caliper_id"], user=self.target_user
+                ).first() if source_data["caliper_id"] else None
+            else:
+                assessment.source_circumference_measurement = None
+                assessment.source_caliper_measurement = None
+            assessment.save()
+            messages.success(request, _("ارزیابی سوماتوتیپ ذخیره شد."))
+            return redirect("register:admin_somatotype", user_id=self.target_user.pk)
+        return render(
+            request,
+            self.template_name,
+            self._context(form, instance, measurement_dates, prefill_data),
+        )
+
+    def _context(self, form, instance=None, measurement_dates=None, prefill_data=None):
+        if measurement_dates is None or prefill_data is None:
+            measurement_dates, date_choices, prefill_data = _somatotype_measurement_sources(self.target_user)
+            form.fields["source_measurement_date"].choices = (
+                (("", _("انتخاب تاریخ (اختیاری)")),) + tuple(date_choices)
+            )
+        return {
+            "form": form,
+            "instance": instance,
+            "target_user": self.target_user,
+            "assessments": self.target_user.somatotype_assessments.all()[:20],
+            "measurement_dates": measurement_dates,
+            "measurement_prefill_data": prefill_data,
+            "auto_fill_on_load": not form.is_bound and instance is None,
+            "active_section": self.active_section,
+            "portal_role": staff_portal_role(self.request.user),
+            "page_title": _("ثبت ارزیابی Heath–Carter"),
+        }
 
 
 class AdminCoachManagementView(AdminPageMixin, View):
@@ -1194,7 +2091,7 @@ class AdminCoachRoleToggleView(AdminRequiredMixin, View):
 class CoachRequestMarkHandledView(StaffRequiredMixin, View):
     admin_permission_required = "manage_coaches"
     coach_capability_required = "coach_manage_athlete_requests"
-    allow_coach_fallback = True
+    allow_coach_fallback = False
     def post(self, request, pk):
         queryset = CoachRequest.objects.select_related("user")
         if getattr(request, "portal_access_mode", None) == "coach":
@@ -1520,10 +2417,21 @@ class CoachDashboardView(CoachPortalRequiredMixin, TemplateView):
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         roster = coach_roster_queryset(self.request.user)
+        athletes = list(roster.order_by("fullname")[:12])
+        can_view_measurements = self.request.user.has_coach_capability("coach_view_health_records")
+        if can_view_measurements and athletes:
+            latest_by_user = {}
+            for assessment in SomatotypeAssessment.objects.filter(
+                user_id__in=[athlete.pk for athlete in athletes]
+            ).order_by("user_id", "-measured_on", "-pk"):
+                latest_by_user.setdefault(assessment.user_id, assessment)
+            for athlete in athletes:
+                athlete.latest_somatotype_assessment = latest_by_user.get(athlete.pk)
         mood_entry, heart_rate_entry = mood_service.get_entry_bundle(self.request.user)
         context.update(
             {
-                "athletes": list(roster.order_by("fullname")[:12]),
+                "athletes": athletes,
+                "can_view_athlete_measurements": can_view_measurements,
                 "athlete_count": roster.count(),
                 "active_section": "coach_dashboard",
                 "is_coach_only": True,
@@ -1612,7 +2520,7 @@ class CoachHealthAlertSettingsView(CoachPortalRequiredMixin, View):
 class HealthAlertReviewView(StaffRequiredMixin, View):
     admin_permission_required = "manage_health_records"
     coach_capability_required = "coach_manage_health_alerts"
-    allow_coach_fallback = True
+    allow_coach_fallback = False
     def post(self, request, pk, *args, **kwargs):
         queryset = AthleteHealthAlert.objects.filter(pk=pk, recipient=request.user)
         coach_mode = getattr(request, "portal_access_mode", None) == "coach"
