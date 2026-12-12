@@ -65,6 +65,10 @@
                         {{ form.dietary_pattern }}{{ form.dietary_pattern.errors }}
                         <small>{% trans 'مدیترانه‌ای یک الگوی غذایی مستقل است؛ سلیقهٔ آشپزی در بخش جداگانه انتخاب می‌شود. اگر کتوژنیک را انتخاب می‌کنید، پروتکل اجرایی و هدف‌های برنامه را مربی با توجه به شرایط شما تعیین می‌کند.' %}</small>
                     </div>
+                    <div class="field-group">
+                        <label for="{{ form.ketogenic_protocol.id_for_label }}">{{ form.ketogenic_protocol.label }}</label>
+                        {{ form.ketogenic_protocol }}{{ form.ketogenic_protocol.errors }}
+                    </div>
                 </div>
             </section>
 
@@ -77,6 +81,10 @@
                     <div class="field-group">
                         <label for="{{ form.meals_per_day.id_for_label }}">{{ form.meals_per_day.label }}</label>
                         {{ form.meals_per_day }}{{ form.meals_per_day.errors }}
+                    </div>
+                    <div class="field-group">
+                        <label for="{{ form.snacks_per_day.id_for_label }}">{{ form.snacks_per_day.label }}</label>
+                        {{ form.snacks_per_day }}{{ form.snacks_per_day.errors }}
                     </div>
                     <div class="field-group">
                         <label for="{{ form.training_time.id_for_label }}">{{ form.training_time.label }}</label>
@@ -118,6 +126,16 @@
                 <div class="field-group">
                     <label for="{{ form.disliked_foods.id_for_label }}">{{ form.disliked_foods.label }}</label>
                     {{ form.disliked_foods }}{{ form.disliked_foods.errors }}
+                </div>
+                <div class="nutrition-grid-2">
+                    <div class="field-group">
+                        <label for="{{ form.preferred_foods.id_for_label }}">{{ form.preferred_foods.label }}</label>
+                        {{ form.preferred_foods }}{{ form.preferred_foods.errors }}
+                    </div>
+                    <div class="field-group">
+                        <label for="{{ form.disliked_food_items.id_for_label }}">{{ form.disliked_food_items.label }}</label>
+                        {{ form.disliked_food_items }}{{ form.disliked_food_items.errors }}
+                    </div>
                 </div>
             </section>
 

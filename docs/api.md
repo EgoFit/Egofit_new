@@ -32,8 +32,8 @@ Use an OS-secure mobile keychain or an equivalent server-side secret store.
 - `GET /ai/workout-insights/` — 30-day adherence, 14-day workload comparison, RPE/RIR fatigue signals, strength trends and rule observations. This does not change a program.
 - `GET/POST /me/measurements/{circumference|caliper}/` — measurement values, ISO `measured_at` or Jalali `date`, method, protocol version and trial number; circumference records also accept and return optional `weight_measurement_method` (`scale`, `bioimpedance`, `self_reported` or `other`). New records default the protocol to `tape-v1` or `skinfold-v1` and trial number to `1` when omitted; the server assigns the athlete source.
 - `GET/PATCH /me/training-preferences/` — goal, weekly sessions, training experience in months, optional session duration in minutes, preferred days and equipment IDs. GET returns both `experience_months` and the compatible `experience_years`; PATCH accepts `experience_months` or the legacy `experience_years`. `primary_goal` uses the shared key from `/library/goals/`; GET also returns `goal_catalog` items with `id`, `key` and Persian `name`. PATCH accepts legacy goal aliases and stores the shared key.
-- `GET/PATCH /me/nutrition-preferences/` — dietary pattern (`ketogenic` is supported), energy goal, meal timing, budget, structured exclusions, cuisine preferences, and an optional athlete fasting preference. `fasting_protocol` accepts `14:10`, `16:8`, or `18:6`; `preferred_eating_window_start` and `preferred_eating_window_end` are optional local `HH:MM` times and, when supplied, must match the selected eating-window duration. This records a preference only; it does not approve or schedule a plan. Structured exclusions and cuisine preferences accept arrays of supported keys; free-text exclusions are retained for human review and are not parsed into automatic food exclusions.
-- Admin/coach nutrition library endpoints include foods, supplements and athlete nutrition plans. Food create/update payloads may include `micronutrients` as a sparse object keyed by canonical names such as `calcium_mg`, `iron_mg` and `vitamin_b12_mcg`, plus `evidence_sources`; omitted nutrients remain unknown. Foods also accept optional `sugar_alcohols_g` (per the recorded food basis); `net_carbs_g` is returned only when fiber and sugar alcohol data are known, otherwise it is `null`. A food marked reviewed must include its source. Imported food records remain inactive and unreviewed until a staff member reviews them.
+- `GET/PATCH /me/nutrition-preferences/` — dietary pattern (`ketogenic` is supported), nutrition and energy goals, meals and snacks per day, training time, budget, structured exclusions, cuisine preferences, `preferred_foods` and `disliked_food_items` library ID arrays, and an optional athlete fasting preference. `fasting_protocol` accepts `14:10`, `16:8`, or `18:6`; the ketogenic protocol accepts `skd`, `tkd` or `ckd`. `preferred_eating_window_start` and `preferred_eating_window_end` are optional local `HH:MM` times and, when supplied, must match the selected eating-window duration. This records a preference only; it does not approve or schedule a plan. Structured exclusions and cuisine preferences accept arrays of supported keys; free-text exclusions are retained for human review and are not parsed into automatic food exclusions.
+- Admin/coach nutrition library endpoints include foods, supplements and athlete nutrition plans. Food create/update payloads may include `plan_role`, `cost_tier`, `nutrition_basis`, `micronutrients` as a sparse object with per-100-g canonical keys: `vitamin_a_mcg`, `vitamin_d_mcg`, `vitamin_e_mg`, `vitamin_k_mcg`, `vitamin_c_mg`, `vitamin_b1_mg`, `vitamin_b2_mg`, `vitamin_b3_mg`, `choline_b4_mg`, `vitamin_b5_mg`, `vitamin_b6_mg`, `folate_b9_mcg`, `vitamin_b12_mcg`, `calcium_mg`, `iron_mg`, `magnesium_mg`, `phosphorus_mg`, `potassium_mg`, `sodium_mg`, `zinc_mg`, `copper_mg`, `manganese_mg` and `selenium_mcg`, plus `evidence_sources`; omitted nutrients remain unknown. Foods also accept optional `sugar_alcohols_g` (per the recorded food basis); `net_carbs_g` is returned only when fiber and sugar alcohol data are known, otherwise it is `null`. Food-list `plan_status=pending|approved|rejected` filters automatic-plan review status. Create/update cannot set that status: foods must be approved through staff review after activation, nutrition review and source attribution. Imported food records remain inactive, unreviewed and pending until staff review.
 - Supplement library payloads include `ketogenic_compatibility` (`unknown`, `compatible`, `incompatible`), `serving_description`, and optional `net_carbs_g_per_serving`; an unknown value stays `null` and compatibility is never inferred from a supplement name.
 - Nutrition plan writes accept `ketogenic_protocol` (`""`, `skd`, `tkd`, `ckd`), `fasting_protocol` (`""`, `14:10`, `16:8`, `18:6`), optional local `eating_window_start`, `eating_window_end`, `workout_time`, and item-level `meal_time`, `fiber_g`, and `sugar_alcohols_g`. Publishing a fasting plan requires a matching eating-window duration and a time for every meal inside that window, in chronological order; overnight windows are supported. Plan responses include the selected protocols, window/workout/meal times, and totals for fiber and net carbohydrates; net-carbohydrate totals are `null` if any row lacks either input. Coach/admin plan bundle responses also include `athlete_fasting_preference` as an unapproved preference for review. The athlete's preference does not approve or schedule fasting, set macro goals, or automatically prescribe supplement doses; the coach confirms the schedule and records plan details. This version does not schedule 20:4, OMAD, 5:2, or alternate-day fasting. No additional medical screening fields are collected.
 - `GET /me/training-insights/` — 30-day adherence, estimated muscle recovery and recent e1RM history used by automatic programming.
@@ -53,6 +53,72 @@ Use an OS-secure mobile keychain or an equivalent server-side secret store.
 - `POST /orders/`, `POST /orders/{id}/discount/`, `POST /orders/{id}/payment/`
 - `GET /me/documents/{id}/download/`, `POST /me/documents/{id}/payment/`, `GET /episodes/{id}/video/`
 - `GET /payments/documents/verify/`
+
+## Automatic nutrition planning
+
+The planner is available to administrators at
+`/accounts/admin/nutrition-planner/` and coaches at
+`/accounts/coach/nutrition-planner/`. The web planner searches athletes within
+the caller's permitted scope, creates an editable draft, supports regeneration
+of one day, and publishes the reviewed plan to the athlete's nutrition guidance.
+Legacy per-user nutrition-plan pages redirect to the planner.
+
+- `GET /admin/users/{user_id}/nutrition-plan/targets/` and
+  `GET /coach/athletes/{athlete_id}/nutrition-plan/targets/` calculate targets;
+  the response reports TDEE, BMR, requested calories, the effective daily
+  ceiling (the lower of the selected target and TDEE), energy goal and its
+  source, macro targets, somatotype display data, warnings and missing profile
+  fields. Protein targets use goal, activity and energy deficit, remain between
+  1 and 3.3 g/kg body weight, and do not receive an extra multiplier solely for
+  fasting or ketogenic protocols. The response also includes the protein range
+  and whether a staff health-record review is required.
+- `POST /admin/users/{user_id}/nutrition-plan/generate/` and
+  `POST /coach/athletes/{athlete_id}/nutrition-plan/generate/` create or replace
+  the automatic draft and return the standard plan bundle. Settings accept
+  `goal`, `energy_goal`, `dietary_pattern`, `fasting_base_pattern`,
+  `fasting_protocol`, `ketogenic_protocol`, `meals_per_day`, `snacks_per_day`,
+  `training_time`, `workout_time`, `budget_level`, `calorie_adjustment`,
+  `days_count` (`7`, `14` or `21`), `eating_window_start`, and arrays of
+  `preferred_food_ids` and `disliked_food_ids`.
+  Generated plans persist an additive `allocation_policy` in `generation_settings`
+  and `targets`; it records the effective calorie ceiling and per-event energy
+  allocations. Snack allocations target 22.5% of a main-meal allocation, and
+  generation fails if the reviewed food library cannot satisfy daily calorie,
+  protein, or the 15–30% actual calorie range for every snack separately.
+  Automatic plans
+  created under an older policy must be regenerated before publishing. Publish
+  rechecks the constraints against edited item rows; manual plans are unchanged.
+- Plan `PATCH` accepts the existing editable item bundle with `day_number` and
+  `grams`; each item remains a saved nutrition snapshot. Items may include the
+  optional `macros_source` value `auto` or `manual`. `auto` asks the server to
+  recalculate the library-linked food values from `grams` and the food's
+  `nutrition_basis`; omitted values retain the legacy manual snapshot behavior.
+  Plan totals are always recalculated on the server. Publish endpoints
+  accept `{"acknowledge_safety": true}` when a below-floor calorie target has
+  been flagged and `{"acknowledge_medical_review": true,
+  "medical_review_fingerprint": "…"}` when active structured health records
+  require staff review. Use the fingerprint from the staff plan response so a
+  change to the health record between review and publication forces a refresh.
+  Medical review is tracked separately from the calorie acknowledgement.
+  Without the required explicit acknowledgement, publication returns a
+  validation error. Staff plan responses include only the review status and
+  opaque audit fingerprint, not health-record text. Published plans
+  expose source, duration, target snapshot, warnings, safety acknowledgement
+  and each item's day number.
+- Food API responses include the suggested `plan_role`, approximate
+  `cost_tier`, `nutrition_basis` and `auto_plan_status`. Imported classifier
+  suggestions stay pending; a human must review and approve the food in the
+  staff library before automatic generation can use it. Nutrition values are
+  normalized to per-100-g calculations using `nutrition_basis` and
+  `serving_grams` where needed.
+
+Automatic targets use Mifflin–St Jeor BMR with the site's activity factor,
+then apply the selected adjustment to TDEE. The planner flags low-calorie and
+rapid-loss estimates, protein or carbohydrate deviations, low fiber, limited
+catalog variety, and unparsed free-text exclusions. The somatotype is
+informational and does not alter energy or food amounts. Supplement suggestions
+are separate from food macros and are only shown when reviewed recommendation
+rules exist.
 
 ## Coach and administrator endpoints
 

@@ -2,7 +2,17 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from account.models import DailyHeartRateEntry, DailyMoodEntry, User, UserHealthRecord
+from datetime import timedelta
+
+from account.models import (
+    DailyHeartRateEntry,
+    DailyMoodEntry,
+    SupplementCatalogItem,
+    SupplementRecommendationRule,
+    User,
+    UserHealthRecord,
+)
+from account.services.mood_supplement_service import MoodSupplementService
 
 
 class MoodAndHealthPortalTests(TestCase):
@@ -62,3 +72,76 @@ class MoodAndHealthPortalTests(TestCase):
         delete_url = reverse("register:admin_health_delete", args=[self.user.pk, record.pk])
         self.client.post(delete_url)
         self.assertFalse(UserHealthRecord.objects.filter(pk=record.pk).exists())
+
+
+class MoodSupplementSuggestionTests(TestCase):
+    def setUp(self):
+        SupplementRecommendationRule.objects.all().delete()
+        SupplementCatalogItem.objects.all().delete()
+        self.user = User.objects.create(phone="09120000199", fullname="mood_supp_user")
+        self.anxiety_item = SupplementCatalogItem.objects.create(
+            name="مکمل آرام‌بخش تست",
+            active_ingredient="عصارهٔ گیاهی",
+            mood_support_concerns=["stress_anxiety", "mood"],
+            is_active=True,
+        )
+        self.sleep_item = SupplementCatalogItem.objects.create(
+            name="مکمل خواب تست",
+            active_ingredient="ملاتونین",
+            mood_support_concerns=["sleep"],
+            is_active=True,
+        )
+        self.inactive_item = SupplementCatalogItem.objects.create(
+            name="مکمل غیرفعال تست",
+            mood_support_concerns=["stress_anxiety"],
+            is_active=False,
+        )
+
+    def _entry(self, *, anxiety=3, motivation=8, sleep=8, fatigue=2, days_ago=0):
+        return DailyMoodEntry.objects.create(
+            user=self.user,
+            entry_date=timezone.localdate() - timedelta(days=days_ago),
+            anxiety_score=anxiety,
+            motivation_score=motivation,
+            sleep_quality_score=sleep,
+            training_satisfaction_score=8,
+            fatigue_score=fatigue,
+        )
+
+    def test_high_anxiety_suggests_stress_supplement(self):
+        self._entry(anxiety=8)
+        service = MoodSupplementService()
+        self.assertEqual(service.active_concerns(self.user), ["stress_anxiety"])
+        names = [item["name"] for item in service.get_suggestions(self.user)]
+        self.assertIn("مکمل آرام‌بخش تست", names)
+        self.assertNotIn("مکمل خواب تست", names)
+        self.assertNotIn("مکمل غیرفعال تست", names)
+        suggestion = next(item for item in service.get_suggestions(self.user) if item["name"] == "مکمل آرام‌بخش تست")
+        self.assertIn("استرس و اضطراب", suggestion["concern_labels"])
+
+    def test_poor_sleep_suggests_sleep_supplement(self):
+        self._entry(sleep=2)
+        service = MoodSupplementService()
+        self.assertIn("sleep", service.active_concerns(self.user))
+        names = [item["name"] for item in service.get_suggestions(self.user)]
+        self.assertIn("مکمل خواب تست", names)
+
+    def test_healthy_scores_return_no_suggestions(self):
+        self._entry(anxiety=2, motivation=9, sleep=9, fatigue=1)
+        service = MoodSupplementService()
+        self.assertEqual(service.active_concerns(self.user), [])
+        self.assertEqual(service.get_suggestions(self.user), [])
+
+    def test_stale_entry_does_not_trigger_suggestions(self):
+        self._entry(anxiety=9, days_ago=30)
+        service = MoodSupplementService()
+        self.assertEqual(service.get_suggestions(self.user), [])
+
+    def test_mood_page_renders_supplement_card(self):
+        self._entry(anxiety=8)
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("register:profile_mood"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "mood-supplement-card")
+        self.assertContains(response, "مکمل آرام‌بخش تست")
+        self.assertNotContains(response, "مکمل خواب تست")

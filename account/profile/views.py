@@ -41,6 +41,7 @@ from account.services.profile_service import ProfileService
 from account.services.nutrition_guidance_service import NutritionGuidanceService
 from account.services.mood_service import MoodService
 from account.services.mood_reminder_service import MoodReminderService
+from account.services.mood_supplement_service import MoodSupplementService
 from account.services.psych_test_service import PsychTestService
 from account.view_mixins import AccountPageMixin
 from cart.models import Order
@@ -54,6 +55,7 @@ gym_program_service = GymProgramService()
 mood_service = MoodService()
 mood_reminder_service = MoodReminderService()
 psych_test_service = PsychTestService()
+mood_supplement_service = MoodSupplementService()
 
 
 PROFILE_METRIC_CONFIG: dict[str, dict[str, Any]] = {
@@ -146,6 +148,7 @@ class ProfileMoodView(AccountPageMixin, UserPortalRequiredMixin, View):
         })
         context.update(mood_reminder_service.get_page_context(self.request.user))
         context["psych_suggestions"] = psych_test_service.get_suggestions(self.request.user, mood_only=True)
+        context["mood_supplement_suggestions"] = mood_supplement_service.get_suggestions(self.request.user)
         return context
 
 

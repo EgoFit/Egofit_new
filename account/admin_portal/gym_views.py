@@ -41,7 +41,6 @@ from account.admin_forms import (
     ProgramTemplateForm,
     NutritionFoodItemForm,
     SupplementCatalogItemForm,
-    SupplementBrandProductReviewForm,
     SupplementRecommendationRuleForm,
     WorkoutProgramForm,
     WorkoutProgramPayloadForm,
@@ -51,6 +50,7 @@ from account.admin_portal.views import AdminPageMixin, AdminUserMixin, StaffPage
 from account.portal_mixins import coach_roster_queryset, is_coach_only
 from account.access_control import has_coach_capability
 from account.domain.exercise_goals import canonical_goal_key
+from account.domain.nutrition_food_tags import MEAL_SLOT_CHOICES, MEAL_SLOT_KEYS, label_for
 from account.models import (
     CardioExercise,
     CorrectiveExercise,
@@ -79,13 +79,12 @@ from account.models import (
     MuscleVolumeLandmark,
     NutritionFoodItem,
     NutritionPreferenceProfile,
+    NutritionPlanSupplement,
     ProgramTemplate,
     AthleteTrainingProfile,
     TrainingAdjustmentRecommendation,
     UserHealthRecord,
     SupplementCatalogItem,
-    SupplementBrandProduct,
-    SupplementRegistrySync,
     SupplementRecommendationRule,
     WorkoutProgram,
     WorkoutProgramSupplement,
@@ -104,7 +103,7 @@ from account.services.notification_service import NotificationService
 from account.services.supplement_service import SupplementRecommendationService
 from account.services.somatotype_service import program_somatotype_metadata
 from account.services.nutrition_food_import_service import NutritionFoodImportService, NutritionProviderError
-from account.services.supplement_registry_service import SupplementRegistrySyncService, SupplementRegistryError
+from account.services.nutrition_food_classifier_service import NutritionFoodClassifierService
 
 gym_library_service = GymLibraryService()
 gym_program_service = GymProgramService()
@@ -193,15 +192,8 @@ class SupplementLibraryListView(LibraryPageMixin, TemplateView):
         status = (self.request.GET.get("status") or "").strip()
         ais_group = (self.request.GET.get("ais_group") or "").strip()
         use_family = (self.request.GET.get("use_family") or "").strip()
-        product_status = (self.request.GET.get("product_status") or "").strip()
         items = SupplementCatalogItem.objects.prefetch_related(
-            "recommendation_rules", "brand_products__brand"
-        ).annotate(
-            verified_product_count=Count(
-                "brand_products",
-                filter=Q(brand_products__registry_status=SupplementBrandProduct.RegistryStatus.VERIFIED),
-                distinct=True,
-            )
+            "recommendation_rules"
         ).order_by("name", "pk")
         if query:
             items = items.filter(
@@ -217,37 +209,29 @@ class SupplementLibraryListView(LibraryPageMixin, TemplateView):
             items = items.filter(ais_group=ais_group)
         if use_family in SupplementCatalogItem.UseFamily.values:
             items = items.filter(use_family=use_family)
-        if product_status in SupplementBrandProduct.RegistryStatus.values:
-            items = items.filter(brand_products__registry_status=product_status).distinct()
         used_counts = dict(
             WorkoutProgramSupplement.objects.values("supplement_id")
             .annotate(total=Count("program_id", distinct=True))
             .values_list("supplement_id", "total")
         )
+        nutrition_used_counts = dict(
+            NutritionPlanSupplement.objects.values("supplement_id")
+            .annotate(total=Count("plan_id", distinct=True))
+            .values_list("supplement_id", "total")
+        )
         for item in items:
             item.used_in_programs = used_counts.get(item.pk, 0)
+            item.used_in_nutrition_plans = nutrition_used_counts.get(item.pk, 0)
         context["items"] = items
         context["query"] = query
         context["selected_goal"] = goal
         context["selected_status"] = status
         context["selected_ais_group"] = ais_group
         context["selected_use_family"] = use_family
-        context["selected_product_status"] = product_status
         context["goal_options"] = SupplementRecommendationRule.Goal.choices
         context["ais_group_options"] = SupplementCatalogItem.AISGroup.choices
         context["use_family_options"] = SupplementCatalogItem.UseFamily.choices
-        context["product_status_options"] = SupplementBrandProduct.RegistryStatus.choices
         context["active_count"] = SupplementCatalogItem.objects.filter(is_active=True).count()
-        pending_products = SupplementBrandProduct.objects.filter(
-            registry_status=SupplementBrandProduct.RegistryStatus.PENDING
-        ).select_related("brand").order_by("brand__name", "name_en")
-        context["pending_products"] = Paginator(pending_products, 30).get_page(
-            self.request.GET.get("pending_page")
-        )
-        context["latest_registry_sync"] = SupplementRegistrySync.objects.order_by("-started_at", "-pk").first()
-        context["verified_product_count"] = SupplementBrandProduct.objects.filter(
-            registry_status=SupplementBrandProduct.RegistryStatus.VERIFIED
-        ).count()
         context["page_title"] = _("کتابخانه مکمل")
         return context
 
@@ -293,7 +277,6 @@ class SupplementCatalogFormView(LibraryPageMixin, View):
                 "safety_notes", "contraindications", "drug_interactions", "product_verification",
             )],
             "status_fields": [form[name] for name in ("is_active", "is_reviewed")],
-            "brand_products": item.brand_products.select_related("brand").order_by("brand__name", "name_en") if item else (),
             "translate_url": reverse("register:admin_supplement_translate"),
             "active_section": "library",
             "page_title": _("ویرایش مکمل") if item else _("افزودن مکمل"),
@@ -344,7 +327,7 @@ class SupplementRuleFormView(LibraryPageMixin, View):
         item = get_object_or_404(SupplementCatalogItem, pk=supplement_id)
         rule = get_object_or_404(SupplementRecommendationRule, pk=pk, supplement=item) if pk else None
         form = SupplementRecommendationRuleForm(instance=rule, supplement=item)
-        return render(request, self._context(form, item, rule))
+        return render(request, self.template_name, self._context(form, item, rule))
 
     def post(self, request, supplement_id, pk=None):
         item = get_object_or_404(SupplementCatalogItem, pk=supplement_id)
@@ -381,63 +364,6 @@ class SupplementRuleDeactivateView(LibraryPageMixin, View):
         return redirect("register:admin_supplement_rules", supplement_id=item.pk)
 
 
-class SupplementRegistrySyncView(LibraryPageMixin, View):
-    def post(self, request):
-        try:
-            result = SupplementRegistrySyncService.sync()
-        except SupplementRegistryError as exc:
-            messages.error(request, str(exc))
-        else:
-            messages.success(
-                request,
-                _("فهرست %(month)s دریافت شد: %(products)s محصول، %(new)s محصول جدید و %(stale)s محصول خارج‌شده از فهرست.")
-                % {
-                    "month": result["source_month"],
-                    "products": result["product_count"],
-                    "new": result["new_product_count"],
-                    "stale": result["stale_product_count"],
-                },
-            )
-        return redirect("register:admin_supplement_list")
-
-
-class SupplementBrandProductReviewView(LibraryPageMixin, View):
-    template_name = "admin_portal/gym/supplement_product_review.html"
-
-    def get(self, request, pk):
-        product = get_object_or_404(SupplementBrandProduct.objects.select_related("brand"), pk=pk)
-        return render(request, self.template_name, self._context(SupplementBrandProductReviewForm(instance=product), product))
-
-    def post(self, request, pk):
-        product = get_object_or_404(SupplementBrandProduct.objects.select_related("brand"), pk=pk)
-        form = SupplementBrandProductReviewForm(request.POST, instance=product)
-        if form.is_valid():
-            saved = form.save(commit=False)
-            if form.cleaned_data.get("approve"):
-                saved.registry_status = SupplementBrandProduct.RegistryStatus.VERIFIED
-                saved.reviewed_by = request.user
-                saved.reviewed_at = timezone.now()
-            elif saved.registry_status != SupplementBrandProduct.RegistryStatus.STALE:
-                saved.registry_status = SupplementBrandProduct.RegistryStatus.PENDING
-                saved.reviewed_by = None
-                saved.reviewed_at = None
-            saved.save()
-            form.save_m2m()
-            messages.success(request, _("بازبینی محصول برند ذخیره شد."))
-            return redirect("register:admin_supplement_list")
-        return render(request, self.template_name, self._context(form, product))
-
-    @staticmethod
-    def _context(form, product):
-        return {
-            "form": form,
-            "product": product,
-            "active_section": "library",
-            "translate_url": reverse("register:admin_supplement_translate"),
-            "page_title": _("بازبینی محصول برند"),
-        }
-
-
 class SupplementTranslateView(LibraryPageMixin, View):
     def post(self, request):
         try:
@@ -457,8 +383,10 @@ class NutritionFoodLibraryListView(LibraryPageMixin, TemplateView):
         status = (self.request.GET.get("status") or "").strip()
         source = (self.request.GET.get("source") or "").strip()
         source_status = (self.request.GET.get("source_status") or "").strip()
+        plan_status = (self.request.GET.get("plan_status") or "").strip()
         category = (self.request.GET.get("category") or "").strip()
         pattern = (self.request.GET.get("pattern") or "").strip()
+        meal = (self.request.GET.get("meal") or "").strip()
         items = NutritionFoodItem.objects.order_by("name", "pk")
         if query:
             items = items.filter(Q(name__icontains=query) | Q(name_en__icontains=query))
@@ -470,13 +398,15 @@ class NutritionFoodLibraryListView(LibraryPageMixin, TemplateView):
             items = items.filter(is_reviewed=False)
         if source in {"seed", "admin", "import"}:
             items = items.filter(source=source)
-        elif source in {"usda", "api_ninjas"}:
+        elif source in {"usda", "api_ninjas", "ooma"}:
             items = items.filter(external_source=source)
         category_values = {value for value, _label in NutritionFoodItem.Category.choices}
         if category in category_values:
             items = items.filter(category=category)
         if source_status == "missing":
             items = items.filter(Q(evidence_sources="") | Q(evidence_sources__isnull=True))
+        if plan_status in {value for value, _label in NutritionFoodItem.AutoPlanStatus.choices}:
+            items = items.filter(auto_plan_status=plan_status)
         pattern_choices = tuple(
             (value, label)
             for value, label in NutritionPreferenceProfile.Pattern.choices
@@ -488,6 +418,8 @@ class NutritionFoodLibraryListView(LibraryPageMixin, TemplateView):
         pattern_values = {value for value, _label in pattern_choices}
         if pattern in pattern_values:
             items = [item for item in items if pattern in (item.dietary_patterns or [])]
+        if meal in MEAL_SLOT_KEYS:
+            items = [item for item in items if meal in (item.meal_slots or [])]
         pagination_query = self.request.GET.copy()
         pagination_query.pop("page", None)
         page_obj = Paginator(items, 24).get_page(self.request.GET.get("page"))
@@ -498,6 +430,11 @@ class NutritionFoodLibraryListView(LibraryPageMixin, TemplateView):
                 for key, label in NutritionFoodItem.MICRONUTRIENT_FIELDS.items()
                 if micronutrients.get(key) not in (None, "")
             ]
+            item.meal_slot_labels = [
+                label_for(MEAL_SLOT_CHOICES, slot)
+                for slot in (item.meal_slots or [])
+                if slot in MEAL_SLOT_KEYS
+            ]
         context.update({
             "items": page_obj.object_list,
             "page_obj": page_obj,
@@ -506,8 +443,12 @@ class NutritionFoodLibraryListView(LibraryPageMixin, TemplateView):
             "selected_status": status,
             "selected_source": source,
             "selected_source_status": source_status,
+            "selected_plan_status": plan_status,
+            "plan_status_choices": NutritionFoodItem.AutoPlanStatus.choices,
             "selected_category": category,
             "selected_pattern": pattern,
+            "selected_meal": meal,
+            "meal_choices": MEAL_SLOT_CHOICES,
             "categories": NutritionFoodItem.Category.choices,
             "pattern_choices": pattern_choices,
             "active_count": NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).count(),
@@ -515,6 +456,36 @@ class NutritionFoodLibraryListView(LibraryPageMixin, TemplateView):
             "page_title": _("کتابخانه غذا"),
         })
         return context
+
+
+class NutritionFoodPlanReviewView(LibraryPageMixin, View):
+    """Approve or reject classifier suggestions after a staff review."""
+
+    active_section = "library"
+
+    def post(self, request):
+        status = request.POST.get("auto_plan_status")
+        if status not in {NutritionFoodItem.AutoPlanStatus.APPROVED, NutritionFoodItem.AutoPlanStatus.REJECTED}:
+            messages.error(request, _("وضعیت بازبینی خودکار معتبر نیست."))
+            return redirect("register:admin_nutrition_food_list")
+        ids = [value for value in request.POST.getlist("food_ids") if value.isdigit()]
+        foods = list(NutritionFoodItem.objects.filter(pk__in=ids))
+        if not foods:
+            messages.error(request, _("غذایی برای بازبینی انتخاب نشده است."))
+            return redirect("register:admin_nutrition_food_list")
+        if status == NutritionFoodItem.AutoPlanStatus.APPROVED:
+            invalid = [food for food in foods if (
+                not food.is_active or not food.is_reviewed or not food.evidence_sources
+                or not food.plan_role or food.plan_role == NutritionFoodItem.PlanRole.EXCLUDED
+            )]
+            if invalid:
+                messages.error(request, _("برای تأیید برنامه‌ریزی خودکار، غذا باید فعال، بازبینی‌شده، دارای مرجع و نقش معتبر باشد: %(names)s") % {
+                    "names": "، ".join(food.name for food in invalid[:5]),
+                })
+                return redirect("register:admin_nutrition_food_list")
+        NutritionFoodItem.objects.filter(pk__in=[food.pk for food in foods]).update(auto_plan_status=status)
+        messages.success(request, _("وضعیت برنامه‌ریزی خودکار %(count)s غذا به‌روزرسانی شد.") % {"count": len(foods)})
+        return redirect("register:admin_nutrition_food_list")
 
 
 class NutritionFoodFormView(LibraryPageMixin, View):
@@ -568,6 +539,8 @@ class NutritionFoodFormView(LibraryPageMixin, View):
                 saved.serving_description = "100 g"
                 saved.is_active = False
                 saved.is_reviewed = False
+                for field, value in NutritionFoodClassifierService.classify(saved).items():
+                    setattr(saved, field, value)
             if saved.is_reviewed:
                 saved.reviewed_by = request.user
                 saved.reviewed_at = timezone.now()
@@ -1758,7 +1731,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                 preview_data.setdefault("supplement_warnings", suggestion_result["warnings"])
                 if "selected_supplements" not in preview_data:
                     preview_data["selected_supplements"] = suggestion_result["items"]
-        supplement_catalog = SupplementRecommendationService.catalog_rules_for_athlete(selected_athlete) if selected_athlete else []
+        supplement_catalog = SupplementRecommendationService.manual_catalog_for_athlete(selected_athlete) if selected_athlete else []
         preview_adherence = (preview_data.get("metadata") or {}).get("adherence") or {}
         low_adherence = bool(
             (selected_adherence and selected_adherence.get("available")

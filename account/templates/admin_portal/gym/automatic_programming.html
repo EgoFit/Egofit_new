@@ -445,7 +445,7 @@
 
                 <section class="automatic-supplements" aria-labelledby="automatic-supplements-title">
                     <div class="admin-program-section-head">
-                        <div><h2 id="automatic-supplements-title">{% trans 'پیشنهاد مکمل‌ها' %}</h2><p>{% trans 'پیشنهادها را بررسی کنید؛ هر مورد باید جداگانه تأیید شود و فقط موارد تأییدشده ذخیره می‌شوند.' %}</p></div>
+                        <div><h2 id="automatic-supplements-title">{% trans 'مکمل‌های برنامه' %}</h2><p>{% trans 'از پیشنهادهای خودکار یا کتابخانه اضافه کنید؛ هر مورد باید جداگانه تأیید شود و برای موارد پرخطر یادداشت بازبینی لازم است.' %}</p></div>
                     </div>
                     {% if preview.supplement_warnings %}<ul class="supplement-review-needed" role="status">{% for warning in preview.supplement_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
                     <div class="automatic-supplement-add-row"><label for="automatic-supplement-rule">{% trans 'افزودن از کتابخانه' %}</label><select class="admin-input" id="automatic-supplement-rule"><option value="">{% trans 'انتخاب مکمل' %}</option></select><button class="admin-secondary-btn admin-secondary-btn--small" type="button" id="automatic-supplement-add">{% trans 'افزودن' %}</button></div>
@@ -593,7 +593,7 @@
     let dismissedAdherenceAthleteId = "";
     let selectedSupplements = Array.isArray(preview.selected_supplements) ? preview.selected_supplements.map(function (item) {
         const catalogEntry = supplementCatalog.find(function (candidate) {
-            return Number(candidate.rule_id) === Number(item.rule_id) || Number(candidate.supplement_id) === Number(item.supplement_id);
+            return (item.rule_id && Number(candidate.rule_id) === Number(item.rule_id)) || Number(candidate.supplement_id) === Number(item.supplement_id);
         });
         return Object.assign({}, catalogEntry || {}, item);
     }) : [];
@@ -1918,7 +1918,7 @@
         if (supplementRuleSelect) {
             supplementRuleSelect.innerHTML = '<option value="">' + esc("{% trans 'انتخاب مکمل' %}") + '</option>' +
                 supplementCatalog.map(function (item) {
-                    return '<option value="' + esc(item.rule_id) + '">' + esc(item.name) + ' · ' + esc(item.ais_group_label || "") + ' · ' + esc(item.goal_label) + '</option>';
+                    return '<option value="' + esc(item.supplement_id) + '">' + esc(item.name) + ' · ' + esc(item.ais_group_label || "") + (item.goal_label ? ' · ' + esc(item.goal_label) : '') + '</option>';
                 }).join("");
         }
         supplementsRoot.innerHTML = selectedSupplements.map(function (item, index) {
@@ -1936,14 +1936,14 @@
                 (reviewReasons.length ? '<ul class="supplement-review-needed">' + reviewReasons.map(function (reason) { return '<li>' + esc(reason) + '</li>'; }).join("") + '</ul>' : '') +
                 (item.duration ? '<p><strong>' + esc("{% trans 'مدت مصرف یا زمان بازبینی' %}") + ':</strong> ' + esc(item.duration) + '</p>' : '') +
                 (item.monitoring_notes ? '<p><strong>' + esc("{% trans 'پایش' %}") + ':</strong> ' + esc(item.monitoring_notes) + '</p>' : '') +
-                (item.brand_product && !(item.brand_products || []).some(function (product) { return String(product.id) === String(item.brand_product_id); }) ? '<p class="supplement-review-needed">' + esc("{% trans 'محصول انتخاب‌شده در نسخه قبلی دیگر در فهرست جاری تأییدشده نیست' %}") + ': ' + esc(item.brand_product) + ' · ' + esc("{% trans 'برای ادامه، محصول دیگری انتخاب کنید یا انتخاب را پاک کنید.' %}") + '</p>' : '') +
                 '<div class="supplement-fields-grid">' +
                 '<label><span>' + esc("{% trans 'مقدار' %}") + '</span><input class="admin-input" type="number" min="' + esc(min) + '" max="' + esc(max) + '" step="0.001" value="' + esc(item.dose || "") + '" data-supp-key="dose" required></label>' +
-                '<label><span>' + esc("{% trans 'واحد' %}") + '</span><input class="admin-input" value="' + esc(item.dose_unit_label || item.dose_unit || "") + '" readonly></label>' +
+                (item.rule_id
+                    ? '<label><span>' + esc("{% trans 'واحد' %}") + '</span><input class="admin-input" value="' + esc(item.dose_unit_label || item.dose_unit || "") + '" readonly></label>'
+                    : '<label><span>' + esc("{% trans 'واحد' %}") + '</span><select class="admin-input" data-supp-key="dose_unit">' + (item.dose_unit_options || []).map(function (option) { return '<option value="' + esc(option[0]) + '"' + (String(item.dose_unit || "") === String(option[0]) ? ' selected' : '') + '>' + esc(option[1]) + '</option>'; }).join("") + '</select></label>') +
                 '<label><span>' + esc("{% trans 'دفعات مصرف' %}") + '</span><input class="admin-input" maxlength="120" value="' + esc(item.frequency || "") + '" data-supp-key="frequency" required></label>' +
                 '<label><span>' + esc("{% trans 'زمان مصرف' %}") + '</span><input class="admin-input" maxlength="120" value="' + esc(item.timing || "") + '" data-supp-key="timing"></label>' +
                 '</div>' +
-                (item.brand_products && item.brand_products.length ? '<label class="field-group automatic-supplement-brand"><span>' + esc("{% trans 'محصول برند اختیاری' %}") + '</span><select class="admin-input" data-supp-key="brand_product_id"><option value="">' + esc("{% trans 'بدون انتخاب محصول مشخص' %}") + '</option>' + item.brand_products.map(function (product) { return '<option value="' + esc(product.id) + '"' + (String(item.brand_product_id || "") === String(product.id) ? ' selected' : '') + '>' + esc(product.brand + ' · ' + product.name) + (product.product_type_label ? ' · ' + esc(product.product_type_label) : '') + ' · ' + esc(product.registry_month || "") + '</option>'; }).join("") + '</select><small>' + esc("{% trans 'نام محصول در فهرست منبع جاری است؛ این موضوع تأیید بچ محصول یا جایگزین بررسی برچسب نیست.' %}") + '</small></label>' : '') +
                 (item.review_required ? '<label class="field-group"><span>' + esc("{% trans 'یادداشت بازبینی انسانی' %}") + '</span><textarea class="admin-input" rows="2" data-supp-key="review_note" required>' + esc(item.review_note || "") + '</textarea></label>' : '') +
                 '<label class="automatic-supplement-confirm"><input type="checkbox" data-supp-key="confirmed"' + (item.confirmed === true ? " checked" : "") + '><span>' + esc(text.supplementConfirm) + '</span></label>' +
                 '</article>';
@@ -1978,7 +1978,7 @@
     }
     if (supplementAddButton && supplementRuleSelect) {
         supplementAddButton.addEventListener("click", function () {
-            const item = supplementCatalog.find(function (candidate) { return String(candidate.rule_id) === String(supplementRuleSelect.value); });
+            const item = supplementCatalog.find(function (candidate) { return String(candidate.supplement_id) === String(supplementRuleSelect.value); });
             if (!item) return;
             if (selectedSupplements.some(function (selected) { return Number(selected.supplement_id) === Number(item.supplement_id); })) {
                 setFormStatus("{% trans 'این مکمل از قبل در برنامه وجود دارد.' %}");

@@ -38,6 +38,7 @@
         <a class="admin-primary-btn" href="{% url 'register:coach_athlete_search' %}">{% trans 'مدیریت شاگردان' %}</a>
         <a class="admin-secondary-btn" href="{% url 'register:coach_profile_analysis' %}">{% trans 'آنالیز بدنی من' %}</a>
         <a class="admin-secondary-btn" href="{% url 'register:coach_profile' %}">{% trans 'ویرایش پروفایل مربی' %}</a>
+        <a class="admin-secondary-btn" href="{% url 'register:coach_profile' %}#public-resume">{% trans 'ویرایش رزومه عمومی' %}</a>
         <a class="admin-secondary-btn" href="{% url 'register:coach_exercise_suggestions' %}">{% trans 'پیشنهاد حرکت جدید' %}</a>
         <a class="admin-secondary-btn" href="{% url 'register:coach_blog' %}">{% trans 'بلاگ من' %}</a>
     </section>
@@ -213,7 +214,7 @@
                     <div class="admin-result-card__links">
                         <a href="{% url 'register:coach_athlete_hub' athlete.id %}">{% trans 'پرونده شاگرد' %}</a>
                         <a href="{% url 'register:coach_athlete_analysis' athlete.id %}">{% trans 'آنالیز' %}</a>
-                        {% if can_view_athlete_measurements %}<a href="{% url 'register:coach_athlete_nutrition' athlete.id %}">{% trans 'برنامه تغذیه' %}</a>{% endif %}
+                        {% if can_view_athlete_measurements %}<a href="{% url 'register:coach_nutrition_planner_user' athlete.id %}">{% trans 'برنامه تغذیه' %}</a>{% endif %}
                         {% if can_view_athlete_measurements %}<a href="{% url 'register:coach_athlete_somatotype' athlete.id %}">{% trans 'ثبت ارزیابی Heath–Carter' %}</a>{% endif %}
                     </div>
                 </article>

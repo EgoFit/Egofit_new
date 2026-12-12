@@ -3396,6 +3396,20 @@
     font-size: 0.74rem;
     font-weight: 900;
 }
+.admin-health-alerts__carousel-controls{
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin: 0 0 14px;
+    color: #64748b;
+    font-size: 0.78rem;
+    font-weight: 800;
+}
+.admin-health-alerts__carousel-controls[hidden],
+.admin-health-alerts__slides > [hidden]{
+    display: none !important;
+}
 .admin-health-alert{
     border-color: rgba(225, 29, 72, 0.13);
     background: linear-gradient(115deg, rgba(255, 241, 242, 0.88), #fff 54%);

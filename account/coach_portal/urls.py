@@ -6,6 +6,9 @@ from . import views
 urlpatterns = [
     path("coach/", views.CoachDashboardView.as_view(), name="coach_dashboard"),
     path("coach/athletes/", views.CoachAthleteSearchView.as_view(), name="coach_athlete_search"),
+    path("coach/nutrition-planner/", views.CoachNutritionPlannerSearchView.as_view(), name="coach_nutrition_planner"),
+    path("coach/nutrition-planner/search/", views.CoachNutritionPlannerUserSearchView.as_view(), name="coach_nutrition_planner_search"),
+    path("coach/nutrition-planner/<int:user_id>/", views.CoachAthleteNutritionView.as_view(), name="coach_nutrition_planner_user"),
     path("coach/athletes/add/", views.CoachAthleteCreateView.as_view(), name="coach_athlete_add"),
     path("coach/athletes/<int:user_id>/", views.CoachAthleteHubView.as_view(), name="coach_athlete_hub"),
     path("coach/athletes/<int:user_id>/personal/", views.CoachAthletePersonalInfoView.as_view(), name="coach_athlete_personal"),

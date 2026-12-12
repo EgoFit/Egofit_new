@@ -97,15 +97,16 @@
     <section class="analysis-panel" id="admin-analysis-nutrition" aria-labelledby="admin-nutrition-title">
         <div class="analysis-explorer-head">
             <strong id="admin-nutrition-title">{% trans 'برنامه و راهنمای تغذیه' %}</strong>
-            <a class="admin-secondary-btn admin-secondary-btn--small" href="{{ nutrition_plan_editor_url }}">{% trans 'ویرایش برنامه تغذیه دستی' %}</a>
+            <a class="admin-secondary-btn admin-secondary-btn--small" href="{{ nutrition_plan_editor_url }}">{% trans 'برنامه‌ریزی غذایی' %}</a>
         </div>
         {% if nutrition_guidance.manual_plan %}
-            <article class="manual-plan-card">
+            <article class="manual-plan-card" data-guidance-plan>
                 <header class="manual-plan-card__head">
                     <span class="manual-plan-card__badge">{% trans 'برنامه منتشرشده' %}</span>
                     <h4>{{ nutrition_guidance.manual_plan.title }}</h4>
                 </header>
                 {% if nutrition_guidance.manual_plan.athlete_note %}<p class="manual-plan-card__note">{{ nutrition_guidance.manual_plan.athlete_note|linebreaksbr }}</p>{% endif %}
+                {% if nutrition_guidance.manual_plan.days_count > 1 %}<nav class="nutrition-day-tabs" aria-label="{% trans 'روزهای برنامه غذایی' %}" data-guidance-day-tabs>{% for day in nutrition_guidance.manual_plan.days %}<button type="button" data-guidance-day-tab="{{ day.day_number }}" class="{% if day.day_number == nutrition_guidance.manual_plan.today_day_number %}is-active{% endif %}">{% trans 'روز' %} {{ day.day_number }}</button>{% endfor %}</nav>{% endif %}
                 <div class="manual-plan-card__totals">
                     <span>{% trans 'کالری' %}: <strong>{{ nutrition_guidance.manual_plan.totals.calories_kcal }}</strong></span>
                     <span>{% trans 'پروتئین' %}: <strong>{{ nutrition_guidance.manual_plan.totals.protein_g }}</strong> {% trans 'گرم' %}</span>
@@ -116,10 +117,10 @@
                 </div>
                 <div class="analysis-table-card">
                     <table class="analysis-table analysis-food-table">
-                        <thead><tr><th>{% trans 'غذا' %}</th><th>{% trans 'مقدار' %}</th><th>{% trans 'وعده' %}</th><th>{% trans 'پروتئین' %}</th><th>{% trans 'کالری' %}</th></tr></thead>
+                        <thead><tr><th>{% trans 'روز' %}</th><th>{% trans 'غذا' %}</th><th>{% trans 'مقدار' %}</th><th>{% trans 'وعده' %}</th><th>{% trans 'پروتئین' %}</th><th>{% trans 'کالری' %}</th></tr></thead>
                         <tbody>
                             {% for item in nutrition_guidance.manual_plan.items %}
-                            <tr><td><strong>{{ item.name }}</strong></td><td>{{ item.amount|default:'—' }}</td><td>{{ item.meal }}</td><td>{{ item.protein_g }}</td><td>{{ item.calories_kcal }}</td></tr>
+                            <tr data-guidance-day="{{ item.day_number }}"><td>{{ item.day_number }}</td><td><strong>{{ item.name }}</strong></td><td>{{ item.amount|default:'—' }}</td><td>{{ item.meal }}</td><td>{{ item.protein_g }}</td><td>{{ item.calories_kcal }}</td></tr>
                             {% endfor %}
                         </tbody>
                     </table>
@@ -343,6 +344,7 @@
 
 {% block coach_page_js %}
     {{ block.super }}
+    <script src="{% static 'js/nutrition-guidance-days.js' %}"></script>
     {% if analysis_has_chart_data or analysis_metric_series or somatotype_chart_data %}
         <script src="{% static 'js/vendor/chart.umd.min.js' %}"></script>
         <script src="{% static 'js/account-analysis.js' %}"></script>

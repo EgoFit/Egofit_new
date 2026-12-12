@@ -1,5 +1,6 @@
 import os
 
+from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.text import slugify
 from moviepy.video.io.VideoFileClip import VideoFileClip
@@ -402,6 +403,15 @@ class ArticleBlogModel(models.Model):
             models.Index(fields=['author', 'id']),
             models.Index(fields=['language_kinds', 'id']),
         ]
+
+    def clean(self):
+        super().clean()
+        if not self.subcategory_id:
+            return
+        if not self.language_kinds_id:
+            raise ValidationError({"language_kinds": "برای انتخاب زیربخش، ابتدا دستهٔ اصلی مقاله را مشخص کنید."})
+        if self.subcategory.category_id != self.language_kinds_id:
+            raise ValidationError({"subcategory": "زیربخش باید متعلق به دستهٔ اصلی انتخاب‌شده باشد."})
 
 
 

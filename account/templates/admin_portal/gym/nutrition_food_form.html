@@ -71,7 +71,7 @@
             <h2>سازگاری و طبقه‌بندی</h2>
             <div class="nutrition-library-form-grid">
             {% for field in tag_fields %}
-                <div class="field-group"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>
+                <div class="field-group"><label for="{{ field.id_for_label }}">{{ field.label }}</label><div class="nutrition-chip-grid">{{ field }}</div>{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<small class="field-error">{{ error }}</small>{% endfor %}</div>
             {% endfor %}
             </div>
         </section>

@@ -149,7 +149,7 @@ class CoachBlogPostForm(forms.ModelForm):
         }
         labels = {
             "title": _("عنوان"),
-            "language_kinds": _("دسته‌بندی"),
+            "language_kinds": _("دستهٔ اصلی"),
             "subcategory": _("زیربخش"),
             "image": _("تصویر شاخص"),
             "article_excerpt": _("خلاصه"),

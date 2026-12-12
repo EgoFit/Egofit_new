@@ -135,9 +135,9 @@ class NutritionFoodImportServiceTests(TestCase):
         self.assertEqual(preview["micronutrients"], {})
         self.assertTrue(preview["import_token"])
 
-    @patch("account.services.nutrition_food_import_service.requests.get")
+    @patch.object(NutritionFoodImportService, "_get_translation_json")
     def test_translation_response_is_combined_for_manual_review(self, get):
-        get.return_value = response_with([[["عدس پخته", "Cooked lentils", None, None, 1]], None, "en"])
+        get.return_value = [[["عدس پخته", "Cooked lentils", None, None, 1]], None, "en"]
         translated = NutritionFoodImportService.translate_to_persian("Cooked lentils")
         self.assertEqual(translated, "عدس پخته")
 
@@ -278,6 +278,8 @@ class NutritionFoodImportFlowTests(TestCase):
             "name": "عدس وارداتی آزمون",
             "name_en": food["name_en"],
             "category": "legume",
+            "cost_tier": "low",
+            "nutrition_basis": "per_100_g",
             "serving_description": food["serving_description"],
             "serving_grams": "100",
             "note": "",
@@ -317,6 +319,8 @@ class NutritionFoodImportFlowTests(TestCase):
         data = {
             "name": "غذای بازبینی‌شده",
             "category": "legume",
+            "cost_tier": "medium",
+            "nutrition_basis": "per_100_g",
             "calories_kcal": "100",
             "protein_g": "5",
             "carbs_g": "0",
@@ -327,6 +331,8 @@ class NutritionFoodImportFlowTests(TestCase):
             "micronutrients": "{}",
             "calcium_mg": "20.5",
             "iron_mg": "2.1",
+            "phosphorus_mg": "140.25",
+            "vitamin_e_mg": "2.35",
         }
         form = NutritionFoodItemForm(data=data)
         self.assertFalse(form.is_valid())
@@ -335,7 +341,15 @@ class NutritionFoodImportFlowTests(TestCase):
         data["evidence_sources"] = "USDA FoodData Central"
         form = NutritionFoodItemForm(data=data)
         self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.cleaned_data["micronutrients"], {"calcium_mg": "20.5", "iron_mg": "2.1"})
+        self.assertEqual(
+            form.cleaned_data["micronutrients"],
+            {
+                "calcium_mg": "20.5",
+                "iron_mg": "2.1",
+                "phosphorus_mg": "140.25",
+                "vitamin_e_mg": "2.35",
+            },
+        )
 
     @override_settings(API_NINJAS_IMPORT_ENABLED=False)
     def test_api_ninjas_endpoint_cannot_be_used_without_permission_switch(self):

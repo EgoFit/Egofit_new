@@ -28,6 +28,7 @@
             <option value="import" {% if selected_source == 'import' %}selected{% endif %}>واردشده</option>
             <option value="usda" {% if selected_source == 'usda' %}selected{% endif %}>USDA</option>
             <option value="api_ninjas" {% if selected_source == 'api_ninjas' %}selected{% endif %}>API Ninjas</option>
+            <option value="ooma" {% if selected_source == 'ooma' %}selected{% endif %}>ooma.org</option>
         </select>
         <label class="sr-only" for="nutrition-food-category">{% trans 'دسته' %}</label>
         <select class="admin-input" id="nutrition-food-category" name="category">
@@ -39,26 +40,56 @@
             <option value="">{% trans 'همه الگوهای غذایی' %}</option>
             {% for value, label in pattern_choices %}{% if value %}<option value="{{ value }}" {% if selected_pattern == value %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}
         </select>
+        <label class="sr-only" for="nutrition-food-meal">{% trans 'وعده' %}</label>
+        <select class="admin-input" id="nutrition-food-meal" name="meal">
+            <option value="">{% trans 'همه وعده‌ها' %}</option>
+            {% for value, label in meal_choices %}<option value="{{ value }}" {% if selected_meal == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
         <label class="sr-only" for="nutrition-food-source-status">{% trans 'وضعیت مرجع داده' %}</label>
         <select class="admin-input" id="nutrition-food-source-status" name="source_status">
             <option value="">{% trans 'همهٔ مراجع داده' %}</option>
             <option value="missing" {% if selected_source_status == 'missing' %}selected{% endif %}>{% trans 'مرجع ثبت‌نشده' %}</option>
         </select>
+        <label class="sr-only" for="nutrition-food-plan-status">{% trans 'وضعیت برنامه‌ریزی خودکار' %}</label>
+        <select class="admin-input" id="nutrition-food-plan-status" name="plan_status">
+            <option value="">{% trans 'همه وضعیت‌های برنامه خودکار' %}</option>
+            {% for value, label in plan_status_choices %}<option value="{{ value }}" {% if selected_plan_status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
         <button class="admin-secondary-btn" type="submit">{% trans 'اعمال فیلتر' %}</button>
-        {% if query or selected_status or selected_source or selected_category or selected_pattern or selected_source_status %}<a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_nutrition_food_list' %}">{% trans 'پاک کردن' %}</a>{% endif %}
+        {% if query or selected_status or selected_source or selected_category or selected_pattern or selected_meal or selected_source_status or selected_plan_status %}<a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_nutrition_food_list' %}">{% trans 'پاک کردن' %}</a>{% endif %}
     </form>
 
     <p class="admin-form-tip">{% trans 'غذاهای فعال و بازبینی‌شده' %}: {{ active_count }} / {{ total_count }}</p>
     {% if items %}
+        <form method="post" id="nutrition-food-review" action="{% url 'register:admin_nutrition_food_plan_review' %}" class="nutrition-food-review-form">
+            {% csrf_token %}
+            <div class="admin-search-form">
+                <label for="nutrition-food-review-action">{% trans 'وضعیت برنامه خودکار برای موارد انتخاب‌شده' %}</label>
+                <select class="admin-input" id="nutrition-food-review-action" name="auto_plan_status">
+                    <option value="approved">{% trans 'تأیید برای برنامه‌ریزی' %}</option>
+                    <option value="rejected">{% trans 'رد' %}</option>
+                </select>
+                <button class="admin-secondary-btn" type="submit">{% trans 'اعمال بازبینی' %}</button>
+            </div>
+        </form>
         <div class="supplement-library-list">
             {% for item in items %}
                 <article class="admin-form-panel supplement-library-card">
                     <header>
-                        <div><h2>{{ item.name }}</h2><p>{{ item.get_category_display }}{% if item.name_en %} · {{ item.name_en }}{% endif %}</p><p class="nutrition-source-label">منبع: {% if item.external_source == 'usda' %}USDA FoodData Central{% elif item.external_source == 'api_ninjas' %}API Ninjas{% else %}{{ item.get_source_display }}{% endif %}{% if item.external_record_id and item.external_source == 'usda' %} · FDC {{ item.external_record_id }}{% endif %}</p></div>
+                        <div><label><input type="checkbox" form="nutrition-food-review" name="food_ids" value="{{ item.pk }}"> {% trans 'انتخاب برای بازبینی' %}</label><h2>{{ item.name }}</h2><p>{{ item.get_category_display }}{% if item.name_en %} · {{ item.name_en }}{% endif %}</p><p class="nutrition-source-label">منبع: {% if item.external_source == 'usda' %}USDA FoodData Central{% elif item.external_source == 'api_ninjas' %}API Ninjas{% elif item.external_source == 'ooma' %}ooma.org{% else %}{{ item.get_source_display }}{% endif %}{% if item.external_record_id and item.external_source == 'usda' %} · FDC {{ item.external_record_id }}{% endif %}</p></div>
                         <span class="supplement-status {% if item.is_active and item.is_reviewed %}is-active{% endif %}">
                             {% if not item.is_active %}{% trans 'غیرفعال' %}{% elif not item.is_reviewed %}{% trans 'بازبینی‌نشده' %}{% else %}{% trans 'فعال' %}{% endif %}
                         </span>
                     </header>
+                    <p><strong>{% trans 'وضعیت برنامه خودکار' %}:</strong> {{ item.get_auto_plan_status_display }} · {{ item.get_plan_role_display }} · {{ item.get_cost_tier_display }}</p>
+                    <p class="nutrition-meal-chips">
+                        <strong>{% trans 'وعده‌های مناسب' %}:</strong>
+                        {% if item.meal_slot_labels %}
+                            {% for label in item.meal_slot_labels %}<span class="nutrition-meal-chip">{{ label }}</span>{% endfor %}
+                        {% else %}
+                            <span class="nutrition-meal-chip nutrition-meal-chip--empty">{% trans 'بدون وعده' %}</span>
+                        {% endif %}
+                    </p>
                     <p>{% trans 'کالری' %}: {{ item.calories_kcal }} · {% trans 'پروتئین' %}: {{ item.protein_g }} · {% trans 'کربو' %}: {{ item.carbs_g }} · {% trans 'چربی' %}: {{ item.fat_g }}</p>
                     <p>{% trans 'مبنای مقادیر' %}: {{ item.serving_description|default:'ثبت نشده' }}{% if item.serving_grams %} · {{ item.serving_grams }} {% trans 'گرم' %}{% endif %}</p>
                     {% if item.dietary_patterns %}<p class="admin-form-tip">{% trans 'الگوهای سازگار' %}: {{ item.dietary_patterns|join:'، ' }}</p>{% endif %}

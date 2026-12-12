@@ -117,7 +117,7 @@
                                 data-fiber="{{ food.fiber_g }}"
                                 data-sugar-alcohols="{{ food.sugar_alcohols_g|default_if_none:'' }}"
                                 data-fat="{{ food.fat_g }}"
-                                data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% else %}lunch{% endif %}">
+                                data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% endif %}">
                             {{ food.name }}{% if food.serving_description %} — {{ food.serving_description }}{% endif %}
                         </option>
                     {% endfor %}
@@ -132,7 +132,7 @@
                 <div class="nutrition-plan-picker">
                     <select data-vegan-food-picker multiple size="5" aria-label="{% trans 'انتخاب مواد وگان برای پیش‌نویس' %}">
                         {% for food in vegan_example_foods %}
-                            <option value="{{ food.pk }}" data-name="{{ food.name }}" data-amount="{{ food.serving_description }}" data-calories="{{ food.calories_kcal }}" data-protein="{{ food.protein_g }}" data-carbs="{{ food.carbs_g }}" data-fiber="{{ food.fiber_g }}" data-sugar-alcohols="{{ food.sugar_alcohols_g|default_if_none:'' }}" data-fat="{{ food.fat_g }}" data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% else %}lunch{% endif %}">{{ food.name }}{% if food.serving_description %} — {{ food.serving_description }}{% endif %}</option>
+                            <option value="{{ food.pk }}" data-name="{{ food.name }}" data-amount="{{ food.serving_description }}" data-calories="{{ food.calories_kcal }}" data-protein="{{ food.protein_g }}" data-carbs="{{ food.carbs_g }}" data-fiber="{{ food.fiber_g }}" data-sugar-alcohols="{{ food.sugar_alcohols_g|default_if_none:'' }}" data-fat="{{ food.fat_g }}" data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% endif %}">{{ food.name }}{% if food.serving_description %} — {{ food.serving_description }}{% endif %}</option>
                         {% endfor %}
                     </select>
                     <button type="button" class="nutrition-btn nutrition-btn--ghost" data-add-vegan-foods>{% trans 'افزودن موارد انتخاب‌شده' %}</button>
@@ -147,7 +147,7 @@
                 <div class="nutrition-plan-picker">
                     <select id="mediterranean-food-picker" data-mediterranean-food-picker multiple size="5">
                         {% for food in mediterranean_example_foods %}
-                            <option value="{{ food.pk }}" data-name="{{ food.name }}" data-amount="{{ food.serving_description }}" data-calories="{{ food.calories_kcal }}" data-protein="{{ food.protein_g }}" data-carbs="{{ food.carbs_g }}" data-fiber="{{ food.fiber_g }}" data-sugar-alcohols="{{ food.sugar_alcohols_g|default_if_none:'' }}" data-fat="{{ food.fat_g }}" data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% else %}lunch{% endif %}">{{ food.name }}{% if food.serving_description %} — {{ food.serving_description }}{% endif %}</option>
+                            <option value="{{ food.pk }}" data-name="{{ food.name }}" data-amount="{{ food.serving_description }}" data-calories="{{ food.calories_kcal }}" data-protein="{{ food.protein_g }}" data-carbs="{{ food.carbs_g }}" data-fiber="{{ food.fiber_g }}" data-sugar-alcohols="{{ food.sugar_alcohols_g|default_if_none:'' }}" data-fat="{{ food.fat_g }}" data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% endif %}">{{ food.name }}{% if food.serving_description %} — {{ food.serving_description }}{% endif %}</option>
                         {% endfor %}
                     </select>
                     <button type="button" class="nutrition-btn nutrition-btn--ghost" data-add-mediterranean-foods>{% trans 'افزودن موارد انتخاب‌شده' %}</button>

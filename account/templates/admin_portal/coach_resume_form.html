@@ -1,0 +1,23 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n %}
+{% load static %}
+
+{% block title %}{{ page_title }} | ایگوفیت{% endblock %}
+{% block extra_css %}{{ block.super }}<link rel="stylesheet" href="{% static 'css/coach-resumes.css' %}">{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen admin-coach-portal-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <h1 class="admin-screen__title">{{ page_title }}</h1>
+        <a class="admin-secondary-btn" href="{% url 'register:admin_coach_management' %}">{% trans 'بازگشت به مدیریت مربیان' %}</a>
+    </header>
+    <p class="admin-screen__lead">{{ coach.fullname }}</p>
+    <section class="admin-panel-card">
+        <form method="post" enctype="multipart/form-data" class="admin-form-grid admin-form-grid--stacked">
+            {% csrf_token %}
+            {% include 'partials/coach_resume_editor_fields.html' %}
+            <button type="submit" class="admin-primary-btn">{% trans 'ذخیره رزومه مربی' %}</button>
+        </form>
+    </section>
+</section>
+{% endblock %}

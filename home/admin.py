@@ -81,6 +81,11 @@ class ArticleBlogAdminForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if "language_kinds" in self.fields:
+            self.fields["language_kinds"].label = "دستهٔ اصلی"
+        if "subcategory" in self.fields:
+            self.fields["subcategory"].label = "زیربخش"
+            self.fields["subcategory"].help_text = "زیربخش باید متعلق به دستهٔ اصلی مقاله باشد."
         try:
             upload_url = reverse("admin:home_articleblogmodel_upload_inline_image")
         except Exception:
@@ -224,7 +229,7 @@ class SeriesModelAdmin(TranslationAdmin):
 @admin.register(ArticleBlogModel)
 class ArticleBlogModelAdmin(TranslationAdmin):
     form = ArticleBlogAdminForm
-    list_display = ("title", "author", "reading_time", "publication_status")
+    list_display = ("title", "main_category", "blog_subcategory", "author", "reading_time", "publication_status")
     search_fields = ("title", "author__fullname", "author__phone", "slug")
     list_filter = ("publication_status", "reading_time", "language_kinds", "subcategory")
     autocomplete_fields = ("author", "language_kinds", "subcategory")
@@ -263,6 +268,14 @@ class ArticleBlogModelAdmin(TranslationAdmin):
             },
         ),
     )
+
+    @admin.display(description="دستهٔ اصلی", ordering="language_kinds__title")
+    def main_category(self, obj):
+        return obj.language_kinds or "—"
+
+    @admin.display(description="زیربخش", ordering="subcategory__title")
+    def blog_subcategory(self, obj):
+        return obj.subcategory or "—"
 
     def get_urls(self):
         custom_urls = [
@@ -513,7 +526,7 @@ class BlogSubCategoryInline(TranslationTabularInline):
 
 @admin.register(CategoryBlog)
 class CategoryBlogAdmin(TranslationAdmin):
-    list_display = ("title", "slug", "subcategory_count")
+    list_display = ("title", "published_article_count", "subcategory_count", "slug")
     search_fields = ("title", "slug")
     readonly_fields = ("slug",)
     inlines = (BlogSubCategoryInline,)
@@ -522,15 +535,27 @@ class CategoryBlogAdmin(TranslationAdmin):
     def subcategory_count(self, obj):
         return obj.subcategories.count()
 
+    @admin.display(description="مقاله‌های منتشرشده")
+    def published_article_count(self, obj):
+        return obj.article_categories.filter(
+            publication_status=ArticleBlogModel.PublicationStatus.APPROVED
+        ).count()
+
 
 @admin.register(BlogSubCategory)
 class BlogSubCategoryAdmin(TranslationAdmin):
-    list_display = ("title", "category", "slug", "sort_order")
+    list_display = ("title", "category", "published_article_count", "slug", "sort_order")
     list_filter = ("category",)
     search_fields = ("title", "slug", "category__title")
     autocomplete_fields = ("category",)
     readonly_fields = ("slug",)
     ordering = ("category", "sort_order", "id")
+
+    @admin.display(description="مقاله‌های منتشرشده")
+    def published_article_count(self, obj):
+        return obj.articles.filter(
+            publication_status=ArticleBlogModel.PublicationStatus.APPROVED
+        ).count()
 
 
 @admin.register(SiteSettings)

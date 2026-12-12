@@ -213,7 +213,7 @@
                     <div class="admin-result-card__links">
                         <a href="{% url 'register:admin_user_hub' athlete.id %}">{% trans 'پرونده شاگرد' %}</a>
                         <a href="{% url 'register:admin_user_analysis' athlete.id %}">{% trans 'آنالیز' %}</a>
-                        {% if can_view_athlete_measurements %}<a href="{% url 'register:admin_nutrition_plan' athlete.id %}">{% trans 'برنامه تغذیه' %}</a>{% endif %}
+                        {% if can_view_athlete_measurements %}<a href="{% url 'register:coach_nutrition_planner_user' athlete.id %}">{% trans 'برنامه تغذیه' %}</a>{% endif %}
                         {% if can_view_athlete_measurements %}<a href="{% url 'register:admin_somatotype' athlete.id %}">{% trans 'ثبت ارزیابی Heath–Carter' %}</a>{% endif %}
                     </div>
                 </article>

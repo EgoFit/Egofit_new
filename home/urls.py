@@ -1,10 +1,12 @@
 from django.urls import path
-from . import views
+from . import coach_views, views
 
 app_name = 'home'
 
 urlpatterns = [
     path('', views.HomeView.as_view(), name="home"),
+    path('coaches/', coach_views.CoachResumeListView.as_view(), name="coach_list"),
+    path('coaches/<int:coach_id>/', coach_views.CoachResumeDetailView.as_view(), name="coach_resume"),
     path('contact_us/', views.comment_view, name="contact_us"),
     path('about_us/', views.AboutView.as_view(), name="about_us"),
     path('series/', views.SeriesView.as_view(), name="series"),

@@ -14,6 +14,7 @@ from account.models import (
     WorkoutSetResult,
 )
 from account.services.exercise_pressure_service import ExercisePressureService
+from account.services.training_recommendation_review_service import TrainingRecommendationReviewService
 
 
 class ProgressionRecommendationService:
@@ -81,6 +82,7 @@ class ProgressionRecommendationService:
                 "experience_years": experience_years,
                 "rpe_weight": rpe_weight,
                 "load_increment_kg": str(increment) if increment is not None else "0.5",
+                "load_increment_known": increment is not None and increment > 0,
                 "performance_target": "duration" if time_based else "repetitions",
             }
             if rationale.startswith("equipment_step:"):
@@ -123,6 +125,13 @@ class ProgressionRecommendationService:
                     "algorithm_version": cls.ALGORITHM_VERSION,
                 },
             )
+            if (
+                recommendation.status == TrainingAdjustmentRecommendation.Status.PENDING
+                and recommendation.recommendation_type == TrainingAdjustmentRecommendation.RecommendationType.INCREASE_LOAD
+                and recommendation.confidence == TrainingAdjustmentRecommendation.Confidence.HIGH
+            ):
+                TrainingRecommendationReviewService.auto_approve(recommendation_id=recommendation.pk)
+                recommendation.refresh_from_db()
             recommendations.append(recommendation)
         session._progression_recommendations = recommendations
         return recommendations
@@ -135,6 +144,17 @@ class ProgressionRecommendationService:
         maximum_targets = [row.planned_reps_max for row in rows if row.planned_reps_max is not None]
         rpe = [row.rpe for row in completed_rows if row.rpe is not None]
         rir = [row.rir for row in completed_rows if row.rir is not None]
+        explicit_effort_rows = [row for row in completed_rows if row.rpe is not None or row.rir is not None]
+        actual_loads = [row.actual_load_kg for row in completed_rows if row.actual_load_kg is not None and row.actual_load_kg > 0]
+        all_sets_have_explicit_effort = bool(rows) and len(completed_rows) == len(rows) and len(explicit_effort_rows) == len(rows)
+        all_sets_effort_within_auto_target = all_sets_have_explicit_effort and all(
+            (row.rpe is None or row.rpe <= 8) and (row.rir is None or row.rir >= 2)
+            for row in completed_rows
+        )
+        all_sets_have_actual_load = bool(rows) and len(completed_rows) == len(rows) and len(actual_loads) == len(rows)
+        actual_load_consistent = all_sets_have_actual_load and len(set(actual_loads)) == 1
+        observed_average_rpe = sum(rpe) / len(rpe) if rpe else None
+        observed_average_rir = sum(rir) / len(rir) if rir else None
         actual_durations = [row.duration_seconds for row in completed_rows if row.duration_seconds is not None]
         planned_durations = [row.planned_duration_seconds for row in rows if row.planned_duration_seconds is not None]
         session_difficulty = getattr(getattr(rows[0], "session", None), "difficulty", None) if rows else None
@@ -195,6 +215,12 @@ class ProgressionRecommendationService:
             "planned_reps_max": max(maximum_targets) if maximum_targets else None,
             "average_rpe": round(average_rpe, 2) if average_rpe is not None else None,
             "average_rir": round(average_rir, 2) if average_rir is not None else None,
+            "observed_average_rpe": round(observed_average_rpe, 2) if observed_average_rpe is not None else None,
+            "observed_average_rir": round(observed_average_rir, 2) if observed_average_rir is not None else None,
+            "all_completed_sets_have_effort": all_sets_have_explicit_effort,
+            "all_sets_effort_within_auto_target": all_sets_effort_within_auto_target,
+            "all_sets_have_actual_load": all_sets_have_actual_load,
+            "actual_load_consistent": actual_load_consistent,
             "average_duration_seconds": round(sum(actual_durations) / len(actual_durations), 2) if actual_durations else None,
             "planned_duration_seconds": min(planned_durations) if planned_durations else None,
             "effort_data_present": bool(rpe or rir),
@@ -302,6 +328,21 @@ class ProgressionRecommendationService:
             "slot": recommendation.slot,
             "type": recommendation.recommendation_type,
             "status": recommendation.status,
+            "decision_source": recommendation.decision_source,
+            "auto_approved_at": (
+                timezone.localtime(recommendation.auto_approved_at).isoformat()
+                if recommendation.auto_approved_at
+                else None
+            ),
+            "auto_approval_policy_version": recommendation.auto_approval_policy_version or None,
+            "can_override_automatic_approval": (
+                recommendation.decision_source == TrainingAdjustmentRecommendation.DecisionSource.AUTOMATION
+                and recommendation.status in {
+                    TrainingAdjustmentRecommendation.Status.ACCEPTED,
+                    TrainingAdjustmentRecommendation.Status.EDITED,
+                }
+                and recommendation.applied_to_program_id is None
+            ),
             "confidence": recommendation.confidence,
             "baseline_load_kg": str(recommendation.baseline_load_kg) if recommendation.baseline_load_kg is not None else None,
             "suggested_load_kg": str(recommendation.suggested_load_kg) if recommendation.suggested_load_kg is not None else None,

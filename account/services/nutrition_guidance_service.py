@@ -287,7 +287,10 @@ class NutritionGuidanceService:
         if pattern in {"", NutritionPreferenceProfile.Pattern.NO_PREFERENCE, NutritionPreferenceProfile.Pattern.OTHER}:
             return True
         if pattern == NutritionPreferenceProfile.Pattern.KETOGENIC:
-            return pattern in (item.dietary_patterns or []) and item.net_carbs_g is not None
+            # Compatibility is an explicit, reviewed food-library tag. Keep the
+            # food visible when the source does not report sugar alcohols, but
+            # leave its net-carbohydrate value unknown in the serialized data.
+            return pattern in (item.dietary_patterns or [])
         return pattern in (item.dietary_patterns or [])
 
     @classmethod
@@ -362,12 +365,46 @@ class NutritionGuidanceService:
             )
             .filter(Q(valid_from__isnull=True) | Q(valid_from__lte=today))
             .filter(Q(valid_to__isnull=True) | Q(valid_to__gte=today))
-            .prefetch_related("items")
+            .prefetch_related("items", "supplement_items")
             .order_by("-published_at", "-pk")
             .first()
         )
         if plan is None:
             return None
+        item_rows = []
+        daily_totals = {}
+        for item in plan.items.all():
+            row = {
+                "day_number": item.day_number,
+                "name": item.name_snapshot,
+                "amount": item.amount_text,
+                "meal": item.meal,
+                "meal_time": item.meal_time.strftime("%H:%M") if item.meal_time else None,
+                "calories_kcal": float(item.calories_kcal),
+                "protein_g": float(item.protein_g),
+                "carbs_g": float(item.carbs_g),
+                "fat_g": float(item.fat_g),
+                "fiber_g": float(item.fiber_g) if item.fiber_g is not None else None,
+                "sugar_alcohols_g": float(item.sugar_alcohols_g) if item.sugar_alcohols_g is not None else None,
+                "net_carbs_g": (
+                    float(item.carbs_g - item.fiber_g - item.sugar_alcohols_g)
+                    if item.fiber_g is not None and item.sugar_alcohols_g is not None else None
+                ),
+                "net_carbs_known": item.fiber_g is not None and item.sugar_alcohols_g is not None,
+                "note": item.note,
+            }
+            item_rows.append(row)
+            total = daily_totals.setdefault(item.day_number, {key: 0.0 for key in ("calories_kcal", "protein_g", "carbs_g", "fat_g")})
+            for key in total:
+                total[key] += row[key]
+        day_numbers = sorted(daily_totals)
+        today_day = 1
+        if plan.valid_from:
+            today_day = min(plan.days_count, max(1, (today - plan.valid_from).days + 1))
+        days = [{"day_number": day, "totals": daily_totals[day]} for day in day_numbers]
+        from account.services.supplement_service import SupplementRecommendationService
+
+        supplements = SupplementRecommendationService.serialize_nutrition_items(plan)
         return {
             "id": plan.pk,
             "title": plan.title,
@@ -375,6 +412,9 @@ class NutritionGuidanceService:
             "valid_from": plan.valid_from.isoformat() if plan.valid_from else None,
             "valid_to": plan.valid_to.isoformat() if plan.valid_to else None,
             "published_at": plan.published_at.isoformat() if plan.published_at else None,
+            "days_count": plan.days_count,
+            "today_day_number": today_day,
+            "days": days,
             "ketogenic_protocol": plan.ketogenic_protocol,
             "ketogenic_protocol_label": plan.get_ketogenic_protocol_display(),
             "fasting_protocol": plan.fasting_protocol,
@@ -391,27 +431,8 @@ class NutritionGuidanceService:
                 "net_carbs_g": float(plan.total_net_carbs_g) if plan.total_net_carbs_g is not None else None,
                 "net_carbs_known": plan.total_net_carbs_g is not None,
             },
-            "items": [
-                {
-                    "name": item.name_snapshot,
-                    "amount": item.amount_text,
-                    "meal": item.meal,
-                    "meal_time": item.meal_time.strftime("%H:%M") if item.meal_time else None,
-                    "calories_kcal": float(item.calories_kcal),
-                    "protein_g": float(item.protein_g),
-                    "carbs_g": float(item.carbs_g),
-                    "fat_g": float(item.fat_g),
-                    "fiber_g": float(item.fiber_g) if item.fiber_g is not None else None,
-                    "sugar_alcohols_g": float(item.sugar_alcohols_g) if item.sugar_alcohols_g is not None else None,
-                    "net_carbs_g": (
-                        float(item.carbs_g - item.fiber_g - item.sugar_alcohols_g)
-                        if item.fiber_g is not None and item.sugar_alcohols_g is not None else None
-                    ),
-                    "net_carbs_known": item.fiber_g is not None and item.sugar_alcohols_g is not None,
-                    "note": item.note,
-                }
-                for item in plan.items.all()
-            ],
+            "items": item_rows,
+            "supplements": supplements,
         }
 
     @staticmethod

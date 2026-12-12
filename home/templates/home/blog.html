@@ -44,24 +44,7 @@
 
                         <div class="filter-block">
                             <span class="font-bold text-sm text-foreground">{% trans 'دسته بندی مقالات' %}</span>
-                            <form method="get">
-                                {% for category in categories %}
-                                    <label class="filter-radio">
-                                        <input type="radio" name="category" value="{{ category.title }}" {% if request.GET.category == category.title %}checked{% endif %}>
-                                        <span>{{ category.title }}</span>
-                                    </label>
-                                {% endfor %}
-                                {% if subcategories %}
-                                    <span class="font-bold text-sm text-foreground mt-4 block">{% trans 'زیربخش‌ها' %}</span>
-                                    {% for subcategory in subcategories %}
-                                        <label class="filter-radio">
-                                            <input type="radio" name="subcategory" value="{{ subcategory.title }}" {% if request.GET.subcategory == subcategory.title %}checked{% endif %}>
-                                            <span>{{ subcategory.title }}</span>
-                                        </label>
-                                    {% endfor %}
-                                {% endif %}
-                                <button type="submit" class="cta-primary w-full mt-4">{% trans 'اعمال فیلتر' %}</button>
-                            </form>
+                            {% include 'home/blog_taxonomy_filter.html' %}
                         </div>
                     </aside>
 
@@ -104,24 +87,7 @@
                             </div>
                             <div class="filter-block">
                                 <span class="font-bold text-sm text-foreground">{% trans 'دسته بندی مقالات' %}</span>
-                                <form method="get">
-                                    {% for category in categories %}
-                                        <label class="filter-radio">
-                                            <input type="radio" name="category" value="{{ category.title }}" {% if request.GET.category == category.title %}checked{% endif %}>
-                                            <span>{{ category.title }}</span>
-                                        </label>
-                                    {% endfor %}
-                                    {% if subcategories %}
-                                        <span class="font-bold text-sm text-foreground mt-4 block">{% trans 'زیربخش‌ها' %}</span>
-                                        {% for subcategory in subcategories %}
-                                            <label class="filter-radio">
-                                                <input type="radio" name="subcategory" value="{{ subcategory.title }}" {% if request.GET.subcategory == subcategory.title %}checked{% endif %}>
-                                                <span>{{ subcategory.title }}</span>
-                                            </label>
-                                        {% endfor %}
-                                    {% endif %}
-                                    <button type="submit" class="cta-primary w-full mt-4">{% trans 'اعمال فیلتر' %}</button>
-                                </form>
+                                {% include 'home/blog_taxonomy_filter.html' %}
                             </div>
                         </div>
                     </div>

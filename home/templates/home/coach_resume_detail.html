@@ -1,0 +1,71 @@
+{% extends 'base.html' %}
+{% load i18n static %}
+
+{% block title %}{% blocktrans with name=coach.fullname %}رزومه {{ name }}{% endblocktrans %} | ایگوفیت{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/coach-resumes.css' %}">{% endblock %}
+
+{% block content %}
+<main class="coach-resumes-page coach-resume-detail">
+    <nav class="coach-resume-breadcrumb" aria-label="{% trans 'مسیر صفحه' %}">
+        <a href="{% url 'home:coach_list' %}">{% trans 'رزومه مربیان' %}</a><span aria-hidden="true">/</span><span>{{ coach.fullname }}</span>
+    </nav>
+
+    <header class="coach-resume-profile">
+        <div class="coach-resume-profile__portrait">
+            {% if coach.profile_picture %}<img src="{{ coach.profile_picture.url }}" alt="{{ coach.fullname }}">
+            {% else %}<span aria-hidden="true">{{ coach.fullname|slice:':1' }}</span>{% endif %}
+        </div>
+        <div class="coach-resume-profile__intro">
+            <span class="coach-resumes-eyebrow">{% if is_admin_resume %}{% trans 'رزومه مدیر' %}{% else %}{% trans 'رزومه مربی' %}{% endif %}</span>
+            <h1>{{ coach.fullname }}</h1>
+            {% if resume_profile.specialties %}<p class="coach-resume-profile__specialty">{{ resume_profile.specialties }}</p>{% endif %}
+            {% if coach.biography %}<p class="coach-resume-profile__bio">{{ coach.biography|linebreaksbr }}</p>{% endif %}
+            <div class="coach-resume-profile__facts">
+                {% if resume_profile.experience_years != None %}<span><strong>{{ resume_profile.experience_years }}</strong> {% trans 'سال تجربه' %}</span>{% endif %}
+                <span>{% if is_admin_resume %}{% trans 'مدیر فعال ایگوفیت' %}{% else %}{% trans 'مربی فعال ایگوفیت' %}{% endif %}</span>
+            </div>
+            <div class="coach-resume-profile__socials">
+                {% if resume_profile.website_url %}<a href="{{ resume_profile.website_url }}" target="_blank" rel="noopener noreferrer">{% trans 'وب‌سایت' %}</a>{% endif %}
+                {% if resume_profile.linkedin_url %}<a href="{{ resume_profile.linkedin_url }}" target="_blank" rel="noopener noreferrer">LinkedIn</a>{% endif %}
+                {% if resume_profile.telegram_url %}<a href="{{ resume_profile.telegram_url }}" target="_blank" rel="noopener noreferrer">Telegram</a>{% endif %}
+            </div>
+        </div>
+    </header>
+
+    {% if resume_profile.training_approach %}
+        <section class="coach-resume-panel coach-resume-approach">
+            <span class="coach-resumes-eyebrow">{% trans 'نگاه مربی' %}</span>
+            <h2>{% trans 'رویکرد تمرینی' %}</h2>
+            <p>{{ resume_profile.training_approach|linebreaksbr }}</p>
+        </section>
+    {% endif %}
+
+    <div class="coach-resume-sections">
+        {% for section in entry_sections %}
+            {% if section.entries %}
+                <section class="coach-resume-panel">
+                    <h2>{{ section.title }}</h2>
+                    <div class="coach-resume-timeline">
+                        {% for entry in section.entries %}
+                            <article class="coach-resume-entry">
+                                <span class="coach-resume-entry__marker" aria-hidden="true"></span>
+                                <div class="coach-resume-entry__heading">
+                                    <h3>{{ entry.title }}</h3>
+                                    {% if entry.period_label %}<span>{{ entry.period_label }}</span>{% endif %}
+                                </div>
+                                {% if entry.organization %}<p class="coach-resume-entry__organization">{{ entry.organization }}</p>{% endif %}
+                                {% if entry.description %}<p>{{ entry.description|linebreaksbr }}</p>{% endif %}
+                            </article>
+                        {% endfor %}
+                    </div>
+                </section>
+            {% endif %}
+        {% endfor %}
+    </div>
+
+    {% if not has_resume_content %}
+        <section class="coach-resume-panel coach-resume-empty"><p>{% if is_admin_resume %}{% trans 'این مدیر هنوز جزئیات رزومه خود را تکمیل نکرده است.' %}{% else %}{% trans 'این مربی هنوز جزئیات رزومه خود را تکمیل نکرده است.' %}{% endif %}</p></section>
+    {% endif %}
+    <a class="coach-resume-back" href="{% url 'home:coach_list' %}">← {% trans 'بازگشت به فهرست مربیان' %}</a>
+</main>
+{% endblock %}

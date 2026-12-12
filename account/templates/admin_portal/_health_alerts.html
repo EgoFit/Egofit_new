@@ -7,9 +7,16 @@
         </div>
         <span class="admin-health-alerts__count">{{ health_alerts|length }} {% trans 'اعلان' %}</span>
     </header>
-    <div class="admin-result-list">
+    {% if health_alerts|length > 1 %}
+        <nav class="admin-health-alerts__carousel-controls" data-health-alert-carousel-controls aria-label="{% trans 'پیمایش اعلان‌ها' %}" hidden>
+            <button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-health-alert-previous aria-label="{% trans 'اعلان قبلی' %}">{% trans 'قبلی' %}</button>
+            <span data-health-alert-position aria-live="polite">1 / {{ health_alerts|length }}</span>
+            <button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-health-alert-next aria-label="{% trans 'اعلان بعدی' %}">{% trans 'بعدی' %}</button>
+        </nav>
+    {% endif %}
+    <div class="admin-result-list admin-health-alerts__slides" data-health-alert-carousel>
         {% for alert in health_alerts %}
-            <article class="admin-result-card admin-health-alert {% if alert.reviewed_at %}is-reviewed{% endif %}">
+            <article class="admin-result-card admin-health-alert {% if alert.reviewed_at %}is-reviewed{% endif %}" data-health-alert-slide>
                 <header class="admin-notification-card__header">
                     <div class="admin-notification-user">
                         <span class="admin-notification-user__avatar" aria-hidden="true">♥</span>
@@ -68,6 +75,7 @@
                     {% if not alert.reviewed_at %}
                         <form method="post" action="{% url 'register:health_alert_review' alert.pk %}">
                             {% csrf_token %}
+                            <input type="hidden" name="next" value="{{ request.path }}">
                             <button type="submit" class="admin-primary-btn admin-primary-btn--small">{% trans 'بررسی شد' %}</button>
                         </form>
                     {% endif %}

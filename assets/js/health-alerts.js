@@ -221,6 +221,32 @@
 
     function initAllCards() {
         document.querySelectorAll("[data-health-alert-push]").forEach(initCard);
+        document.querySelectorAll("[data-health-alert-carousel]").forEach(initCarousel);
+    }
+
+    function initCarousel(carousel) {
+        var slides = Array.from(carousel.querySelectorAll("[data-health-alert-slide]"));
+        var controls = carousel.parentElement.querySelector("[data-health-alert-carousel-controls]");
+        if (slides.length < 2 || !controls) return;
+
+        var position = controls.querySelector("[data-health-alert-position]");
+        var current = 0;
+        function showSlide(index) {
+            current = (index + slides.length) % slides.length;
+            slides.forEach(function (slide, slideIndex) {
+                slide.hidden = slideIndex !== current;
+            });
+            if (position) position.textContent = (current + 1) + " / " + slides.length;
+        }
+
+        controls.querySelector("[data-health-alert-previous]").addEventListener("click", function () {
+            showSlide(current - 1);
+        });
+        controls.querySelector("[data-health-alert-next]").addEventListener("click", function () {
+            showSlide(current + 1);
+        });
+        showSlide(0);
+        controls.hidden = false;
     }
 
     if (document.readyState === "loading") {

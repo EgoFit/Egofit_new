@@ -6,7 +6,16 @@ from django.core.exceptions import ValidationError
 from django.core.validators import MinLengthValidator, RegexValidator
 from django.utils.translation import gettext_lazy as _
 
-from account.models import AthleteTrainingProfile, CoachApplication, ExerciseEquipmentType, ExerciseSuggestion, MeasurementMethod, User
+from account.models import (
+    AthleteTrainingProfile,
+    CoachApplication,
+    CoachResumeEntry,
+    CoachResumeProfile,
+    ExerciseEquipmentType,
+    ExerciseSuggestion,
+    MeasurementMethod,
+    User,
+)
 from account.services.exercise_goal_service import ExerciseGoalService
 from account.utils import normalize_digits, normalize_phone_number
 from account.validators import (
@@ -841,6 +850,60 @@ class CoachProfileForm(forms.ModelForm):
         if not uploaded or not hasattr(uploaded, "content_type"):
             return uploaded
         return validate_image_upload(uploaded)
+
+
+class CoachResumeProfileForm(forms.ModelForm):
+    class Meta:
+        model = CoachResumeProfile
+        fields = (
+            "specialties",
+            "experience_years",
+            "training_approach",
+            "website_url",
+            "linkedin_url",
+            "telegram_url",
+        )
+        widgets = {
+            "specialties": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": "مثلاً تمرین قدرتی، کاهش وزن"}),
+            "experience_years": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0", "max": "80"}),
+            "training_approach": forms.Textarea(attrs={"class": INPUT_CLASS + " h-auto min-h-[132px] py-4", "rows": 5}),
+            "website_url": forms.URLInput(attrs={"class": INPUT_CLASS, "dir": "ltr", "placeholder": "https://example.com"}),
+            "linkedin_url": forms.URLInput(attrs={"class": INPUT_CLASS, "dir": "ltr", "placeholder": "https://linkedin.com/in/..."}),
+            "telegram_url": forms.URLInput(attrs={"class": INPUT_CLASS, "dir": "ltr", "placeholder": "https://t.me/..."}),
+        }
+
+    def clean(self):
+        cleaned_data = super().clean()
+        for field in ("website_url", "linkedin_url", "telegram_url"):
+            value = cleaned_data.get(field)
+            if value and not value.lower().startswith(("https://", "http://")):
+                self.add_error(field, _("لینک باید با http:// یا https:// شروع شود."))
+        return cleaned_data
+
+
+class CoachResumeEntryForm(forms.ModelForm):
+    class Meta:
+        model = CoachResumeEntry
+        fields = ("kind", "title", "organization", "period_label", "description", "sort_order")
+        widgets = {
+            "kind": forms.Select(attrs={"class": INPUT_CLASS}),
+            "title": forms.TextInput(attrs={"class": INPUT_CLASS}),
+            "organization": forms.TextInput(attrs={"class": INPUT_CLASS}),
+            "period_label": forms.TextInput(attrs={"class": INPUT_CLASS, "placeholder": "مثلاً ۱۴۰۰ تا ۱۴۰۳"}),
+            "description": forms.Textarea(attrs={"class": INPUT_CLASS + " h-auto min-h-[88px] py-3", "rows": 3}),
+            "sort_order": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0"}),
+        }
+
+
+CoachResumeEntryFormSet = forms.inlineformset_factory(
+    CoachResumeProfile,
+    CoachResumeEntry,
+    form=CoachResumeEntryForm,
+    extra=3,
+    can_delete=True,
+    max_num=25,
+    validate_max=True,
+)
 
 
 class ExerciseSuggestionForm(forms.ModelForm):

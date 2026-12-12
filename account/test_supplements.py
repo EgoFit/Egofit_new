@@ -8,7 +8,9 @@ from django.test import TestCase
 from django.urls import reverse
 
 from account.models import (
+    NutritionPlanSupplement,
     NutritionPreferenceProfile,
+    NutritionRecommendationPlan,
     SomatotypeAssessment,
     SupplementCatalogItem,
     SupplementRecommendationRule,
@@ -20,6 +22,7 @@ from account.models import (
 from account.admin_forms import SupplementCatalogItemForm
 from account.services.gym_program_service import GymProgramService
 from account.services.nutrition_guidance_service import NutritionGuidanceService
+from account.services.nutrition_plan_service import NutritionPlanService
 from account.services.somatotype_service import FORMULA_VERSION, program_somatotype_metadata
 from account.services.supplement_service import SupplementRecommendationService
 
@@ -34,6 +37,8 @@ SAFETY_TEXT = {
 
 class SupplementServiceTests(TestCase):
     def setUp(self):
+        SupplementRecommendationRule.objects.all().delete()
+        SupplementCatalogItem.objects.all().delete()
         self.athlete = User.objects.create_user(
             fullname="athlete-89",
             phone="09121110089",
@@ -416,6 +421,14 @@ class SupplementLibraryViewTests(TestCase):
         self.assertContains(response, "مکمل تست فیلتر 9QZ")
         self.assertEqual([item.pk for item in response.context["items"]], [self.active.pk])
 
+    def test_library_removes_informed_sport_panel_and_product_filter(self):
+        response = self.client.get(reverse("register:admin_supplement_list"))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Informed Sport")
+        self.assertNotContains(response, "product_status")
+        self.assertNotContains(response, "admin_supplement_registry_sync")
+        self.assertNotContains(response, "محصول‌های برند مرتبط")
+
     def test_supplement_form_groups_evidence_and_safety_fields(self):
         response = self.client.get(reverse("register:admin_supplement_add"))
         self.assertEqual(response.status_code, 200)
@@ -545,3 +558,206 @@ class SupplementLibraryViewTests(TestCase):
         self.assertContains(response, "2.0")
         self.assertContains(response, "2025/04/18")
         self.assertContains(response, "بدون شیر و لبنیات")
+
+
+class ManualSupplementSelectionTests(TestCase):
+    def setUp(self):
+        self.athlete = User.objects.create_user(
+            fullname="manual-athlete",
+            phone="09121110201",
+            password="StrongPass123",
+            age=25,
+            weight_kg=Decimal("75.0"),
+        )
+        self.admin = User.objects.create_user(
+            fullname="manual-admin",
+            phone="09121110202",
+            password="StrongPass123",
+            is_admin=True,
+            is_superuser=True,
+        )
+        NutritionPreferenceProfile.objects.create(
+            user=self.athlete,
+            goal=NutritionPreferenceProfile.Goal.PERFORMANCE,
+            dietary_pattern=NutritionPreferenceProfile.Pattern.OMNIVORE,
+        )
+        self.reviewed = SupplementCatalogItem.objects.create(
+            name="مکمل بازبینی‌شده",
+            active_ingredient="creatine",
+            ais_group=SupplementCatalogItem.AISGroup.A,
+            is_active=True,
+            is_reviewed=True,
+            **SAFETY_TEXT,
+        )
+        self.unreviewed = SupplementCatalogItem.objects.create(
+            name="مکمل بازبینی‌نشده",
+            active_ingredient="unknown",
+            ais_group=SupplementCatalogItem.AISGroup.A,
+            is_active=True,
+            is_reviewed=False,
+        )
+        self.group_d = SupplementCatalogItem.objects.create(
+            name="مکمل گروه D",
+            active_ingredient="banned",
+            ais_group=SupplementCatalogItem.AISGroup.D,
+            is_active=True,
+            is_reviewed=True,
+            **SAFETY_TEXT,
+        )
+        self.inactive = SupplementCatalogItem.objects.create(
+            name="مکمل غیرفعال",
+            active_ingredient="inactive",
+            ais_group=SupplementCatalogItem.AISGroup.A,
+            is_active=False,
+        )
+
+    def test_manual_catalog_includes_active_and_excludes_group_d(self):
+        catalog = SupplementRecommendationService.manual_catalog_for_athlete(self.athlete)
+        ids = {item["supplement_id"] for item in catalog}
+        self.assertIn(self.reviewed.pk, ids)
+        self.assertIn(self.unreviewed.pk, ids)
+        self.assertNotIn(self.group_d.pk, ids)
+        self.assertNotIn(self.inactive.pk, ids)
+        unreviewed = next(item for item in catalog if item["supplement_id"] == self.unreviewed.pk)
+        self.assertTrue(unreviewed["review_required"])
+        self.assertIsNone(unreviewed["rule_id"])
+        self.assertTrue(unreviewed["dose_unit_options"])
+
+    def test_ruleless_manual_payload_requires_review_note(self):
+        base = {
+            "supplement_id": self.unreviewed.pk,
+            "dose": "1",
+            "dose_unit": "serving",
+            "frequency": "روزانه",
+            "confirmed": True,
+            "source": WorkoutProgramSupplement.Source.MANUAL,
+        }
+        with self.assertRaises(ValidationError):
+            SupplementRecommendationService.normalize_program_payload(
+                [base], athlete=self.athlete, actor=self.admin
+            )
+        normalized = SupplementRecommendationService.normalize_program_payload(
+            [{**base, "review_note": "بازبینی دستی توسط مربی انجام شد."}],
+            athlete=self.athlete,
+            actor=self.admin,
+        )
+        self.assertIsNone(normalized[0]["rule"])
+        self.assertEqual(normalized[0]["dose"], Decimal("1"))
+        self.assertTrue(normalized[0]["rule_snapshot"].startswith("manual"))
+
+    def test_ruleless_payload_rejects_group_d(self):
+        with self.assertRaises(ValidationError):
+            SupplementRecommendationService.normalize_program_payload(
+                [{
+                    "supplement_id": self.group_d.pk,
+                    "dose": "1",
+                    "dose_unit": "serving",
+                    "frequency": "روزانه",
+                    "confirmed": True,
+                    "review_note": "بررسی شد.",
+                }],
+                athlete=self.athlete,
+                actor=self.admin,
+            )
+
+    def test_ruleless_payload_rejects_inactive_supplement(self):
+        with self.assertRaises(ValidationError):
+            SupplementRecommendationService.normalize_program_payload(
+                [{
+                    "supplement_id": self.inactive.pk,
+                    "dose": "1",
+                    "dose_unit": "serving",
+                    "frequency": "روزانه",
+                    "confirmed": True,
+                    "review_note": "بررسی شد.",
+                }],
+                athlete=self.athlete,
+                actor=self.admin,
+            )
+
+
+class NutritionPlanSupplementTests(TestCase):
+    def setUp(self):
+        self.athlete = User.objects.create_user(
+            fullname="nutrition-supplement-athlete",
+            phone="09121110301",
+            password="StrongPass123",
+            age=25,
+            weight_kg=Decimal("75.0"),
+        )
+        self.admin = User.objects.create_user(
+            fullname="nutrition-supplement-admin",
+            phone="09121110302",
+            password="StrongPass123",
+            is_admin=True,
+            is_superuser=True,
+        )
+        NutritionPreferenceProfile.objects.create(
+            user=self.athlete,
+            goal=NutritionPreferenceProfile.Goal.PERFORMANCE,
+            dietary_pattern=NutritionPreferenceProfile.Pattern.OMNIVORE,
+        )
+        self.item = SupplementCatalogItem.objects.create(
+            name="کراتین تغذیه",
+            active_ingredient="creatine monohydrate",
+            ais_group=SupplementCatalogItem.AISGroup.A,
+            is_active=True,
+            is_reviewed=True,
+            **SAFETY_TEXT,
+        )
+
+    def _save(self):
+        return NutritionPlanService.save_plan(
+            user=self.athlete,
+            actor=self.admin,
+            data={
+                "title": "برنامه تغذیه مکمل",
+                "items": [{
+                    "name": "سینه مرغ",
+                    "meal": "lunch",
+                    "calories_kcal": 250,
+                    "protein_g": 46,
+                    "carbs_g": 0,
+                    "fat_g": 5,
+                }],
+                "supplements": [{
+                    "supplement_id": self.item.pk,
+                    "dose": "5",
+                    "dose_unit": "g",
+                    "frequency": "روزانه",
+                    "timing": "بعد از تمرین",
+                    "confirmed": True,
+                    "source": WorkoutProgramSupplement.Source.MANUAL,
+                }],
+                "days_count": 1,
+            },
+        )
+
+    def test_plan_saves_supplements_without_changing_food_macros(self):
+        plan = self._save()
+        self.assertEqual(plan.supplement_items.count(), 1)
+        saved = plan.supplement_items.get()
+        self.assertEqual(saved.name_snapshot, self.item.name)
+        self.assertEqual(saved.dose, Decimal("5.000"))
+        self.assertEqual(plan.total_calories_kcal, Decimal("250.0"))
+        self.assertEqual(plan.total_protein_g, Decimal("46.0"))
+
+    def test_published_plan_exposes_supplements_in_guidance(self):
+        plan = self._save()
+        NutritionPlanService.publish(plan=plan, actor=self.admin)
+        guidance = NutritionGuidanceService.build(self.athlete)
+        self.assertIsNotNone(guidance["manual_plan"])
+        supplements = guidance["manual_plan"]["supplements"]
+        self.assertEqual(len(supplements), 1)
+        self.assertEqual(supplements[0]["name"], self.item.name)
+        self.assertEqual(supplements[0]["dose"], "5.000")
+        self.assertEqual(supplements[0]["dose_unit_label"], "گرم")
+
+    def test_profile_analysis_page_lists_published_plan_supplements(self):
+        plan = self._save()
+        NutritionPlanService.publish(plan=plan, actor=self.admin)
+        self.client.force_login(self.athlete)
+        response = self.client.get(reverse("register:profile_analysis"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.item.name)
+        self.assertContains(response, "مکمل‌های تجویز‌شده در این برنامه")

@@ -495,7 +495,7 @@
         </article>
         {% endif %}
         {% if nutrition_guidance.manual_plan %}
-        <article class="manual-plan-card" aria-labelledby="manual-plan-title">
+        <article class="manual-plan-card" aria-labelledby="manual-plan-title" data-guidance-plan>
             <header class="manual-plan-card__head">
                 <span class="manual-plan-card__badge">{% trans 'برنامه اختصاصی مربی' %}</span>
                 <h4 id="manual-plan-title">{{ nutrition_guidance.manual_plan.title }}</h4>
@@ -506,10 +506,12 @@
             {% if nutrition_guidance.is_ketogenic %}<p class="manual-plan-card__note">{% trans 'پروتکل این برنامه' %}: {{ nutrition_guidance.manual_plan.ketogenic_protocol_label|default:'ثبت‌نشده' }}</p>{% endif %}
             {% if nutrition_guidance.manual_plan.fasting_protocol %}<p class="manual-plan-card__note">{% trans 'پروتکل فستینگ' %}: {{ nutrition_guidance.manual_plan.fasting_protocol_label }} · <span dir="ltr">{{ nutrition_guidance.manual_plan.eating_window_start }}–{{ nutrition_guidance.manual_plan.eating_window_end }}</span>{% if nutrition_guidance.manual_plan.workout_time %} · {% trans 'زمان تمرین' %}: <span dir="ltr">{{ nutrition_guidance.manual_plan.workout_time }}</span>{% endif %}</p>{% endif %}
             {% if nutrition_guidance.manual_plan.athlete_note %}<p class="manual-plan-card__note">{{ nutrition_guidance.manual_plan.athlete_note|linebreaksbr }}</p>{% endif %}
+            {% if nutrition_guidance.manual_plan.days_count > 1 %}<nav class="nutrition-day-tabs" aria-label="{% trans 'روزهای برنامه غذایی' %}" data-guidance-day-tabs>{% for day in nutrition_guidance.manual_plan.days %}<button type="button" data-guidance-day-tab="{{ day.day_number }}" class="{% if day.day_number == nutrition_guidance.manual_plan.today_day_number %}is-active{% endif %}">{% trans 'روز' %} {{ day.day_number }}</button>{% endfor %}</nav>{% endif %}
             <div class="analysis-table-card">
                 <table class="analysis-table analysis-food-table">
                     <thead>
                         <tr>
+                            <th>{% trans 'روز' %}</th>
                             <th>{% trans 'غذا' %}</th>
                             <th>{% trans 'مقدار' %}</th>
                             <th>{% trans 'وعده' %}</th>
@@ -521,7 +523,8 @@
                     </thead>
                     <tbody>
                         {% for item in nutrition_guidance.manual_plan.items %}
-                        <tr>
+                        <tr data-guidance-day="{{ item.day_number }}">
+                            <td>{{ item.day_number }}</td>
                             <td><strong>{{ item.name }}</strong>{% if item.note %}<small>{{ item.note }}</small>{% endif %}</td>
                             <td>{{ item.amount|default:'—' }}</td>
                             <td>{{ item.meal }}</td>
@@ -534,7 +537,7 @@
                     </tbody>
                     <tfoot>
                         <tr>
-                            <th colspan="{% if nutrition_guidance.manual_plan.fasting_protocol %}4{% else %}3{% endif %}">{% trans 'جمع برنامه' %}</th>
+                            <th colspan="{% if nutrition_guidance.manual_plan.fasting_protocol %}5{% else %}4{% endif %}">{% trans 'میانگین روزانهٔ برنامه' %}</th>
                             <th>{{ nutrition_guidance.manual_plan.totals.protein_g }} {% trans 'گرم' %}</th>
                             <th>{{ nutrition_guidance.manual_plan.totals.calories_kcal }}</th>
                             {% if nutrition_guidance.pattern == 'ketogenic' %}<th>{{ nutrition_guidance.manual_plan.totals.net_carbs_g|default_if_none:'نامعلوم' }}{% if nutrition_guidance.manual_plan.totals.net_carbs_known %} {% trans 'گرم' %}{% endif %}</th>{% endif %}
@@ -548,6 +551,38 @@
                 {% if nutrition_guidance.is_ketogenic %}<span>{% trans 'کربوهیدرات خالص روزانهٔ برنامه' %}: <strong>{{ nutrition_guidance.manual_plan.totals.net_carbs_g|default_if_none:'نامعلوم' }}</strong>{% if nutrition_guidance.manual_plan.totals.net_carbs_known %} {% trans 'گرم' %}{% endif %}</span>{% endif %}
             </div>
         </article>
+        {% if nutrition_guidance.manual_plan.supplements %}
+        <article class="manual-plan-card manual-plan-card--supplements" aria-labelledby="manual-plan-supplements-title">
+            <header class="manual-plan-card__head">
+                <span class="manual-plan-card__badge">{% trans 'مکمل‌های برنامه' %}</span>
+                <h4 id="manual-plan-supplements-title">{% trans 'مکمل‌های تجویز‌شده در این برنامه' %}</h4>
+            </header>
+            <div class="analysis-table-card">
+                <table class="analysis-table">
+                    <thead>
+                        <tr>
+                            <th>{% trans 'مکمل' %}</th>
+                            <th>{% trans 'مقدار' %}</th>
+                            <th>{% trans 'دفعات' %}</th>
+                            <th>{% trans 'زمان' %}</th>
+                            <th>{% trans 'گروه AIS' %}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for supplement in nutrition_guidance.manual_plan.supplements %}
+                        <tr>
+                            <td><strong>{{ supplement.name }}</strong>{% if supplement.active_ingredient %}<small>{{ supplement.active_ingredient }}</small>{% endif %}</td>
+                            <td>{{ supplement.dose }} {{ supplement.dose_unit_label }}</td>
+                            <td>{{ supplement.frequency|default:'—' }}</td>
+                            <td>{{ supplement.timing|default:'—' }}</td>
+                            <td>{{ supplement.ais_group_label|default:'—' }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </article>
+        {% endif %}
         {% endif %}
         <div class="analysis-food-guidance__summary">
             <span>{% trans 'هدف' %}: <strong>{{ nutrition_guidance.goal_label }}</strong></span>
@@ -651,6 +686,7 @@
 
 {% block extra_js %}
     {{ block.super }}
+    <script src="{% static 'js/nutrition-guidance-days.js' %}"></script>
     {% if analysis_has_chart_data or analysis_metric_series or analysis_smart_goal.has_chart_data or performance_has_data or somatotype_chart_data %}
         <script src="{% static 'js/vendor/chart.umd.min.js' %}"></script>
         <script src="{% static 'js/account-analysis.js' %}"></script>

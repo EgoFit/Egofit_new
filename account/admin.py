@@ -8,9 +8,9 @@ from django.core.exceptions import ValidationError
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, Sum
-from django.http import HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.utils.html import format_html
-from django.urls import path
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from datetime import timedelta
@@ -30,6 +30,8 @@ from account.models import (
     ClientDocumentPayment,
     ClientMedia,
     CoachApplication,
+    CoachResumeEntry,
+    CoachResumeProfile,
     CoachRequest,
     CorrectiveExercise,
     AgeTrainingRule,
@@ -1051,11 +1053,64 @@ admin.site.register(ExerciseEquipmentType, _LookupModelAdmin)
 
 @admin.register(CoachApplication)
 class CoachApplicationAdmin(admin.ModelAdmin):
-    list_display = ("full_name", "phone", "status", "created_at", "reviewed_by")
+    list_display = ("full_name", "phone", "status", "resume_download_link", "created_at", "reviewed_by")
     list_filter = ("status",)
     search_fields = ("full_name", "phone", "user__fullname")
-    readonly_fields = ("created_at", "updated_at", "reviewed_at")
+    fields = (
+        "user", "full_name", "phone", "biography", "status", "rejection_reason",
+        "reviewed_by", "reviewed_at", "created_at", "updated_at", "resume_download_link",
+    )
+    readonly_fields = ("created_at", "updated_at", "reviewed_at", "resume_download_link")
     ordering = ("-created_at",)
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                "<path:object_id>/resume-download/",
+                self.admin_site.admin_view(self.download_resume),
+                name="account_coachapplication_resume_download",
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    @admin.display(description=_("فایل رزومه"))
+    def resume_download_link(self, obj):
+        if not obj or not obj.resume:
+            return "—"
+        url = reverse("admin:account_coachapplication_resume_download", args=(obj.pk,))
+        return format_html('<a href="{}">{}</a>', url, _("دانلود امن فایل"))
+
+    def download_resume(self, request, object_id):
+        application = self.get_object(request, object_id)
+        if application is None or not application.resume:
+            raise Http404("Resume not found")
+        try:
+            resume_file = application.resume.open("rb")
+        except (OSError, ValueError):
+            raise Http404("Resume not found")
+        response = FileResponse(
+            resume_file,
+            as_attachment=True,
+            filename=f"coach-resume-{application.pk}.pdf",
+            content_type="application/pdf",
+        )
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
+class CoachResumeEntryInline(admin.TabularInline):
+    model = CoachResumeEntry
+    extra = 0
+    ordering = ("sort_order", "pk")
+
+
+@admin.register(CoachResumeProfile)
+class CoachResumeProfileAdmin(admin.ModelAdmin):
+    list_display = ("user", "specialties", "experience_years", "updated_at")
+    search_fields = ("user__fullname", "specialties", "training_approach")
+    readonly_fields = ("updated_at",)
+    inlines = (CoachResumeEntryInline,)
 
 
 @admin.register(ExerciseSuggestion)

@@ -1,0 +1,36 @@
+{% extends 'coach_portal/_shell.html' %}
+{% load i18n %}
+{% load static %}
+
+{% block title %}{% trans 'برنامه‌ریزی غذایی خودکار' %} | ایگوفیت{% endblock %}
+{% block coach_content %}
+<section class="nutrition-planner-search" style="--planner-accent:#0f766e">
+    <link rel="stylesheet" href="{% static 'css/nutrition-planner.css' %}">
+    <header class="nutrition-planner-search__hero">
+        <span>{% trans 'فضای کاری تغذیه' %}</span>
+        <h1>{% trans 'برنامه‌ریزی غذایی خودکار' %}</h1>
+        <p>{% trans 'شاگرد را پیدا کنید تا هدف‌ها، ترجیحات و برنامهٔ قابل‌ویرایش او را مدیریت کنید.' %}</p>
+    </header>
+    <form method="get" class="nutrition-planner-search__form" role="search" data-athlete-search-form data-search-endpoint="{{ planner_search_endpoint }}" data-empty-label="{% trans 'شاگردی با این مشخصات پیدا نشد.' %}">
+        <label for="nutrition-athlete-query">{% trans 'جستجوی شاگرد با نام، شماره یا ایمیل' %}</label>
+        <div><input id="nutrition-athlete-query" type="search" name="q" value="{{ query }}" autocomplete="off" data-athlete-search placeholder="{% trans 'نام یا ایمیل شاگرد' %}"><button type="submit">{% trans 'جستجو' %}</button></div>
+    </form>
+        <div class="nutrition-planner-search__results" data-athlete-search-results {% if not query %}hidden{% endif %}>
+            {% if query %}
+            {% for athlete in search_results %}
+                <a href="{% url planner_user_url_name athlete.pk %}" class="nutrition-athlete-result">
+                    <span class="nutrition-athlete-result__avatar">{{ athlete.fullname|slice:':1' }}</span>
+                    <span><strong>{{ athlete.fullname }}</strong><small>{{ athlete.email|default:athlete.phone }}</small></span>
+                    <span aria-hidden="true">←</span>
+                </a>
+            {% empty %}
+                <p class="nutrition-planner-search__empty">{% trans 'شاگردی با این مشخصات پیدا نشد.' %}</p>
+            {% endfor %}
+            {% endif %}
+        </div>
+    {% if not query %}
+        <p class="nutrition-planner-search__hint">{% trans 'در این فهرست فقط شاگردان فعال شما نمایش داده می‌شوند.' %}</p>
+    {% endif %}
+</section>
+<script src="{% static 'js/nutrition-planner.js' %}"></script>
+{% endblock %}

@@ -108,15 +108,25 @@ class TrainingRecommendationReviewService:
         )
         if recommendation is None:
             raise TrainingAdjustmentRecommendation.DoesNotExist
-        if recommendation.status != TrainingAdjustmentRecommendation.Status.PENDING:
-            raise ValidationError({"status": _("این پیشنهاد قبلاً از صف بازبینی خارج شده است.")})
-
-        pending_group = list(
-            cls.pending_group_records(staff_user, recommendation, coach_scope=coach_scope)
-            .select_for_update()
+        is_automatic_override = (
+            recommendation.decision_source == TrainingAdjustmentRecommendation.DecisionSource.AUTOMATION
+            and recommendation.status in cls.APPROVED_STATUSES
+            and recommendation.applied_to_program_id is None
         )
-        if not pending_group or pending_group[0].pk != recommendation.pk:
-            raise ValidationError({"status": _("پیشنهاد جدیدتری برای این حرکت وجود دارد؛ صف را تازه‌سازی کنید.")})
+        if recommendation.status != TrainingAdjustmentRecommendation.Status.PENDING and not is_automatic_override:
+            raise ValidationError({"status": _("این پیشنهاد قبلاً از صف بازبینی خارج شده است.")})
+        if is_automatic_override and status == TrainingAdjustmentRecommendation.Status.ACCEPTED:
+            raise ValidationError({"status": _("برای تغییر تأیید خودکار، بار را اصلاح یا پیشنهاد را رد کنید.")})
+
+        if is_automatic_override:
+            pending_group = [recommendation]
+        else:
+            pending_group = list(
+                cls.pending_group_records(staff_user, recommendation, coach_scope=coach_scope)
+                .select_for_update()
+            )
+            if not pending_group or pending_group[0].pk != recommendation.pk:
+                raise ValidationError({"status": _("پیشنهاد جدیدتری برای این حرکت وجود دارد؛ صف را تازه‌سازی کنید.")})
 
         is_deload = recommendation.recommendation_type == TrainingAdjustmentRecommendation.RecommendationType.DELOAD
         is_rep_progression = (
@@ -145,6 +155,11 @@ class TrainingRecommendationReviewService:
         recommendation.reviewed_by = staff_user
         recommendation.reviewed_at = reviewed_at
         recommendation.coach_note = coach_note
+        recommendation.decision_source = (
+            TrainingAdjustmentRecommendation.DecisionSource.STAFF_OVERRIDE
+            if is_automatic_override
+            else TrainingAdjustmentRecommendation.DecisionSource.STAFF
+        )
         recommendation.save(
             update_fields=[
                 "status",
@@ -152,6 +167,7 @@ class TrainingRecommendationReviewService:
                 "reviewed_by",
                 "reviewed_at",
                 "coach_note",
+                "decision_source",
             ]
         )
 
@@ -162,8 +178,82 @@ class TrainingRecommendationReviewService:
                 superseded_by=recommendation,
                 reviewed_by=staff_user,
                 reviewed_at=reviewed_at,
+                decision_source=TrainingAdjustmentRecommendation.DecisionSource.STAFF,
             )
         return recommendation, len(older_ids)
+
+    @classmethod
+    @transaction.atomic
+    def auto_approve(cls, *, recommendation_id):
+        from account.services.training_recommendation_automation_service import (
+            TrainingRecommendationAutomationService,
+        )
+
+        recommendation = (
+            TrainingAdjustmentRecommendation.objects.select_for_update()
+            .select_related(
+                "user",
+                "exercise",
+                "exercise__equipment_type",
+                "exercise__pressure_type",
+                "source_session",
+            )
+            .filter(pk=recommendation_id)
+            .first()
+        )
+        if recommendation is None or not TrainingRecommendationAutomationService.is_eligible(recommendation):
+            return False
+
+        pending_group = list(
+            TrainingAdjustmentRecommendation.objects.select_for_update()
+            .filter(
+                status=TrainingAdjustmentRecommendation.Status.PENDING,
+                user_id=recommendation.user_id,
+                exercise_id=recommendation.exercise_id,
+                slot=recommendation.slot,
+                recommendation_type=recommendation.recommendation_type,
+            )
+            .order_by("-created_at", "-pk")
+        )
+        if not pending_group or pending_group[0].pk != recommendation.pk:
+            return False
+
+        now = timezone.now()
+        recommendation.status = TrainingAdjustmentRecommendation.Status.ACCEPTED
+        recommendation.reviewed_load_kg = recommendation.suggested_load_kg
+        recommendation.reviewed_by = None
+        recommendation.reviewed_at = now
+        recommendation.auto_approved_at = now
+        recommendation.auto_approval_policy_version = TrainingRecommendationAutomationService.POLICY_VERSION
+        recommendation.decision_source = TrainingAdjustmentRecommendation.DecisionSource.AUTOMATION
+        recommendation.coach_note = _(
+            "این افزایش بار به‌صورت خودکار با قواعد محافظه‌کارانهٔ %(policy)s تأیید شد؛ "
+            "پیش از مصرف در برنامهٔ بعدی امکان اصلاح یا رد آن وجود دارد."
+        ) % {"policy": TrainingRecommendationAutomationService.POLICY_VERSION}
+        recommendation.save(
+            update_fields=[
+                "status",
+                "reviewed_load_kg",
+                "reviewed_by",
+                "reviewed_at",
+                "auto_approved_at",
+                "auto_approval_policy_version",
+                "decision_source",
+                "coach_note",
+            ]
+        )
+
+        older_ids = [item.pk for item in pending_group[1:]]
+        if older_ids:
+            TrainingAdjustmentRecommendation.objects.filter(pk__in=older_ids).update(
+                status=TrainingAdjustmentRecommendation.Status.SUPERSEDED,
+                superseded_by=recommendation,
+                reviewed_by=None,
+                reviewed_at=now,
+                decision_source=TrainingAdjustmentRecommendation.DecisionSource.AUTOMATION,
+                auto_approval_policy_version=TrainingRecommendationAutomationService.POLICY_VERSION,
+            )
+        return True
 
     @classmethod
     @transaction.atomic

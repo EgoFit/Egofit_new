@@ -1,0 +1,16 @@
+{% extends "coach_portal/_shell.html" %}
+{% load i18n static %}
+
+{% block title %}{% blocktrans with name=target_user.fullname %}برنامه تغذیه {{ name }} | ایگوفیت{% endblocktrans %}{% endblock %}
+{% block body_class %}{{ block.super }} nutrition-planner-page{% endblock %}
+
+{% block coach_content %}
+    {% url "register:coach_athlete_hub" target_user.id as planner_return_url %}
+    {% include "admin_portal/includes/nutrition_planner_body.html" with planner_accent="#0f766e" planner_variant="coach" %}
+{% endblock %}
+
+{% block coach_page_js %}
+    {{ block.super }}
+    <script src="{% static "js/nutrition-plan-editor.js" %}"></script>
+    <script src="{% static "js/nutrition-planner.js" %}"></script>
+{% endblock %}

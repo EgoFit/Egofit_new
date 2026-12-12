@@ -611,3 +611,65 @@
     .mood-heart-rate-field__icon svg[fill="currentColor"] { animation: none; }
     .mood-scale__btn, .account-app .mood-screen .mood-score-field { transition: none; }
 }
+
+/* ---- mood-based supplement suggestions ---------------------------------- */
+.account-app .mood-screen .mood-supplement-card {
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+    padding: clamp(18px, 3vw, 26px);
+    border: 1px solid hsl(var(--primary) / .18);
+    border-radius: 22px;
+    background: linear-gradient(130deg, hsl(var(--primary) / .08), hsl(var(--background)));
+}
+
+.mood-supplement-card__intro { display: flex; gap: 14px; align-items: flex-start; }
+.mood-supplement-card__intro > span {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 42px;
+    height: 42px;
+    border-radius: 14px;
+    color: hsl(var(--primary));
+    background: hsl(var(--primary) / .12);
+}
+.mood-supplement-card h3, .mood-supplement-card p { margin: 0; }
+.mood-supplement-card__intro p {
+    margin-top: 5px;
+    color: hsl(var(--muted));
+    line-height: 1.9;
+    font-size: .9rem;
+}
+.mood-supplement-card__list { display: grid; gap: 10px; }
+.mood-supplement-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 16px;
+    background: hsl(var(--background) / .78);
+}
+.mood-supplement-item__copy { display: grid; gap: 6px; min-width: 0; }
+.mood-supplement-item__copy strong { font-weight: 800; }
+.mood-supplement-item__copy p { color: hsl(var(--muted)); font-size: .86rem; line-height: 1.8; overflow-wrap: anywhere; }
+.mood-supplement-item__copy small { display: block; color: hsl(var(--muted)); line-height: 1.8; font-size: .8rem; }
+.mood-supplement-item__review { color: hsl(30 90% 40%) !important; font-weight: 700; }
+.mood-supplement-item__tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.mood-supplement-item__tags span {
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: .74rem;
+    font-weight: 700;
+    color: hsl(var(--primary));
+    background: hsl(var(--primary) / .12);
+}
+
+.dark .mood-supplement-card { border-color: hsl(0 0% 100% / .1); background-color: hsl(240 10% 7%); }
+.dark .mood-supplement-item { background: hsl(0 0% 100% / .04); border-color: hsl(0 0% 100% / .1); }
+
+@media (max-width: 600px) {
+    .mood-supplement-card__intro { flex-direction: column; }
+    .mood-supplement-item { flex-direction: column; }
+}

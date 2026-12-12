@@ -1,0 +1,56 @@
+{% extends 'base.html' %}
+{% load i18n static %}
+
+{% block title %}{% trans 'رزومه مربیان' %} | ایگوفیت{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/coach-resumes.css' %}">{% endblock %}
+
+{% block content %}
+<main class="coach-resumes-page">
+    <section class="coach-resumes-hero">
+        <span class="coach-resumes-eyebrow">{% trans 'تیم ایگوفیت' %}</span>
+        <h1>{% trans 'رزومه مربیان' %}</h1>
+        <p>{% trans 'با مربیان و مدیران ایگوفیت آشنا شوید و تخصص و تجربه هرکدام را ببینید.' %}</p>
+    </section>
+
+    <section class="coach-resumes-grid" aria-label="{% trans 'فهرست مربیان' %}">
+        {% for coach in coaches %}
+            <article class="coach-resume-card">
+                <a class="coach-resume-card__portrait" href="{% url 'home:coach_resume' coach.pk %}" aria-label="{% trans 'مشاهده رزومه' %} {{ coach.fullname }}">
+                    {% if coach.profile_picture %}
+                        <img src="{{ coach.profile_picture.url }}" alt="{{ coach.fullname }}" loading="lazy">
+                    {% else %}
+                        <span class="coach-resume-card__initial" aria-hidden="true">{{ coach.fullname|slice:':1' }}</span>
+                    {% endif %}
+                    <span class="coach-resume-card__portrait-glow" aria-hidden="true"></span>
+                </a>
+                <div class="coach-resume-card__content">
+                    <span class="coach-resume-card__label">{% if coach.is_admin %}{% trans 'مدیر ایگوفیت' %}{% else %}{% trans 'مربی ایگوفیت' %}{% endif %}</span>
+                    <h2><a href="{% url 'home:coach_resume' coach.pk %}">{{ coach.fullname }}</a></h2>
+                    <p class="coach-resume-card__specialty">
+                        {% if coach.public_resume.specialties %}{{ coach.public_resume.specialties }}{% else %}{% trans 'تخصص در حال تکمیل' %}{% endif %}
+                    </p>
+                    <div class="coach-resume-card__footer">
+                        {% if coach.public_resume.experience_years != None %}
+                            <span>{% blocktrans with years=coach.public_resume.experience_years %}{{ years }} سال تجربه{% endblocktrans %}</span>
+                        {% else %}<span>{% trans 'سوابق حرفه‌ای' %}</span>{% endif %}
+                        <a class="coach-resume-button" href="{% url 'home:coach_resume' coach.pk %}">{% trans 'بیشتر' %}<span aria-hidden="true">←</span></a>
+                    </div>
+                </div>
+            </article>
+        {% empty %}
+            <div class="coach-resumes-empty">
+                <h2>{% trans 'در حال حاضر رزومه‌ای برای نمایش وجود ندارد.' %}</h2>
+                <p>{% trans 'پس از ثبت رزومه عمومی، اطلاعات آن در این صفحه قرار می‌گیرد.' %}</p>
+            </div>
+        {% endfor %}
+    </section>
+
+    {% if is_paginated %}
+        <nav class="coach-resumes-pagination" aria-label="{% trans 'صفحه‌های فهرست مربیان' %}">
+            {% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}">{% trans 'قبلی' %}</a>{% endif %}
+            <span>{% blocktrans with current=page_obj.number total=paginator.num_pages %}صفحه {{ current }} از {{ total }}{% endblocktrans %}</span>
+            {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}">{% trans 'بعدی' %}</a>{% endif %}
+        </nav>
+    {% endif %}
+</main>
+{% endblock %}

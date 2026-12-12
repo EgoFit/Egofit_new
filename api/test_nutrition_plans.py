@@ -5,7 +5,15 @@ from decimal import Decimal
 from django.contrib.auth.models import Permission
 from django.urls import reverse
 
-from account.models import NutritionFoodItem, NutritionPreferenceProfile, User
+from account.models import (
+    NutritionFoodItem,
+    NutritionPreferenceProfile,
+    NutritionRecommendationPlan,
+    SupplementCatalogItem,
+    User,
+    UserHealthRecord,
+)
+from account.services.nutrition_plan_service import NutritionPlanService
 from api.tests_shared import ApiTestCase
 
 
@@ -19,7 +27,12 @@ FOOD_PAYLOAD = {
     "carbs_g": 2,
     "fat_g": 3,
     "fiber_g": 0,
-    "micronutrients": {"calcium_mg": "33.5", "iron_mg": "1.2"},
+    "micronutrients": {
+        "calcium_mg": "33.5",
+        "iron_mg": "1.2",
+        "phosphorus_mg": "140.25",
+        "vitamin_e_mg": "2.35",
+    },
     "evidence_sources": "USDA FoodData Central · FDC 555",
     "meal_slots": ["lunch"],
     "dietary_patterns": ["omnivore"],
@@ -80,7 +93,15 @@ class NutritionApiTests(ApiTestCase):
             NutritionFoodItem.objects.filter(pk=food_id, is_reviewed=True).exists()
         )
         item_payload = response.json()["data"]["item"]
-        self.assertEqual(item_payload["micronutrients"], {"calcium_mg": "33.5", "iron_mg": "1.2"})
+        self.assertEqual(
+            item_payload["micronutrients"],
+            {
+                "calcium_mg": "33.5",
+                "iron_mg": "1.2",
+                "phosphorus_mg": "140.25",
+                "vitamin_e_mg": "2.35",
+            },
+        )
         self.assertEqual(item_payload["evidence_sources"], FOOD_PAYLOAD["evidence_sources"])
         self.assertIsNone(item_payload["sugar_alcohols_g"])
         self.assertIsNone(item_payload["net_carbs_g"])
@@ -152,7 +173,7 @@ class NutritionApiTests(ApiTestCase):
             "ketogenic_protocol": "tkd",
             "internal_note": "داخلی",
             "items": [
-                {"name": "مرغ", "meal": "lunch", "calories_kcal": 100, "protein_g": 20, "carbs_g": 0, "fat_g": 2, "fiber_g": 0, "sugar_alcohols_g": 0},
+                {"name": "مرغ", "meal": "lunch", "calories_kcal": 100, "protein_g": 20, "carbs_g": 0, "fat_g": 2, "fiber_g": 0, "sugar_alcohols_g": 0, "macros_source": "manual"},
                 {"name": "برنج", "meal": "lunch", "calories_kcal": 200, "protein_g": 5, "carbs_g": 40, "fat_g": 1, "fiber_g": 1, "sugar_alcohols_g": 0},
             ],
         }
@@ -184,3 +205,128 @@ class NutritionApiTests(ApiTestCase):
         self.assertEqual(manual_plan["ketogenic_protocol"], "tkd")
         self.assertEqual(manual_plan["totals"]["net_carbs_g"], 39.0)
         self.assertNotIn("internal_note", manual_plan)
+
+    def test_plan_supplements_are_saved_and_exposed_in_analysis(self):
+        self.athlete.age = 25
+        self.athlete.save(update_fields=["age"])
+        supplement = SupplementCatalogItem.objects.create(
+            name="کراتین API",
+            active_ingredient="creatine",
+            ais_group=SupplementCatalogItem.AISGroup.A,
+            is_active=True,
+            is_reviewed=True,
+            safety_notes="ایمن در دوز پیشنهادی.",
+            contraindications="ندارد.",
+            drug_interactions="ندارد.",
+        )
+        payload = {
+            "title": "برنامه مکمل API",
+            "items": [
+                {"name": "مرغ", "meal": "lunch", "calories_kcal": 100, "protein_g": 20, "carbs_g": 0, "fat_g": 2},
+            ],
+            "supplements": [{
+                "supplement_id": supplement.pk,
+                "dose": "5",
+                "dose_unit": "g",
+                "frequency": "روزانه",
+                "timing": "بعد از تمرین",
+                "confirmed": True,
+                "source": "manual",
+            }],
+        }
+        response = self.patch_json(
+            "api:admin_user_nutrition_plan",
+            payload,
+            {"user_id": self.athlete.pk},
+            **self.admin_headers,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        draft = response.json()["data"]["draft"]
+        self.assertEqual(len(draft["supplements"]), 1)
+        self.assertEqual(draft["supplements"][0]["name"], "کراتین API")
+
+        response = self.client.post(
+            reverse("api:admin_user_nutrition_plan_publish", kwargs={"user_id": self.athlete.pk}),
+            **self.admin_headers,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+
+        NutritionPreferenceProfile.objects.create(user=self.athlete, goal="performance")
+        response = self.client.get(reverse("api:analysis_me"), **self.athlete_headers)
+        self.assertEqual(response.status_code, 200, response.content)
+        manual_plan = response.json()["data"]["nutrition_guidance"]["manual_plan"]
+        self.assertEqual(len(manual_plan["supplements"]), 1)
+        self.assertEqual(manual_plan["supplements"][0]["name"], "کراتین API")
+
+    def test_api_rejects_legacy_automatic_plan_until_regenerated(self):
+        NutritionPlanService.save_plan(
+            user=self.athlete,
+            data={
+                "title": "پیش‌نویس خودکار قدیمی",
+                "source": NutritionRecommendationPlan.Source.AUTOMATIC,
+                "items": [{"name": "غذا", "meal": "lunch", "calories_kcal": 500, "protein_g": 30}],
+            },
+            actor=self.admin,
+        )
+        response = self.client.post(
+            reverse("api:admin_user_nutrition_plan_publish", kwargs={"user_id": self.athlete.pk}),
+            **self.admin_headers,
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("دوباره تولید", response.json()["error"]["message"])
+
+    def test_publish_api_requires_separate_health_review_acknowledgement(self):
+        UserHealthRecord.objects.create(
+            user=self.athlete,
+            category=UserHealthRecord.CategoryChoices.MEDICATION,
+            title="سابقهٔ دارویی آزمایشی",
+            status=UserHealthRecord.Status.ACTIVE,
+        )
+        response = self.patch_json(
+            "api:admin_user_nutrition_plan",
+            {
+                "title": "برنامه با بازبینی سلامت",
+                "items": [{
+                    "name": "غذای آزمایشی",
+                    "meal": "lunch",
+                    "calories_kcal": 500,
+                    "protein_g": 30,
+                    "carbs_g": 50,
+                    "fat_g": 10,
+                }],
+            },
+            {"user_id": self.athlete.pk},
+            **self.admin_headers,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+
+        response = self.post_json(
+            "api:admin_user_nutrition_plan_publish",
+            {},
+            {"user_id": self.athlete.pk},
+            **self.admin_headers,
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn("سابقهٔ سلامت", response.json()["error"]["message"])
+
+        response = self.client.get(
+            reverse("api:admin_user_nutrition_plan", kwargs={"user_id": self.athlete.pk}),
+            **self.admin_headers,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        fingerprint = response.json()["data"]["draft"]["medical_review"]["fingerprint"]
+        self.assertTrue(fingerprint)
+
+        response = self.post_json(
+            "api:admin_user_nutrition_plan_publish",
+            {
+                "acknowledge_medical_review": True,
+                "medical_review_fingerprint": fingerprint,
+            },
+            {"user_id": self.athlete.pk},
+            **self.admin_headers,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        review = response.json()["data"]["medical_review"]
+        self.assertTrue(review["required"])
+        self.assertTrue(review["acknowledged"])

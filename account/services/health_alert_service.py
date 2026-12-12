@@ -52,8 +52,12 @@ class HealthAlertService:
         )
         return preference
 
-    def get_alerts(self, recipient, *, limit: int = 30):
-        return HealthAlertSelector.for_recipient(recipient, limit=limit)
+    def get_alerts(self, recipient, *, limit: int = 30, unreviewed_only: bool = False):
+        return HealthAlertSelector.for_recipient(
+            recipient,
+            limit=limit,
+            unreviewed_only=unreviewed_only,
+        )
 
     @staticmethod
     def collect_recipients(athlete):

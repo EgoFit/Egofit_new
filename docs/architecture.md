@@ -5,6 +5,7 @@
 - `manage.py` is the Django command entry point; `sport_shop/` contains project settings, root URL routing, ASGI/WSGI entry points, Celery setup, middleware, storage, and startup support.
 - `account/` owns authentication, profiles, workouts, documents, and the staff admin portal. Feature URL/view packages live under `auth/`, `profile/`, `workouts/`, `documents/`, and `admin_portal/`; shared domain, service, selector, repository, task, template, and migration code remains in the app.
 - `home/` owns public pages and course, article, search, and video features. Its feature logic is split across views, services, selectors, repositories, and tasks, with templates under `home/templates/`.
+- The public coach directory lives at `/coaches/`; structured coach resume data is owned by `account/` and edited through the coach and staff portals. Application PDFs use private storage and authenticated download routes.
 - `cart/` owns the cart, orders, discounts, and payment flow. It contains service, selector, repository, and payment-provider modules, with templates under `cart/templates/`.
 - `api/` exposes the client API. Versioned endpoint modules live in `api/v1/`; shared API authentication, middleware, response, and request utilities remain in `api/`.
 - `context_processors/` supplies shared template context. Shared templates live in `templates/`; application-specific templates stay with their Django app.
@@ -19,6 +20,7 @@ The account application keeps its public URLs under the /accounts/ path while or
 - `account/workouts/` contains workout-program URLs and views.
 - `account/documents/` contains document and workout-program payment URLs and compatibility exports.
 - `account/admin_portal/` contains staff portal and gym-library URLs and views.
+- Automatic nutrition planning is shared by the admin and coach portals. `NutritionAutoPlanService` resolves targets and builds editable multi-day drafts from foods that are active, reviewed and approved for planning; `NutritionPlanService` saves, publishes and snapshots those plans; `NutritionGuidanceService` exposes the published day schedule to athletes. Imported food labels remain suggestions until staff review, and the classifier command can classify the pending library in batches.
 
 The existing `account/views.py`, `account/profile_views.py`, `account/workout_views.py`, `account/admin_portal_views.py`, and `account/admin_portal_gym_views.py` import paths remain available for third-party or older internal imports.
 
@@ -33,6 +35,14 @@ The root router mounts `/api/v1/` through `api/urls.py`, which delegates to `api
 - `api/v1/library/` contains read-only exercise, muscle, corrective-exercise, and lookup endpoints.
 
 `api/views.py` re-exports views from the versioned modules for compatibility. New endpoint work should be placed in the matching `api/v1/<feature>/` module rather than adding code to that facade.
+
+Nutrition planning schema changes are introduced by the account migration after
+the current migration head. Plans store their source, duration, generation
+settings, target snapshots and warnings; plan items store their day and gram
+amount; athlete food preferences reference library foods. Historical one-day
+plans retain day 1 defaults. The planner applies dietary and exclusion filters,
+uses only approved food records, and keeps generated plans editable until an
+administrator or coach publishes them.
 
 ## Root URL routing
 

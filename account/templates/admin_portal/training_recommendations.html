@@ -190,6 +190,9 @@
                     <section class="admin-training-queue__audit">
                         <h3>{% trans 'نتیجه و سابقهٔ تصمیم' %}</h3>
                         <p>{% trans 'وضعیت' %}: <strong>{{ selected_recommendation.get_status_display }}</strong></p>
+                        {% if selected_recommendation.auto_approved_at %}
+                            <p>{% trans 'تأیید خودکار' %}: <strong>{{ selected_recommendation.auto_approved_at|date:'Y/m/d H:i' }}</strong> · <code>{{ selected_recommendation.auto_approval_policy_version }}</code></p>
+                        {% endif %}
                         <p>{% trans 'ثبت‌کننده' %}: <strong>{{ selected_recommendation.reviewed_by.fullname|default:selected_recommendation.reviewed_by.phone|default:'—' }}</strong></p>
                         <p>{% trans 'زمان تصمیم' %}: <strong>{{ selected_recommendation.reviewed_at|date:'Y/m/d H:i'|default:'—' }}</strong></p>
                         {% if selected_recommendation.reviewed_load_kg != None %}<p>{% trans 'بار نهایی ثبت‌شده' %}: <strong>{{ selected_recommendation.reviewed_load_kg }} kg</strong></p>{% endif %}
@@ -198,6 +201,23 @@
                             <p>{% trans 'مصرف‌شده در برنامه' %}: <a href="{% url 'register:admin_program_list' selected_recommendation.user_id %}">{{ selected_recommendation.applied_to_program.title }} · {% trans 'نسخه' %} {{ selected_recommendation.applied_program_revision|default:selected_recommendation.applied_to_program.revision }}</a> ({{ selected_recommendation.applied_at|date:'Y/m/d H:i' }})</p>
                         {% elif selected_recommendation.status == 'accepted' or selected_recommendation.status == 'edited' %}
                             <p>{% trans 'این پیشنهاد هنوز در برنامهٔ تولیدشده‌ای مصرف نشده است.' %}</p>
+                        {% endif %}
+                        {% if selected_can_override_automatic %}
+                            <form method="post" action="{% url 'register:training_recommendation_queue_review' selected_recommendation.pk %}" class="admin-training-queue__review-form admin-training-queue__session-form">
+                                {% csrf_token %}
+                                <input type="hidden" name="q" value="{{ search_query }}">
+                                <input type="hidden" name="user" value="{{ user_filter }}">
+                                <input type="hidden" name="override_automatic" value="1">
+                                <label><span>{% trans 'تصمیم نهایی' %}</span>
+                                    <select class="admin-input" name="status">
+                                        <option value="edited">{% trans 'اصلاح بار تأییدشده' %}</option>
+                                        <option value="rejected">{% trans 'لغو تأیید و رد پیشنهاد' %}</option>
+                                    </select>
+                                </label>
+                                <label><span>{% trans 'بار اصلاح‌شده (کیلوگرم)' %}</span><input class="admin-input" type="number" name="reviewed_load_kg" min="0.01" step="{{ selected_recommendation.evidence.load_increment_kg|default:'0.5' }}" value="{{ selected_recommendation.reviewed_load_kg }}" dir="ltr"></label>
+                                <label><span>{% trans 'یادداشت بازبین' %}</span><textarea class="admin-input" name="coach_note" maxlength="2000" rows="2"></textarea></label>
+                                <button type="submit" class="admin-primary-btn">{% trans 'ثبت اصلاح تصمیم خودکار' %}</button>
+                            </form>
                         {% endif %}
                         {% if selected_recommendation.superseded_by %}
                             <p>{% trans 'با تصمیم روی پیشنهاد جدیدتر ادغام شد:' %} <a href="{% url 'register:admin_training_recommendations' %}?tab=archive&amp;selected={{ selected_recommendation.superseded_by_id }}">{{ selected_recommendation.superseded_by.movement_name }} · #{{ selected_recommendation.superseded_by_id }}</a></p>

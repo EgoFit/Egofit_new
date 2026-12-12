@@ -27,7 +27,7 @@
                         <a href="{% url 'home:blog' %}">{% trans 'مقالات' %}</a>
                         {% if article.language_kinds %}
                             <span aria-hidden="true">/</span>
-                            <a href="{% url 'home:blog' %}?category={{ article.language_kinds.title|urlencode }}">{{ article.language_kinds }}</a>
+                            <a href="{% url 'home:blog' %}?category={{ article.language_kinds.slug|urlencode }}">{{ article.language_kinds }}</a>
                         {% endif %}
                     </nav>
 

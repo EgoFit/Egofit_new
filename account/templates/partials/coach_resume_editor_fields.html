@@ -1,0 +1,66 @@
+{% load i18n %}
+{{ form.non_field_errors }}
+
+<div class="field-group admin-form-grid__full">
+    <label for="{{ form.biography.id_for_label }}">{{ form.biography.label }}</label>
+    {{ form.biography }}
+    {{ form.biography.errors }}
+</div>
+
+<div class="field-group">
+    <label for="{{ form.phone.id_for_label }}">{{ form.phone.label }}</label>
+    {{ form.phone }}
+    {{ form.phone.errors }}
+</div>
+
+<div class="field-group">
+    <label for="{{ form.profile_picture.id_for_label }}">{{ form.profile_picture.label }}</label>
+    {% if coach.profile_picture %}
+        <img src="{{ coach.profile_picture.url }}" alt="{{ coach.fullname }}" class="admin-avatar-preview" loading="lazy">
+    {% endif %}
+    {{ form.profile_picture }}
+    {{ form.profile_picture.errors }}
+</div>
+
+<fieldset class="coach-resume-editor admin-form-grid__full" id="public-resume">
+    <legend>{% trans 'اطلاعات رزومه عمومی' %}</legend>
+    <p>{% trans 'این اطلاعات برای همه بازدیدکنندگان نمایش داده می‌شود. شماره تماس و ایمیل حساب عمومی نخواهد شد.' %}</p>
+    <div class="admin-form-grid">
+        {% for field in resume_form %}
+            <div class="field-group {% if field.name == 'training_approach' %}admin-form-grid__full{% endif %}">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                {{ field }}
+                {{ field.errors }}
+            </div>
+        {% endfor %}
+    </div>
+</fieldset>
+
+<fieldset class="coach-resume-editor admin-form-grid__full">
+    <legend>{% trans 'تحصیلات، سوابق، مدارک و دستاوردها' %}</legend>
+    <p>{% trans 'برای هر مورد یک عنوان بنویسید. ردیف‌های خالی ذخیره نمی‌شوند و می‌توانید موارد را حذف کنید.' %}</p>
+    {{ entry_formset.management_form }}
+    {{ entry_formset.non_form_errors }}
+    <div class="coach-resume-editor__entries">
+        {% for entry_form in entry_formset %}
+            <article class="coach-resume-editor__entry">
+                {% for hidden in entry_form.hidden_fields %}{{ hidden }}{% endfor %}
+                {{ entry_form.non_field_errors }}
+                <div class="admin-form-grid">
+                    {% for field in entry_form.visible_fields %}
+                        {% if field.name != 'DELETE' %}
+                            <div class="field-group {% if field.name == 'description' %}admin-form-grid__full{% endif %}">
+                                <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                                {{ field }}
+                                {{ field.errors }}
+                            </div>
+                        {% endif %}
+                    {% endfor %}
+                    {% if entry_form.DELETE %}
+                        <label class="coach-resume-editor__delete">{{ entry_form.DELETE }} {% trans 'حذف این مورد' %}</label>
+                    {% endif %}
+                </div>
+            </article>
+        {% endfor %}
+    </div>
+</fieldset>

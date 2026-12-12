@@ -74,6 +74,33 @@
         </section>
     {% endif %}
 
+    {% if mood_supplement_suggestions %}
+        <section class="mood-supplement-card" aria-labelledby="mood-supplement-title">
+            <div class="mood-supplement-card__intro">
+                <span aria-hidden="true">✦</span>
+                <div>
+                    <h3 id="mood-supplement-title">{% trans 'مکمل‌های پیشنهادی برای وضعیت امروز' %}</h3>
+                    <p>{% trans 'بر اساس آخرین ثبت روحیات شما، این مکمل‌های کتابخانه می‌توانند در بهبود خلق‌وخو، اضطراب، خستگی یا خواب کمک‌کننده باشند. این پیشنهاد جایگزین ارزیابی پزشکی نیست؛ پیش از مصرف هر مکمل، به‌ویژه در صورت مصرف دارو، با پزشک یا متخصص تغذیهٔ ورزشی هماهنگ کنید.' %}</p>
+                </div>
+            </div>
+            <div class="mood-supplement-card__list">
+                {% for item in mood_supplement_suggestions %}
+                    <article class="mood-supplement-item">
+                        <div class="mood-supplement-item__copy">
+                            <strong>{{ item.name }}</strong>
+                            {% if item.active_ingredient %}<p>{{ item.active_ingredient }}</p>{% endif %}
+                            <div class="mood-supplement-item__tags">
+                                {% for label in item.concern_labels %}<span>{{ label }}</span>{% endfor %}
+                            </div>
+                            {% if item.safety_notes %}<small>{{ item.safety_notes }}</small>{% endif %}
+                            {% if item.review_required %}<small class="mood-supplement-item__review">{% trans 'این مکمل هنوز بازبینی علمی کامل نشده است؛ مصرف آن باید با بررسی متخصص همراه باشد.' %}</small>{% endif %}
+                        </div>
+                    </article>
+                {% endfor %}
+            </div>
+        </section>
+    {% endif %}
+
     {% include 'account/_mood-reminder.html' %}
 
     <section class="mood-form-card" aria-labelledby="mood-form-title">

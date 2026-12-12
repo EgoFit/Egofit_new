@@ -20,6 +20,14 @@ from account.domain.automatic_program_rules import (
     session_count_error,
 )
 from account.domain.exercise_goals import canonical_goal_key
+from account.domain.nutrition_food_tags import (
+    CUISINE_TAG_CHOICES,
+    DIETARY_PATTERN_TAG_CHOICES,
+    EXCLUSION_TAG_CHOICES,
+    GOAL_TAG_CHOICES,
+    MEAL_SLOT_CHOICES,
+    SOMATOTYPE_TAG_CHOICES,
+)
 from account.froms import INPUT_CLASS
 from account.models import (
     BodyCircumferenceMeasurement,
@@ -60,7 +68,6 @@ from account.models import (
     NutritionFoodItem,
     NutritionRecommendationPlan,
     SupplementCatalogItem,
-    SupplementBrandProduct,
     SupplementRecommendationRule,
 )
 from account.utils import calculate_age_from_jalali, combine_fullname, normalize_digits, normalize_phone_number
@@ -707,31 +714,43 @@ class SomatotypeAssessmentForm(forms.ModelForm):
         return value
 
 
-STRUCTURED_EXCLUSION_CHOICES = (
-    ("dairy", _("لبنیات")),
-    ("gluten", _("گلوتن")),
-    ("nuts", _("مغزها")),
-    ("shellfish", _("صدف")),
-    ("fish", _("ماهی")),
-    ("eggs", _("تخم‌مرغ")),
-    ("soy", _("سویا")),
-    ("red_meat", _("گوشت قرمز")),
-    ("poultry", _("مرغ و پرندگان")),
-    ("legumes", _("حبوبات")),
-    ("pork", _("گوشت خوک")),
+STRUCTURED_EXCLUSION_CHOICES = tuple(
+    (value, _(label)) for value, label in EXCLUSION_TAG_CHOICES
 )
 
-CUISINE_CHOICES = (
-    ("persian", _("ایرانی")),
-    ("mediterranean", _("مدیترانه‌ای")),
-    ("asian", _("آسیایی")),
-    ("international", _("بین‌المللی")),
-    ("western", _("غربی")),
-    ("other", _("سایر")),
+CUISINE_CHOICES = tuple(
+    (value, _(label)) for value, label in CUISINE_TAG_CHOICES
 )
+
+
+class ChipSelectMultiple(forms.CheckboxSelectMultiple):
+    """Compact multi-select rendered as a responsive chip grid."""
+
+    template_name = "admin_portal/widgets/chip_select_multiple.html"
+
+
+class ChipMultipleChoiceField(forms.MultipleChoiceField):
+    """Multi-select bound to the chip widget that ignores blank posted values."""
+
+    def to_python(self, value):
+        if isinstance(value, (list, tuple)):
+            value = [item for item in value if str(item).strip()]
+        return super().to_python(value)
 
 
 class NutritionPreferenceProfileForm(forms.ModelForm):
+    preferred_foods = forms.ModelMultipleChoiceField(
+        queryset=NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name"),
+        required=False,
+        label=_("غذاهای ترجیحی از کتابخانه"),
+        widget=forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 7, "data-food-preference": "preferred"}),
+    )
+    disliked_food_items = forms.ModelMultipleChoiceField(
+        queryset=NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name"),
+        required=False,
+        label=_("غذاهای ناخوشایند از کتابخانه"),
+        widget=forms.SelectMultiple(attrs={"class": INPUT_CLASS, "size": 7, "data-food-preference": "disliked"}),
+    )
     structured_exclusions = forms.MultipleChoiceField(
         choices=STRUCTURED_EXCLUSION_CHOICES,
         required=False,
@@ -752,8 +771,10 @@ class NutritionPreferenceProfileForm(forms.ModelForm):
             "energy_goal",
             "dietary_pattern",
             "meals_per_day",
+            "snacks_per_day",
             "training_time",
             "fasting_protocol",
+            "ketogenic_protocol",
             "preferred_eating_window_start",
             "preferred_eating_window_end",
             "max_prep_minutes",
@@ -763,14 +784,18 @@ class NutritionPreferenceProfileForm(forms.ModelForm):
             "dietary_exclusions",
             "structured_exclusions",
             "cuisine_preferences",
+            "preferred_foods",
+            "disliked_food_items",
         )
         widgets = {
             "goal": forms.Select(attrs={"class": INPUT_CLASS}),
             "energy_goal": forms.Select(attrs={"class": INPUT_CLASS}),
             "dietary_pattern": forms.Select(attrs={"class": INPUT_CLASS}),
             "meals_per_day": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 2, "max": 6, "dir": "ltr"}),
+            "snacks_per_day": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "max": 3, "dir": "ltr"}),
             "training_time": forms.Select(attrs={"class": INPUT_CLASS}),
             "fasting_protocol": forms.Select(attrs={"class": INPUT_CLASS}),
+            "ketogenic_protocol": forms.Select(attrs={"class": INPUT_CLASS}),
             "preferred_eating_window_start": forms.TimeInput(attrs={"class": INPUT_CLASS, "type": "time", "dir": "ltr"}),
             "preferred_eating_window_end": forms.TimeInput(attrs={"class": INPUT_CLASS, "type": "time", "dir": "ltr"}),
             "max_prep_minutes": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 10, "max": 120, "step": 5, "dir": "ltr"}),
@@ -796,31 +821,36 @@ class NutritionPreferenceProfileForm(forms.ModelForm):
 class NutritionFoodItemForm(forms.ModelForm):
     import_token = forms.CharField(required=False, widget=forms.HiddenInput())
     micronutrients = forms.JSONField(required=False, widget=forms.HiddenInput())
-    calcium_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["calcium_mg"])
-    iron_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["iron_mg"])
-    magnesium_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["magnesium_mg"])
-    potassium_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["potassium_mg"])
-    sodium_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["sodium_mg"])
-    zinc_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["zinc_mg"])
-    selenium_mcg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["selenium_mcg"])
-    vitamin_c_mg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["vitamin_c_mg"])
-    vitamin_b12_mcg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["vitamin_b12_mcg"])
-    vitamin_d_mcg = forms.DecimalField(required=False, min_value=0, max_digits=10, decimal_places=2, label=NutritionFoodItem.MICRONUTRIENT_FIELDS["vitamin_d_mcg"])
-    meal_slots = forms.CharField(required=False, label=_("وعده‌های مناسب"))
-    dietary_patterns = forms.CharField(
-        required=False,
-        label=_("الگوهای غذایی سازگار"),
-        help_text=_("کلیدهای رایج: omnivore، vegetarian، vegan، pescatarian، ketogenic، mediterranean."),
+    meal_slots = ChipMultipleChoiceField(
+        required=False, choices=MEAL_SLOT_CHOICES, label=_("وعده‌های مناسب"),
+        help_text=_("هر تیک فقط همان وعده را مجاز می‌کند؛ خالی یعنی بدون وعده."),
+        widget=ChipSelectMultiple(),
     )
-    goal_tags = forms.CharField(required=False, label=_("اهداف سازگار"))
-    somatotype_tags = forms.CharField(required=False, label=_("تگ‌های سوماتوتیپ"))
-    exclusion_tags = forms.CharField(required=False, label=_("تگ‌های حساسیت/پرهیز"))
-    cuisine_tags = forms.CharField(required=False, label=_("سلیقه‌های آشپزی"))
+    dietary_patterns = ChipMultipleChoiceField(
+        required=False, choices=DIETARY_PATTERN_TAG_CHOICES, label=_("الگوهای غذایی سازگار"),
+        widget=ChipSelectMultiple(),
+    )
+    goal_tags = ChipMultipleChoiceField(
+        required=False, choices=GOAL_TAG_CHOICES, label=_("اهداف سازگار"),
+        widget=ChipSelectMultiple(),
+    )
+    somatotype_tags = ChipMultipleChoiceField(
+        required=False, choices=SOMATOTYPE_TAG_CHOICES, label=_("تگ‌های سوماتوتیپ"),
+        widget=ChipSelectMultiple(),
+    )
+    exclusion_tags = ChipMultipleChoiceField(
+        required=False, choices=EXCLUSION_TAG_CHOICES, label=_("تگ‌های حساسیت/پرهیز"),
+        widget=ChipSelectMultiple(),
+    )
+    cuisine_tags = ChipMultipleChoiceField(
+        required=False, choices=CUISINE_TAG_CHOICES, label=_("سلیقه‌های آشپزی"),
+        widget=ChipSelectMultiple(),
+    )
 
     class Meta:
         model = NutritionFoodItem
         fields = (
-            "name", "name_en", "category", "serving_description", "serving_grams", "note", "evidence_sources",
+            "name", "name_en", "category", "plan_role", "cost_tier", "nutrition_basis", "serving_description", "serving_grams", "note", "evidence_sources",
             "calories_kcal", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_alcohols_g", "micronutrients",
             "meal_slots", "dietary_patterns", "goal_tags", "somatotype_tags",
             "exclusion_tags", "cuisine_tags",
@@ -831,6 +861,9 @@ class NutritionFoodItemForm(forms.ModelForm):
             "name": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120}),
             "name_en": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 120, "dir": "ltr"}),
             "category": forms.Select(attrs={"class": INPUT_CLASS}),
+            "plan_role": forms.Select(attrs={"class": INPUT_CLASS}),
+            "cost_tier": forms.Select(attrs={"class": INPUT_CLASS}),
+            "nutrition_basis": forms.Select(attrs={"class": INPUT_CLASS}),
             "serving_description": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 160}),
             "serving_grams": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.1", "dir": "ltr"}),
             "note": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 240}),
@@ -842,12 +875,6 @@ class NutritionFoodItemForm(forms.ModelForm):
             "fiber_g": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.1", "dir": "ltr"}),
             "sugar_alcohols_g": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0, "step": "0.01", "dir": "ltr"}),
             "micronutrients": forms.HiddenInput(),
-            "meal_slots": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
-            "dietary_patterns": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
-            "goal_tags": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
-            "somatotype_tags": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
-            "exclusion_tags": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
-            "cuisine_tags": forms.Textarea(attrs={"class": INPUT_CLASS, "rows": 2, "dir": "ltr"}),
             "endomorphy_multiplier": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0.80", "max": "1.20", "step": "0.01", "dir": "ltr"}),
             "mesomorphy_multiplier": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0.80", "max": "1.20", "step": "0.01", "dir": "ltr"}),
             "ectomorphy_multiplier": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": "0.80", "max": "1.20", "step": "0.01", "dir": "ltr"}),
@@ -863,35 +890,49 @@ class NutritionFoodItemForm(forms.ModelForm):
             normalized = data.copy()
             if isinstance(normalized.get("micronutrients"), dict):
                 normalized["micronutrients"] = json.dumps(normalized["micronutrients"], ensure_ascii=False)
-            for name in self.JSON_LIST_FIELDS:
-                value = normalized.get(name)
-                if isinstance(value, (list, tuple)):
-                    normalized[name] = ", ".join(str(item) for item in value)
+            if not hasattr(normalized, "getlist"):
+                # Plain-dict callers (tests, internal builders) may pass a comma
+                # string or a list; a real QueryDict keeps every checked value via
+                # getlist and must not be flattened here.
+                for name in self.JSON_LIST_FIELDS:
+                    value = normalized.get(name)
+                    if isinstance(value, str):
+                        normalized[name] = [
+                            item.strip()
+                            for item in value.replace("،", ",").split(",")
+                            if item.strip()
+                        ]
+                    elif isinstance(value, (list, tuple)):
+                        normalized[name] = [str(item) for item in value]
             if args:
                 args = (normalized,) + args[1:]
             else:
                 kwargs["data"] = normalized
         super().__init__(*args, **kwargs)
-        for name in NutritionFoodItem.MICRONUTRIENT_FIELDS:
-            self.fields[name].widget.attrs.update({"class": INPUT_CLASS, "min": "0", "step": "0.01", "dir": "ltr"})
+        for name, label in NutritionFoodItem.MICRONUTRIENT_FIELDS.items():
+            if name not in self.fields:
+                self.fields[name] = forms.DecimalField(
+                    required=False,
+                    min_value=0,
+                    max_digits=14,
+                    decimal_places=4,
+                    label=label,
+                )
+            self.fields[name].label = label
+            self.fields[name].widget.attrs.update({"class": INPUT_CLASS, "min": "0", "step": "0.0001", "dir": "ltr"})
             if self.instance and self.instance.pk:
                 self.fields[name].initial = (self.instance.micronutrients or {}).get(name, "")
         for name in self.JSON_LIST_FIELDS:
-            self.fields[name].help_text = (
-                _("کلیدهای رایج: omnivore، vegetarian، vegan، pescatarian، ketogenic، mediterranean. مقادیر را با کاما جدا کنید.")
-                if name == "dietary_patterns"
-                else _("مقادیر را با کاما جدا کنید.")
-            )
+            self.fields[name].help_text = _("یک یا چند مورد را انتخاب کنید.")
             if self.instance and self.instance.pk:
-                self.fields[name].initial = ", ".join(self.instance.__dict__.get(name) or [])
+                self.fields[name].initial = list(self.instance.__dict__.get(name) or [])
         for name in ("endomorphy_multiplier", "mesomorphy_multiplier", "ectomorphy_multiplier"):
             self.fields[name].required = False
 
     def clean(self):
         cleaned = super().clean()
         for name in self.JSON_LIST_FIELDS:
-            raw = cleaned.get(name) or ""
-            cleaned[name] = [item.strip() for item in raw.replace("،", ",").split(",") if item.strip()]
+            cleaned[name] = list(dict.fromkeys(cleaned.get(name) or []))
         for name in ("endomorphy_multiplier", "mesomorphy_multiplier", "ectomorphy_multiplier"):
             if cleaned.get(name) in (None, ""):
                 cleaned[name] = Decimal("1.00")
@@ -1066,45 +1107,6 @@ class SupplementCatalogItemForm(forms.ModelForm):
             for field, message in required_review_fields:
                 if not (cleaned.get(field) or "").strip():
                     self.add_error(field, message)
-        return cleaned
-
-
-class SupplementBrandProductReviewForm(forms.ModelForm):
-    approve = forms.BooleanField(
-        required=False,
-        label=_("تأیید این محصول برای انتخاب در برنامه‌ها"),
-        widget=forms.CheckboxInput(attrs={"class": "admin-checkbox"}),
-    )
-
-    class Meta:
-        model = SupplementBrandProduct
-        fields = ("name_fa", "product_type", "supplements")
-        widgets = {
-            "name_fa": forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 200}),
-            "product_type": forms.Select(attrs={"class": INPUT_CLASS}),
-            "supplements": forms.CheckboxSelectMultiple(attrs={"class": "admin-checkbox-list"}),
-        }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["supplements"].queryset = SupplementCatalogItem.objects.filter(
-            is_active=True, is_reviewed=True
-        ).order_by("name")
-        self.fields["approve"].initial = bool(
-            self.instance.pk
-            and self.instance.registry_status == SupplementBrandProduct.RegistryStatus.VERIFIED
-        )
-        self.fields["supplements"].help_text = _("فقط مواد مؤثرهٔ بازبینی‌شده در کتابخانه نمایش داده می‌شوند.")
-
-    def clean(self):
-        cleaned = super().clean()
-        if cleaned.get("approve"):
-            if self.instance.registry_status == SupplementBrandProduct.RegistryStatus.STALE:
-                self.add_error("approve", _("این محصول دیگر در فهرست جاری نیست و قابل تأیید نیست."))
-            if not cleaned.get("product_type"):
-                self.add_error("product_type", _("برای تأیید، نوع محصول را مشخص کنید."))
-            if not cleaned.get("supplements"):
-                self.add_error("supplements", _("برای تأیید، دست‌کم یک مادهٔ مؤثرهٔ مرتبط انتخاب کنید."))
         return cleaned
 
 
@@ -2440,6 +2442,7 @@ class ProgramTemplateForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         actor = kwargs.pop("actor", None)
+        coach_mode = kwargs.pop("coach_mode", False)
         super().__init__(*args, **kwargs)
         self.fields["shared_with"].queryset = User.objects.filter(
             is_coach=True,

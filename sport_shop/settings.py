@@ -261,7 +261,8 @@ elif "mysql" in DATABASES["default"]["ENGINE"]:
     SILENCED_SYSTEM_CHECKS = ["models.W036"]
 
 REDIS_URL = os.getenv("REDIS_URL", "").strip() or os.getenv("CELERY_BROKER_URL", "").strip()
-if REDIS_URL:
+USE_REDIS_CACHE = env_bool("DJANGO_USE_REDIS_CACHE", default=not DEBUG)
+if REDIS_URL and USE_REDIS_CACHE:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
@@ -334,6 +335,16 @@ STATICFILES_DIRS = [
 
 STATIC_ROOT = env_path("DJANGO_STATIC_ROOT", str(BASE_DIR / "staticfiles"))
 MEDIA_ROOT = env_path("DJANGO_MEDIA_ROOT", str(BASE_DIR / "media"))
+COACH_RESUME_PRIVATE_STORAGE_BACKEND = os.getenv("COACH_RESUME_PRIVATE_STORAGE_BACKEND", "filesystem").strip().lower()
+COACH_RESUME_PRIVATE_MEDIA_ROOT = env_path(
+    "COACH_RESUME_PRIVATE_MEDIA_ROOT",
+    str(BASE_DIR / "private-coach-media"),
+)
+COACH_RESUME_PRIVATE_S3_BUCKET = os.getenv("COACH_RESUME_PRIVATE_S3_BUCKET", "")
+COACH_RESUME_PRIVATE_S3_ACCESS_KEY = os.getenv("COACH_RESUME_PRIVATE_S3_ACCESS_KEY", "")
+COACH_RESUME_PRIVATE_S3_SECRET_KEY = os.getenv("COACH_RESUME_PRIVATE_S3_SECRET_KEY", "")
+COACH_RESUME_PRIVATE_S3_ENDPOINT = os.getenv("COACH_RESUME_PRIVATE_S3_ENDPOINT", "")
+COACH_RESUME_PRIVATE_S3_REGION = os.getenv("COACH_RESUME_PRIVATE_S3_REGION", "us-east-1")
 LIARA_PUBLIC_BASE_URL = os.getenv("LIARA_PUBLIC_BASE_URL", "").rstrip("/")
 MEDIA_CACHE_MAX_AGE = int(os.getenv("MEDIA_CACHE_MAX_AGE", "86400"))
 WHITENOISE_USE_FINDERS = DEBUG
@@ -471,10 +482,6 @@ CELERY_BEAT_SCHEDULE = {
     "scan-athlete-health-trends": {
         "task": "account.scan_athlete_health_trends",
         "schedule": 86400.0,
-    },
-    "sync-informed-sport-registry": {
-        "task": "account.sync_informed_sport_registry",
-        "schedule": 604800.0,
     },
 }
 WEBPUSH_VAPID_PUBLIC_KEY = os.getenv("WEBPUSH_VAPID_PUBLIC_KEY", "").strip()

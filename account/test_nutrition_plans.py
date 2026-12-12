@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 from datetime import date, time
 from decimal import Decimal
 
@@ -13,6 +15,7 @@ from account.admin import (
     NutritionPreferenceProfileAdmin,
     NutritionStructuredExclusionFilter,
 )
+from account.admin_portal.views import AdminNutritionPlanView
 from account.models import (
     NutritionFoodItem,
     NutritionPreferenceProfile,
@@ -397,6 +400,106 @@ class NutritionPlanServiceTests(TestCase):
             {"name": "برنج", "meal": "lunch", "calories_kcal": 215, "protein_g": 5, "carbs_g": 45, "fat_g": 2},
         ]
 
+    def test_auto_macros_scale_per_100_grams_and_manual_values_stay_untouched(self):
+        food = make_food(
+            "مبنای صد گرم",
+            calories_kcal=Decimal("200"),
+            protein_g=Decimal("20"),
+            carbs_g=Decimal("40"),
+            fat_g=Decimal("10"),
+            fiber_g=Decimal("4"),
+            sugar_alcohols_g=Decimal("2"),
+        )
+        automatic = NutritionPlanService.save_plan(
+            user=self.athlete,
+            data={"title": "خودکار", "items": [{
+                "food_id": food.pk, "name": food.name, "meal": "lunch", "grams": 50,
+                "macros_source": "auto", "calories_kcal": 999, "protein_g": 999,
+                "carbs_g": 999, "fat_g": 999, "fiber_g": 999, "sugar_alcohols_g": 999,
+            }]},
+            actor=self.admin,
+        )
+        row = automatic.items.get()
+        self.assertEqual(row.calories_kcal, Decimal("100.0"))
+        self.assertEqual(row.protein_g, Decimal("10.0"))
+        self.assertEqual(row.carbs_g, Decimal("20.0"))
+        self.assertEqual(row.fiber_g, Decimal("2.0"))
+        self.assertEqual(row.sugar_alcohols_g, Decimal("1.00"))
+
+        manual = NutritionPlanService.save_plan(
+            user=self.athlete,
+            data={"title": "دستی", "items": [{
+                "food_id": food.pk, "name": food.name, "meal": "lunch", "grams": 50,
+                "macros_source": "manual", "calories_kcal": 77, "protein_g": 8,
+                "carbs_g": 6, "fat_g": 5, "fiber_g": 1, "sugar_alcohols_g": 0,
+            }]},
+            actor=self.admin,
+        )
+        self.assertEqual(manual.items.get().calories_kcal, Decimal("77.0"))
+        self.assertEqual(manual.items.get().protein_g, Decimal("8.0"))
+
+    def test_auto_macros_scale_per_serving_and_skip_unknown_serving_weight(self):
+        food = make_food(
+            "مبنای واحد مصرف",
+            nutrition_basis=NutritionFoodItem.NutritionBasis.PER_SERVING,
+            serving_grams=Decimal("30"),
+            calories_kcal=Decimal("150"),
+            protein_g=Decimal("12"),
+            carbs_g=Decimal("15"),
+            fat_g=Decimal("6"),
+        )
+        plan = NutritionPlanService.save_plan(
+            user=self.athlete,
+            data={"title": "واحد مصرف", "items": [{
+                "food_id": food.pk, "name": food.name, "meal": "lunch", "grams": 60,
+                "macros_source": "auto", "calories_kcal": 9, "protein_g": 2,
+                "carbs_g": 3, "fat_g": 1,
+            }]},
+            actor=self.admin,
+        )
+        row = plan.items.get()
+        self.assertEqual(row.calories_kcal, Decimal("300.0"))
+        self.assertEqual(row.protein_g, Decimal("24.0"))
+
+        food.serving_grams = None
+        food.save(update_fields=["serving_grams", "updated_at"])
+        skipped = NutritionPlanService.save_plan(
+            user=self.athlete,
+            data={"title": "وزن واحد نامشخص", "items": [{
+                "food_id": food.pk, "name": food.name, "meal": "lunch", "grams": 60,
+                "macros_source": "auto", "calories_kcal": 81, "protein_g": 7,
+                "carbs_g": 4, "fat_g": 2,
+            }]},
+            actor=self.admin,
+        )
+        self.assertEqual(skipped.items.get().calories_kcal, Decimal("81.0"))
+
+    def test_auto_macros_reject_negative_grams(self):
+        food = make_food("غذای وزن منفی")
+        with self.assertRaises(ValidationError):
+            NutritionPlanService.save_plan(
+                user=self.athlete,
+                data={"title": "نامعتبر", "items": [{
+                    "food_id": food.pk, "name": food.name, "meal": "lunch", "grams": -1,
+                    "macros_source": "auto",
+                }]},
+                actor=self.admin,
+            )
+
+    def test_malformed_item_types_return_validation_errors(self):
+        invalid_items = [
+            {"name": 7, "meal": "lunch"},
+            {"name": "غذا", "meal": "lunch", "food_id": "شناسه"},
+            {"name": "غذا", "meal": "lunch", "macros_source": []},
+        ]
+        for item in invalid_items:
+            with self.subTest(item=item), self.assertRaises(ValidationError):
+                NutritionPlanService.save_plan(
+                    user=self.athlete,
+                    data={"title": "ورودی نامعتبر", "items": [item]},
+                    actor=self.admin,
+                )
+
     def test_publish_calculates_totals_and_archives_previous(self):
         first = NutritionPlanService.save_plan(
             user=self.athlete,
@@ -616,19 +719,136 @@ class NutritionPlanWebTests(TestCase):
 
     def test_admin_plan_editor_renders(self):
         self.client.force_login(self.admin)
-        response = self.client.get(reverse("register:admin_nutrition_plan", args=[self.athlete.pk]))
+        response = self.client.get(reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk]))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "ردیف‌های غذایی")
+        self.assertContains(response, "تنظیمات تولید برنامه")
         self.assertContains(response, "انتشار برای ورزشکار")
-        self.assertContains(response, "پروتکل کتوژنیک برنامه")
+        self.assertContains(response, "پروتکل کتوژنیک")
         self.assertContains(response, "item_sugar_alcohols")
         self.assertContains(response, "eating_window_start")
         self.assertContains(response, "item_meal_time")
+        self.assertContains(response, "data-food-dialog")
+        self.assertContains(response, "data-recalculate-macros")
+        self.assertContains(response, "data-items-json")
+
+    def test_plan_rows_group_main_meals_and_keep_workouts_between_blocks(self):
+        NutritionPlanService.save_plan(
+            user=self.athlete,
+            data={
+                "title": "ترتیب وعده‌ها",
+                "items": [
+                    {"name": "صبحانه یک", "meal": "breakfast"},
+                    {"name": "ناهار یک", "meal": "lunch"},
+                    {"name": "قبل تمرین", "meal": "pre_workout"},
+                    {"name": "ناهار دو", "meal": "lunch"},
+                    {"name": "شام یک", "meal": "dinner"},
+                    {"name": "بعد تمرین", "meal": "post_workout"},
+                    {"name": "شام دو", "meal": "dinner"},
+                ],
+            },
+            actor=self.admin,
+        )
+        self.client.force_login(self.admin)
+        response = self.client.get(
+            reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk])
+        )
+        self.assertEqual(response.status_code, 200)
+        meals = [
+            value
+            for value in re.findall(r'data-meal-key="([^"]*)"', response.content.decode("utf-8"))
+            if value
+        ]
+        self.assertEqual(
+            meals,
+            ["breakfast", "pre_workout", "lunch", "lunch", "post_workout", "dinner", "dinner"],
+        )
+
+    def test_items_json_parser_and_parallel_list_fallback(self):
+        encoded = json.dumps([{"name": "جوی دوسر", "meal": "breakfast", "grams": "50"}])
+        request = RequestFactory().post("/", {"items_json": encoded})
+        self.assertEqual(AdminNutritionPlanView._parse_items(request)[0]["name"], "جوی دوسر")
+
+        request = RequestFactory().post("/", {
+            "items_json": "{broken",
+            "item_name": ["غذای قدیمی"],
+            "item_amount": ["۱۰۰ گرم"],
+            "item_meal": ["lunch"],
+            "item_calories": ["100"],
+        })
+        parsed = AdminNutritionPlanView._parse_items(request)
+        self.assertEqual(parsed[0]["name"], "غذای قدیمی")
+        self.assertEqual(parsed[0]["calories_kcal"], "100")
+
+        request = RequestFactory().post("/", {"items_json": json.dumps([{}] * 2001)})
+        with self.assertRaises(ValidationError):
+            AdminNutritionPlanView._parse_items(request)
+
+    def test_form_error_keeps_submitted_food_rows_and_safety_acknowledgement(self):
+        self.client.force_login(self.admin)
+        url = reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk])
+        rows = [{
+            "name": "ردیف ویرایش‌شده",
+            "amount": "۲۵۰ گرم",
+            "grams": "250",
+            "meal": "lunch",
+            "calories_kcal": "412",
+            "protein_g": "37",
+            "carbs_g": "18",
+            "fat_g": "11",
+            "fiber_g": "4",
+            "sugar_alcohols_g": "0",
+            "day_number": 1,
+            "macros_source": "manual",
+        }]
+        response = self.client.post(url, {
+            "action": "save", "title": "", "day_number": "1",
+            "safety_acknowledged": "on", "items_json": json.dumps(rows, ensure_ascii=False),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["items"][0]["name_snapshot"], "ردیف ویرایش‌شده")
+        self.assertTrue(response.context["safety_acknowledged"])
+        self.assertContains(response, "ردیف ویرایش‌شده")
+        self.assertContains(response, "412")
+
+    def test_service_error_keeps_submitted_rows(self):
+        self.client.force_login(self.admin)
+        url = reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk])
+        rows = [{"name": "ردیف با روز نامعتبر", "meal": "lunch", "day_number": 2, "calories_kcal": "100"}]
+        response = self.client.post(url, {
+            "action": "save", "title": "برنامه معتبر", "day_number": "1",
+            "items_json": json.dumps(rows, ensure_ascii=False),
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["items"][0]["name_snapshot"], "ردیف با روز نامعتبر")
+        self.assertContains(response, "ردیف با روز نامعتبر")
+
+    def test_successful_save_redirects_to_the_active_day(self):
+        self.client.force_login(self.admin)
+        url = reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk])
+        NutritionPlanService.save_plan(
+            user=self.athlete,
+            data={"title": "برنامه هفت‌روزه", "source": NutritionRecommendationPlan.Source.AUTOMATIC,
+                  "days_count": 7, "items": [{"name": "غذا", "meal": "lunch", "day_number": 3}]},
+            actor=self.admin,
+        )
+        response = self.client.post(url, {
+            "action": "save", "title": "برنامه هفت‌روزه", "day_number": "3",
+            "item_name": ["غذای جدید"], "item_meal": ["lunch"], "item_day_number": ["3"],
+        })
+        self.assertRedirects(response, url + f"?user={self.athlete.pk}&day=3")
+
+    def test_legacy_admin_nutrition_plan_route_redirects_to_planner(self):
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("register:admin_nutrition_plan", args=[self.athlete.pk]))
+        self.assertRedirects(
+            response,
+            reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk]) + f"?user={self.athlete.pk}",
+        )
 
     def test_admin_can_copy_reviewed_vegan_foods_as_draft_starters(self):
         make_food("توفوی وگان", dietary_patterns=["vegan"])
         self.client.force_login(self.admin)
-        response = self.client.get(reverse("register:admin_nutrition_plan", args=[self.athlete.pk]))
+        response = self.client.get(reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk]))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "مواد نمونهٔ وگان برای مربی")
         self.assertContains(response, "data-add-vegan-foods")
@@ -641,7 +861,7 @@ class NutritionPlanWebTests(TestCase):
             dietary_pattern=NutritionPreferenceProfile.Pattern.MEDITERRANEAN,
         )
         self.client.force_login(self.admin)
-        response = self.client.get(reverse("register:admin_nutrition_plan", args=[self.athlete.pk]))
+        response = self.client.get(reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["mediterranean_example_foods"], [compatible])
         self.assertContains(response, "مواد نمونهٔ مدیترانه‌ای برای مربی")
@@ -725,20 +945,20 @@ class NutritionPlanWebTests(TestCase):
             dietary_pattern=NutritionPreferenceProfile.Pattern.VEGAN,
         )
         self.client.force_login(self.admin)
-        response = self.client.get(reverse("register:admin_nutrition_plan", args=[self.athlete.pk]))
+        response = self.client.get(reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk]))
         self.assertEqual(response.status_code, 200)
         self.assertEqual([food.pk for food in response.context["library_foods"]], [vegan.pk])
 
     def test_coach_plan_editor_is_scoped(self):
         self.client.force_login(self.coach)
-        response = self.client.get(reverse("register:admin_nutrition_plan", args=[self.athlete.pk]))
+        response = self.client.get(reverse("register:coach_nutrition_planner_user", args=[self.athlete.pk]))
         self.assertEqual(response.status_code, 200)
-        response = self.client.get(reverse("register:admin_nutrition_plan", args=[self.other_athlete.pk]))
+        response = self.client.get(reverse("register:coach_nutrition_planner_user", args=[self.other_athlete.pk]))
         self.assertEqual(response.status_code, 404)
 
     def test_admin_saves_and_publishes_plan_from_editor(self):
         self.client.force_login(self.admin)
-        url = reverse("register:admin_nutrition_plan", args=[self.athlete.pk])
+        url = reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk])
         payload = {
             "action": "save",
             "title": "برنامه وب",
@@ -760,7 +980,7 @@ class NutritionPlanWebTests(TestCase):
             "item_food_id": ["", ""],
         }
         response = self.client.post(url, payload)
-        self.assertRedirects(response, url)
+        self.assertRedirects(response, url + f"?user={self.athlete.pk}&day=1")
         plan = NutritionRecommendationPlan.objects.get(
             user=self.athlete, status=NutritionRecommendationPlan.Status.DRAFT
         )
@@ -770,12 +990,12 @@ class NutritionPlanWebTests(TestCase):
 
         payload["action"] = "publish"
         response = self.client.post(url, payload)
-        self.assertRedirects(response, url)
+        self.assertRedirects(response, url + f"?user={self.athlete.pk}&day=1")
         plan.refresh_from_db()
         self.assertEqual(plan.status, NutritionRecommendationPlan.Status.PUBLISHED)
         self.assertEqual(plan.total_net_carbs_g, Decimal("44.0"))
 
         response = self.client.post(url, {"action": "archive"})
-        self.assertRedirects(response, url)
+        self.assertRedirects(response, url + f"?user={self.athlete.pk}")
         plan.refresh_from_db()
         self.assertEqual(plan.status, NutritionRecommendationPlan.Status.ARCHIVED)

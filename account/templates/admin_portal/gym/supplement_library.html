@@ -6,61 +6,58 @@
 {% block admin_content %}
 <section class="admin-screen admin-library-screen">
     <header class="admin-screen__header admin-screen__header--split">
-        <div><h1 class="admin-screen__title">{% trans 'کتابخانه مکمل ورزشی' %}</h1><p>{% trans 'هر مورد فقط پس از ثبت منبع و بازبینی علمی در پیشنهاد خودکار استفاده می‌شود؛ ثبت در کتابخانه به‌تنهایی دوز یا تجویز شخصی ایجاد نمی‌کند.' %}</p></div>
+        <div><h1 class="admin-screen__title">{% trans 'کتابخانه مکمل ورزشی' %}</h1><p>{% trans 'پیشنهاد خودکار فقط برای مکمل‌های بازبینی‌شدهٔ گروه A با اطلاعات ایمنی کامل فعال است. مربی می‌تواند هر مکمل فعال به‌جز گروه D را به‌صورت دستی انتخاب کند؛ در این حالت یادداشت بازبینی برای موارد پرخطر الزامی است.' %}</p></div>
         <a class="admin-primary-btn" href="{% url 'register:admin_supplement_add' %}">+ {% trans 'افزودن مکمل' %}</a>
     </header>
 
-    <form method="get" class="admin-search-form supplement-library-filters" role="search">
-        <label class="sr-only" for="supplement-search">{% trans 'جستجوی مکمل' %}</label>
-        <input class="admin-input" id="supplement-search" type="search" name="q" value="{{ query }}" placeholder="{% trans 'نام مکمل یا ماده مؤثره' %}">
-        <label class="sr-only" for="supplement-goal">{% trans 'هدف مصرف' %}</label>
-        <select class="admin-input" id="supplement-goal" name="goal">
-            <option value="">{% trans 'همه اهداف' %}</option>
-            {% for value, label in goal_options %}<option value="{{ value }}" {% if value == selected_goal %}selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-        <label class="sr-only" for="supplement-status">{% trans 'وضعیت' %}</label>
-        <select class="admin-input" id="supplement-status" name="status">
-            <option value="">{% trans 'همه وضعیت‌ها' %}</option>
-            <option value="active" {% if selected_status == 'active' %}selected{% endif %}>{% trans 'فعال' %}</option>
-            <option value="inactive" {% if selected_status == 'inactive' %}selected{% endif %}>{% trans 'غیرفعال' %}</option>
-        </select>
-        <label class="sr-only" for="supplement-ais-group">{% trans 'گروه AIS' %}</label>
-        <select class="admin-input" id="supplement-ais-group" name="ais_group">
-            <option value="">{% trans 'همه گروه‌های AIS' %}</option>
-            {% for value, label in ais_group_options %}<option value="{{ value }}" {% if value == selected_ais_group %}selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-        <label class="sr-only" for="supplement-use-family">{% trans 'نوع کاربرد' %}</label>
-        <select class="admin-input" id="supplement-use-family" name="use_family">
-            <option value="">{% trans 'همه انواع کاربرد' %}</option>
-            {% for value, label in use_family_options %}<option value="{{ value }}" {% if value == selected_use_family %}selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-        <label class="sr-only" for="supplement-product-status">{% trans 'وضعیت محصول برند' %}</label>
-        <select class="admin-input" id="supplement-product-status" name="product_status">
-            <option value="">{% trans 'همه وضعیت‌های برند' %}</option>
-            {% for value, label in product_status_options %}<option value="{{ value }}" {% if value == selected_product_status %}selected{% endif %}>{{ label }}</option>{% endfor %}
-        </select>
-        <button class="admin-secondary-btn" type="submit">{% trans 'اعمال فیلتر' %}</button>
-        {% if query or selected_goal or selected_status or selected_ais_group or selected_use_family or selected_product_status %}<a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_supplement_list' %}">{% trans 'پاک کردن' %}</a>{% endif %}
-    </form>
-
-    <section class="admin-form-panel supplement-registry-panel">
-        <div class="supplement-registry-panel__heading">
-            <div><h2>{% trans 'فهرست محصولات Informed Sport' %}</h2>
-                {% if latest_registry_sync %}<p>{% trans 'آخرین تلاش' %}: {{ latest_registry_sync.started_at|date:'Y/m/d H:i' }} · {{ latest_registry_sync.get_status_display }}{% if latest_registry_sync.source_month %} · {{ latest_registry_sync.source_month }}{% endif %} · <a href="{{ latest_registry_sync.source_url }}" target="_blank" rel="noopener noreferrer">{% trans 'مشاهده منبع رسمی' %}</a></p>{% else %}<p>{% trans 'هنوز فهرستی همگام نشده است.' %} · <a href="https://sport.wetestyoutrust.com/node/144" target="_blank" rel="noopener noreferrer">{% trans 'منبع رسمی' %}</a></p>{% endif %}
+    <form method="get" class="admin-search-form supplement-library-filters supplement-filter-panel" role="search">
+        <div class="supplement-filter-panel__head">
+            <div>
+                <h2>{% trans 'جستجو و فیلتر کتابخانه' %}</h2>
+                <p>{% trans 'مکمل‌ها را بر اساس نام، هدف، وضعیت، گروه AIS و نوع کاربرد محدود کنید.' %}</p>
             </div>
-            <form method="post" action="{% url 'register:admin_supplement_registry_sync' %}">{% csrf_token %}<button class="admin-secondary-btn" type="submit">{% trans 'همگام‌سازی اکنون' %}</button></form>
+            <span class="supplement-filter-panel__count">{% trans 'موارد فعال' %}: <strong>{{ active_count }}</strong></span>
         </div>
-        <p class="admin-form-tip">{% trans 'این فهرست فقط نام برند و محصول را از منبع عمومی وارد می‌کند؛ گروه مکمل، مادهٔ مؤثره و تأیید هر بچ را مشخص نمی‌کند. محصولات جدید تا زمان بازبینی مدیر در نسخه‌ها قابل انتخاب نیستند.' %}</p>
-        <p class="admin-form-tip">{% trans 'محصول‌های تأییدشده' %}: {{ verified_product_count }} · {% trans 'مواد فعال کتابخانه' %}: {{ active_count }}</p>
-        {% if pending_products %}
-            <h3>{% trans 'محصول‌های در انتظار بازبینی' %} ({{ pending_products|length }})</h3>
-            <ul class="supplement-pending-products">
-                {% for product in pending_products %}<li><span><strong>{{ product.brand.name }}</strong> · {{ product.name_en }}</span><a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_supplement_product_review' product.pk %}">{% trans 'بازبینی و اتصال به ماده' %}</a></li>{% endfor %}
-            </ul>
-            {% if pending_products.has_other_pages %}<nav class="supplement-pending-pagination" aria-label="{% trans 'صفحه‌های محصولات در انتظار بازبینی' %}">{% if pending_products.has_previous %}<a class="admin-secondary-btn admin-secondary-btn--small" href="?pending_page={{ pending_products.previous_page_number }}">{% trans 'قبلی' %}</a>{% endif %}<span>{{ pending_products.number }} / {{ pending_products.paginator.num_pages }}</span>{% if pending_products.has_next %}<a class="admin-secondary-btn admin-secondary-btn--small" href="?pending_page={{ pending_products.next_page_number }}">{% trans 'بعدی' %}</a>{% endif %}</nav>{% endif %}
-        {% endif %}
-    </section>
-    <p class="admin-form-tip">{% trans 'موارد فعال' %}: {{ active_count }}</p>
+        <div class="supplement-filter-grid">
+            <label class="supplement-filter-field supplement-filter-field--search" for="supplement-search">
+                <span>{% trans 'جستجو' %}</span>
+                <input class="admin-input" id="supplement-search" type="search" name="q" value="{{ query }}" placeholder="{% trans 'نام مکمل یا ماده مؤثره' %}">
+            </label>
+            <label class="supplement-filter-field" for="supplement-goal">
+                <span>{% trans 'هدف مصرف' %}</span>
+                <select class="admin-input" id="supplement-goal" name="goal">
+                    <option value="">{% trans 'همه اهداف' %}</option>
+                    {% for value, label in goal_options %}<option value="{{ value }}" {% if value == selected_goal %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </label>
+            <label class="supplement-filter-field" for="supplement-status">
+                <span>{% trans 'وضعیت' %}</span>
+                <select class="admin-input" id="supplement-status" name="status">
+                    <option value="">{% trans 'همه وضعیت‌ها' %}</option>
+                    <option value="active" {% if selected_status == 'active' %}selected{% endif %}>{% trans 'فعال' %}</option>
+                    <option value="inactive" {% if selected_status == 'inactive' %}selected{% endif %}>{% trans 'غیرفعال' %}</option>
+                </select>
+            </label>
+            <label class="supplement-filter-field" for="supplement-ais-group">
+                <span>{% trans 'گروه AIS' %}</span>
+                <select class="admin-input" id="supplement-ais-group" name="ais_group">
+                    <option value="">{% trans 'همه گروه‌های AIS' %}</option>
+                    {% for value, label in ais_group_options %}<option value="{{ value }}" {% if value == selected_ais_group %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </label>
+            <label class="supplement-filter-field" for="supplement-use-family">
+                <span>{% trans 'نوع کاربرد' %}</span>
+                <select class="admin-input" id="supplement-use-family" name="use_family">
+                    <option value="">{% trans 'همه انواع کاربرد' %}</option>
+                    {% for value, label in use_family_options %}<option value="{{ value }}" {% if value == selected_use_family %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </label>
+        </div>
+        <div class="supplement-filter-actions">
+            <button class="admin-primary-btn" type="submit">{% trans 'اعمال فیلتر' %}</button>
+            {% if query or selected_goal or selected_status or selected_ais_group or selected_use_family %}<a class="admin-secondary-btn" href="{% url 'register:admin_supplement_list' %}">{% trans 'پاک کردن' %}</a>{% endif %}
+        </div>
+    </form>
     {% if items %}
         <div class="supplement-library-list">
             {% for item in items %}
@@ -73,14 +70,13 @@
                     <p>{% trans 'سازگاری با کتوژنیک' %}: {{ item.get_ketogenic_compatibility_display }} · {% trans 'کربوهیدرات خالص' %}: {{ item.net_carbs_g_per_serving|default_if_none:'نامعلوم' }} {% trans 'گرم در' %} {{ item.serving_description|default:'وعده ثبت‌نشده' }}</p>
                     {% if item.evidence_summary %}<p><strong>{% trans 'خلاصه شواهد' %}:</strong> {{ item.evidence_summary|linebreaksbr }}</p>{% endif %}
                     {% if item.evidence_sources %}<p class="nutrition-source-label"><strong>{% trans 'منابع' %}:</strong> {{ item.evidence_sources|linebreaksbr }}</p>{% else %}<p class="supplement-review-needed">{% trans 'منبع شواهد ثبت نشده است.' %}</p>{% endif %}
-                    <p>{% trans 'محصول‌های برند مرتبط' %}: {{ item.verified_product_count|default:0 }} {% trans 'تأییدشده برای انتخاب' %}</p>
-                    {% if item.brand_products.all %}<ul class="supplement-brand-product-list">{% for product in item.brand_products.all|slice:':4' %}<li><strong>{{ product.brand.name }}</strong> · {{ product.name_fa|default:product.name_en }} <span class="supplement-registry-status">{{ product.get_registry_status_display }}</span></li>{% endfor %}</ul>{% endif %}
                     {% if item.safety_notes %}<p class="supplement-safety-note">{{ item.safety_notes|linebreaksbr }}</p>{% endif %}
                     {% if item.contraindications %}<p><strong>{% trans 'موارد منع مصرف' %}:</strong> {{ item.contraindications|linebreaksbr }}</p>{% endif %}
                     {% if item.drug_interactions %}<p><strong>{% trans 'تداخل دارویی' %}:</strong> {{ item.drug_interactions|linebreaksbr }}</p>{% endif %}
                     {% if item.product_verification %}<p><strong>{% trans 'راستی‌آزمایی محصول' %}:</strong> {{ item.product_verification|linebreaksbr }}</p>{% endif %}
-                    {% if item.is_reviewed %}<p class="supplement-reviewed">{% trans 'بازبینی شده' %}{% if item.reviewed_at %} · {{ item.reviewed_at|date:'Y/m/d' }}{% endif %}</p>{% else %}<p class="supplement-review-needed">{% trans 'بازبینی علمی نشده؛ پیشنهاد خودکار فعال نیست.' %}</p>{% endif %}
+                    {% if item.is_reviewed %}<p class="supplement-reviewed">{% trans 'بازبینی شده' %}{% if item.reviewed_at %} · {{ item.reviewed_at|date:'Y/m/d' }}{% endif %}</p>{% else %}<p class="supplement-review-needed">{% trans 'بازبینی علمی نشده؛ فقط با انتخاب دستی و یادداشت بازبینی قابل استفاده است و در پیشنهاد خودکار قرار نمی‌گیرد.' %}</p>{% endif %}
                     {% if item.used_in_programs %}<p class="admin-form-tip">{% blocktrans with count=item.used_in_programs %}در {{ count }} برنامهٔ ذخیره‌شده استفاده شده است؛ غیرفعال‌سازی سابقهٔ نسخه‌ها را تغییر نمی‌دهد.{% endblocktrans %}</p>{% endif %}
+                    {% if item.used_in_nutrition_plans %}<p class="admin-form-tip">{% blocktrans with count=item.used_in_nutrition_plans %}در {{ count }} برنامهٔ تغذیهٔ ذخیره‌شده استفاده شده است.{% endblocktrans %}</p>{% endif %}
                     <footer class="supplement-card-actions">
                         <a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_supplement_edit' item.pk %}">{% trans 'ویرایش' %}</a>
                         <a class="admin-secondary-btn admin-secondary-btn--small" href="{% url 'register:admin_supplement_rules' item.pk %}">{% trans 'قواعد و دوزها' %} ({{ item.recommendation_rules.count }})</a>

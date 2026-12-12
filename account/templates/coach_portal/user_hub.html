@@ -55,10 +55,6 @@
             <span>{% trans 'تاریخچه و ویرایش اندازه‌گیری‌ها' %}</span>
             <span aria-hidden="true">‹</span>
         </a>{% endif %}
-        {% if can_view_health_records %}<a href="{% url 'register:coach_athlete_nutrition' target_user.id %}" class="admin-menu-item">
-            <span>{% trans 'برنامه تغذیه دستی (مربی/ادمین)' %}</span>
-            <span aria-hidden="true">‹</span>
-        </a>{% endif %}
     </section>
 
     <section class="admin-workout-records-section">

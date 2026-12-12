@@ -4,13 +4,12 @@ from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Prefetch
 from django.utils.translation import gettext_lazy as _
 
 from account.models import (
+    NutritionPlanSupplement,
     NutritionPreferenceProfile,
     SupplementCatalogItem,
-    SupplementBrandProduct,
     SupplementRecommendationRule,
     UserHealthRecord,
     WorkoutProgramSupplement,
@@ -125,7 +124,7 @@ class SupplementRecommendationService:
             age_min__lte=age,
         ).filter(
             models_q_for_age_max(age)
-        ).select_related("supplement").prefetch_related(cls._verified_brand_products_prefetch())
+        ).select_related("supplement")
         if goal_keys:
             rules = rules.filter(goal__in=goal_keys | {SupplementRecommendationRule.Goal.ANY})
         else:
@@ -157,7 +156,13 @@ class SupplementRecommendationService:
         return {"items": result, "warnings": warnings}
 
     @classmethod
-    def catalog_rules_for_athlete(cls, athlete):
+    def manual_catalog_for_athlete(cls, athlete):
+        """Return active supplements a coach may select manually.
+
+        Auto-suggestion remains stricter. Manual selection allows unreviewed
+        items, but flags every safety gap so the caller can require a review
+        note before saving.
+        """
         age = cls.athlete_age(athlete)
         if age is None:
             return []
@@ -167,38 +172,114 @@ class SupplementRecommendationService:
             status=UserHealthRecord.Status.ACTIVE,
             category__in=cls.HEALTH_REVIEW_CATEGORIES,
         ).exists()
-        rules = SupplementRecommendationRule.objects.filter(
-            is_active=True,
-            supplement__is_active=True,
-            supplement__is_reviewed=True,
-            supplement__ais_group__in=(
-                SupplementCatalogItem.AISGroup.A,
-                SupplementCatalogItem.AISGroup.B,
-                SupplementCatalogItem.AISGroup.C,
-            ),
-            age_min__lte=age,
-        ).filter(models_q_for_age_max(age)).select_related("supplement").prefetch_related(
-            cls._verified_brand_products_prefetch()
+        nutrition = NutritionPreferenceProfile.objects.filter(user=athlete).first()
+        goal_keys = cls.normalize_goals(getattr(nutrition, "goal", ""))
+        items = (
+            SupplementCatalogItem.objects.filter(is_active=True)
+            .exclude(ais_group=SupplementCatalogItem.AISGroup.D)
+            .prefetch_related("recommendation_rules")
+            .order_by("name", "pk")
         )
         result = []
-        for rule in rules.order_by("supplement__name", "pk"):
-            item = cls.serialize_rule(rule, source=WorkoutProgramSupplement.Source.MANUAL)
-            item["review_required"] = bool(item["review_required"] or age_review_required or health_review_required)
+        for item in items:
+            rules = [
+                rule for rule in item.recommendation_rules.all()
+                if rule.is_active
+                and rule.age_min <= age
+                and (rule.age_max is None or rule.age_max >= age)
+            ]
+            rules.sort(key=lambda rule: (
+                0 if rule.goal in goal_keys else 1 if rule.goal == SupplementRecommendationRule.Goal.ANY else 2,
+                rule.pk,
+            ))
+            best_rule = rules[0] if rules else None
+            entry = (
+                cls.serialize_rule(best_rule, source=WorkoutProgramSupplement.Source.MANUAL)
+                if best_rule is not None
+                else cls.serialize_supplement(item)
+            )
+            review_reasons = list(entry.get("review_reasons") or [])
+            if not item.is_reviewed:
+                review_reasons.append(str(_("بازبینی علمی این مکمل ثبت نشده است.")))
+            if item.ais_group == SupplementCatalogItem.AISGroup.UNCLASSIFIED:
+                review_reasons.append(str(_("گروه شواهد AIS این مکمل طبقه‌بندی نشده است.")))
             if age_review_required:
-                item["review_reasons"].append(str(_("برای افراد زیر ۱۸ سال، بازبینی متخصص الزامی است.")))
+                review_reasons.append(str(_("برای افراد زیر ۱۸ سال، بازبینی متخصص الزامی است.")))
             if health_review_required:
-                item["review_reasons"].append(str(_("سابقهٔ بیماری، دارو یا حساسیت فعال ثبت شده؛ پیش از تجویز بررسی شود.")))
-            result.append(item)
+                review_reasons.append(str(_("سابقهٔ بیماری، دارو یا حساسیت فعال ثبت شده؛ پیش از تجویز بررسی شود.")))
+            entry["review_reasons"] = list(dict.fromkeys(review_reasons))
+            entry["review_required"] = bool(
+                entry.get("review_required")
+                or not item.is_reviewed
+                or item.ais_group == SupplementCatalogItem.AISGroup.UNCLASSIFIED
+                or age_review_required
+                or health_review_required
+            )
+            entry["is_reviewed"] = item.is_reviewed
+            entry["dose_unit_options"] = [
+                [value, str(label)] for value, label in SupplementRecommendationRule.DoseUnit.choices
+            ]
+            result.append(entry)
         return result
+
+    @classmethod
+    def serialize_supplement(cls, item):
+        safety_missing = cls.safety_missing_fields(item)
+        review_reasons = []
+        if item.ais_group in (
+            SupplementCatalogItem.AISGroup.UNCLASSIFIED,
+            SupplementCatalogItem.AISGroup.B,
+            SupplementCatalogItem.AISGroup.C,
+        ):
+            review_reasons.append(
+                str(_("این مکمل در گروه %(group)s است و فقط با بازبینی و یادداشت مربی قابل افزودن است."))
+                % {"group": item.get_ais_group_display()}
+            )
+        if safety_missing:
+            review_reasons.append(
+                str(_("اطلاعات ایمنی ناقص است: %(fields)s")) % {"fields": "، ".join(safety_missing)}
+            )
+        return {
+            "rule_id": None,
+            "supplement_id": item.pk,
+            "name": item.name,
+            "active_ingredient": item.active_ingredient,
+            "category": item.category,
+            "category_label": item.get_category_display(),
+            "use_family": item.use_family,
+            "use_family_label": item.get_use_family_display(),
+            "ais_group": item.ais_group,
+            "ais_group_label": item.get_ais_group_display(),
+            "evidence_level": item.evidence_level,
+            "evidence_level_label": item.get_evidence_level_display(),
+            "evidence_summary": item.evidence_summary,
+            "evidence_sources": item.evidence_sources,
+            "dose": "",
+            "dose_min": None,
+            "dose_max": None,
+            "dose_unit": SupplementRecommendationRule.DoseUnit.SERVING,
+            "dose_unit_label": str(SupplementRecommendationRule.DoseUnit.SERVING.label),
+            "frequency": "",
+            "timing": "",
+            "duration": "",
+            "monitoring_notes": "",
+            "goal": "",
+            "goal_label": "",
+            "rationale": "",
+            "safety_notes": item.safety_notes,
+            "contraindications": item.contraindications,
+            "drug_interactions": item.drug_interactions,
+            "product_verification": item.product_verification,
+            "source": WorkoutProgramSupplement.Source.MANUAL,
+            "safety_data_complete": not safety_missing,
+            "review_required": bool(review_reasons),
+            "review_reasons": review_reasons,
+            "confirmed": False,
+        }
 
     @classmethod
     def serialize_rule(cls, rule, *, source=WorkoutProgramSupplement.Source.MANUAL):
         item = rule.supplement
-        brand_products = getattr(item, "verified_brand_products", None)
-        if brand_products is None:
-            brand_products = item.brand_products.filter(
-                registry_status=SupplementBrandProduct.RegistryStatus.VERIFIED
-            ).select_related("brand").order_by("brand__name", "name_en")
         safety_missing = cls.safety_missing_fields(item)
         review_reasons = []
         if item.ais_group in (SupplementCatalogItem.AISGroup.B, SupplementCatalogItem.AISGroup.C):
@@ -250,17 +331,6 @@ class SupplementRecommendationService:
                 or item.ais_group in (SupplementCatalogItem.AISGroup.B, SupplementCatalogItem.AISGroup.C)
             ),
             "review_reasons": review_reasons,
-            "brand_products": [
-                {
-                    "id": product.pk,
-                    "brand": product.brand.name,
-                    "name": product.name_fa or product.name_en,
-                    "name_en": product.name_en,
-                    "product_type_label": product.get_product_type_display() if product.product_type else "",
-                    "registry_month": product.registry_month,
-                }
-                for product in brand_products
-            ],
             "confirmed": False,
         }
 
@@ -273,18 +343,16 @@ class SupplementRecommendationService:
             f"duration:{rule.duration} | monitoring:{rule.monitoring_notes}"
         )
 
-    @staticmethod
-    def _verified_brand_products_prefetch():
-        return Prefetch(
-            "supplement__brand_products",
-            queryset=SupplementBrandProduct.objects.filter(
-                registry_status=SupplementBrandProduct.RegistryStatus.VERIFIED
-            ).select_related("brand").order_by("brand__name", "name_en"),
-            to_attr="verified_brand_products",
-        )
-
     @classmethod
     def normalize_program_payload(cls, payload, *, athlete, actor):
+        """Validate a mixed rule-based or rule-less manual supplement payload.
+
+        Manual selection allows any active supplement except AIS group D.
+        Rule-less items are accepted when the coach supplies a positive dose,
+        a valid unit and a frequency, and a review note whenever the item is
+        unreviewed, unclassified, in group B/C, missing safety data, or the
+        athlete is a minor or has an active health record.
+        """
         if not isinstance(payload, list):
             raise ValidationError({"supplements": _("فهرست مکمل‌های برنامه معتبر نیست.")})
         if len(payload) > cls.MAX_ITEMS_PER_PROGRAM:
@@ -293,8 +361,6 @@ class SupplementRecommendationService:
         age = cls.athlete_age(athlete)
         if payload and age is None:
             raise ValidationError({"supplements": _("برای ثبت مکمل، سن ورزشکار باید مشخص باشد.")})
-        if payload and age < 18 and any(not str(item.get("review_note") or "").strip() for item in payload if isinstance(item, dict)):
-            raise ValidationError({"supplements": _("برای ثبت دستی مکمل برای فرد زیر ۱۸ سال، یادداشت بازبینی متخصص الزامی است.")})
         health_review_required = bool(payload) and UserHealthRecord.objects.filter(
             user=athlete,
             status=UserHealthRecord.Status.ACTIVE,
@@ -307,39 +373,64 @@ class SupplementRecommendationService:
             field = f"supplements[{index}]"
             if not isinstance(raw, dict):
                 raise ValidationError({field: _("هر مکمل باید یک شیء معتبر باشد.")})
-            rule_id = cls._positive_int(raw.get("rule_id"), f"{field}.rule_id")
-            rule = SupplementRecommendationRule.objects.select_related("supplement").filter(
-                pk=rule_id,
-                is_active=True,
-                supplement__is_active=True,
-                supplement__is_reviewed=True,
-            ).first()
-            if rule is None:
-                raise ValidationError({field: _("قاعده یا مکمل انتخاب‌شده فعال و بازبینی‌شده نیست.")})
-            if rule.supplement.ais_group in (
-                SupplementCatalogItem.AISGroup.UNCLASSIFIED,
-                SupplementCatalogItem.AISGroup.D,
-            ):
-                raise ValidationError({field: _("مکمل‌های طبقه‌بندی‌نشده یا گروه D برای افزودن به برنامه مجاز نیستند.")})
-            if age < rule.age_min or (rule.age_max is not None and age > rule.age_max):
-                raise ValidationError({field: _("این قاعده برای سن ورزشکار مجاز نیست.")})
-            if rule.supplement_id in seen:
-                raise ValidationError({field: _("یک مکمل را فقط یک بار می‌توان به برنامه افزود.")})
-            seen.add(rule.supplement_id)
+            rule = None
+            supplement = None
+            rule_id_raw = raw.get("rule_id")
+            supplement_id_raw = raw.get("supplement_id")
+            if rule_id_raw not in (None, ""):
+                rule_id = cls._positive_int(rule_id_raw, f"{field}.rule_id")
+                rule = SupplementRecommendationRule.objects.select_related("supplement").filter(
+                    pk=rule_id,
+                    is_active=True,
+                    supplement__is_active=True,
+                ).first()
+                if rule is None:
+                    raise ValidationError({field: _("قاعده انتخاب‌شده فعال نیست یا مکمل آن غیرفعال شده است.")})
+                supplement = rule.supplement
+            elif supplement_id_raw not in (None, ""):
+                supplement_id = cls._positive_int(supplement_id_raw, f"{field}.supplement_id")
+                supplement = SupplementCatalogItem.objects.filter(pk=supplement_id).first()
+                if supplement is None:
+                    raise ValidationError({field: _("مکمل انتخاب‌شده پیدا نشد.")})
+            else:
+                raise ValidationError({field: _("شناسهٔ مکمل یا قاعدهٔ انتخاب الزامی است.")})
 
+            if not supplement.is_active:
+                raise ValidationError({field: _("مکمل انتخاب‌شده غیرفعال است.")})
+            if supplement.ais_group == SupplementCatalogItem.AISGroup.D:
+                raise ValidationError({field: _("مکمل‌های گروه D برای افزودن به برنامه مجاز نیستند.")})
+            if supplement.pk in seen:
+                raise ValidationError({field: _("یک مکمل را فقط یک بار می‌توان به برنامه افزود.")})
+            seen.add(supplement.pk)
+
+            if rule is not None and (age < rule.age_min or (rule.age_max is not None and age > rule.age_max)):
+                raise ValidationError({field: _("این قاعده برای سن ورزشکار مجاز نیست.")})
+
+            raw_dose = raw.get("dose")
+            if rule is not None and raw_dose in (None, ""):
+                raw_dose = rule.suggested_dose
+            if raw_dose in (None, ""):
+                raise ValidationError({f"{field}.dose": _("مقدار مصرف را وارد کنید.")})
             try:
-                dose = Decimal(normalize_digits(str(raw.get("dose", rule.suggested_dose))).strip())
+                dose = Decimal(normalize_digits(str(raw_dose)).strip())
             except (InvalidOperation, TypeError, ValueError):
                 raise ValidationError({f"{field}.dose": _("مقدار مصرف معتبر نیست.")})
-            if dose < rule.dose_min or dose > rule.dose_max:
+            if dose <= 0:
+                raise ValidationError({f"{field}.dose": _("مقدار مصرف باید بزرگ‌تر از صفر باشد.")})
+            if rule is not None and (dose < rule.dose_min or dose > rule.dose_max):
                 raise ValidationError({f"{field}.dose": _("مقدار مصرف باید در بازهٔ %(minimum)s تا %(maximum)s %(unit)s باشد.") % {
                     "minimum": rule.dose_min,
                     "maximum": rule.dose_max,
                     "unit": rule.get_dose_unit_display(),
                 }})
-            unit = str(raw.get("dose_unit") or rule.dose_unit)
-            if unit != rule.dose_unit:
-                raise ValidationError({f"{field}.dose_unit": _("واحد مقدار باید با واحد قاعدهٔ کتابخانه یکسان باشد.")})
+            if rule is not None:
+                unit = str(raw.get("dose_unit") or rule.dose_unit)
+                if unit != rule.dose_unit:
+                    raise ValidationError({f"{field}.dose_unit": _("واحد مقدار باید با واحد قاعدهٔ کتابخانه یکسان باشد.")})
+            else:
+                unit = str(raw.get("dose_unit") or SupplementRecommendationRule.DoseUnit.SERVING)
+                if unit not in SupplementRecommendationRule.DoseUnit.values:
+                    raise ValidationError({f"{field}.dose_unit": _("واحد مقدار معتبر نیست.")})
 
             source = str(raw.get("source") or WorkoutProgramSupplement.Source.MANUAL)
             if source not in WorkoutProgramSupplement.Source.values:
@@ -347,53 +438,54 @@ class SupplementRecommendationService:
             if raw.get("confirmed") is not True:
                 raise ValidationError({f"{field}.confirmed": _("پیش از ذخیره، افزودن این مکمل را تأیید کنید.")})
             if source == WorkoutProgramSupplement.Source.AUTO:
+                if rule is None:
+                    raise ValidationError({field: _("پیشنهاد خودکار باید به یک قاعدهٔ کتابخانه متصل باشد.")})
                 goals = raw.get("goals") or [rule.goal]
                 suggested = cls.suggestions_for_athlete(athlete=athlete, goals=goals)["items"]
                 if not any(item["rule_id"] == rule.pk for item in suggested):
                     raise ValidationError({field: _("این مکمل دیگر واجد شرایط پیشنهاد خودکار نیست؛ برنامه را دوباره بررسی کنید.")})
 
             review_note = str(raw.get("review_note") or "").strip()
-            if rule.supplement.ais_group in (
-                SupplementCatalogItem.AISGroup.B,
-                SupplementCatalogItem.AISGroup.C,
-            ) and not review_note:
-                raise ValidationError({f"{field}.review_note": _("برای مکمل گروه B یا C، یادداشت بازبینی انسانی الزامی است.")})
-            safety_missing = cls.safety_missing_fields(rule.supplement)
-            if (rule.requires_human_review or health_review_required or safety_missing) and not review_note:
-                raise ValidationError({f"{field}.review_note": _("برای این مکمل یادداشت بازبینی الزامی است.")})
-            frequency = str(raw.get("frequency") or rule.frequency).strip()
-            timing = str(raw.get("timing") or rule.timing).strip()
+            safety_missing = cls.safety_missing_fields(supplement)
+            review_required = bool(
+                not supplement.is_reviewed
+                or supplement.ais_group in (
+                    SupplementCatalogItem.AISGroup.UNCLASSIFIED,
+                    SupplementCatalogItem.AISGroup.B,
+                    SupplementCatalogItem.AISGroup.C,
+                )
+                or safety_missing
+                or (rule is not None and rule.requires_human_review)
+                or (age is not None and age < 18)
+                or health_review_required
+            )
+            if review_required and not review_note:
+                raise ValidationError({f"{field}.review_note": _("برای این مکمل یادداشت بازبینی انسانی الزامی است.")})
+
+            frequency = str(raw.get("frequency") or (rule.frequency if rule else "")).strip()
+            timing = str(raw.get("timing") or (rule.timing if rule else "")).strip()
             if not frequency or len(frequency) > 120:
                 raise ValidationError({f"{field}.frequency": _("دفعات مصرف را با حداکثر ۱۲۰ نویسه وارد کنید.")})
             if len(timing) > 120 or len(review_note) > 2000:
                 raise ValidationError({field: _("زمان مصرف یا یادداشت بازبینی بیش از حد طولانی است.")})
 
-            brand_product = None
-            brand_product_snapshot = ""
-            raw_product_id = raw.get("brand_product_id")
-            if raw_product_id not in (None, ""):
-                product_id = cls._positive_int(raw_product_id, f"{field}.brand_product_id")
-                brand_product = SupplementBrandProduct.objects.select_related("brand").filter(
-                    pk=product_id,
-                    registry_status=SupplementBrandProduct.RegistryStatus.VERIFIED,
-                    supplements=rule.supplement,
-                ).first()
-                if brand_product is None:
-                    raise ValidationError({f"{field}.brand_product_id": _("محصول برند انتخاب‌شده در فهرست جاری تأیید نشده یا به این مکمل مرتبط نیست.")})
-                brand_product_snapshot = f"{brand_product.brand.name} · {brand_product.name_fa or brand_product.name_en}"[:240]
-
             normalized.append({
-                "supplement": rule.supplement,
+                "supplement": supplement,
                 "rule": rule,
                 "dose": dose,
-                "dose_unit": rule.dose_unit,
+                "dose_unit": unit,
                 "frequency": frequency,
                 "timing": timing,
+                "duration_snapshot": rule.duration if rule else "",
+                "monitoring_notes_snapshot": rule.monitoring_notes if rule else "",
+                "goal_snapshot": rule.goal if rule else "",
+                "rationale_snapshot": rule.rationale if rule else "",
+                "rule_snapshot": cls.rule_snapshot(rule) if rule else f"manual | supplement:{supplement.pk}",
                 "source": source,
                 "human_reviewed": True,
                 "review_note": review_note,
-                "brand_product": brand_product,
-                "brand_product_snapshot": brand_product_snapshot,
+                "brand_product": None,
+                "brand_product_snapshot": "",
                 "added_by": actor,
             })
         return normalized
@@ -430,12 +522,12 @@ class SupplementRecommendationService:
                 dose_unit=item["dose_unit"],
                 frequency=item["frequency"],
                 timing=item["timing"],
-                duration_snapshot=item["rule"].duration,
-                monitoring_notes_snapshot=item["rule"].monitoring_notes,
-                goal_snapshot=item["rule"].goal,
-                rationale_snapshot=item["rule"].rationale,
+                duration_snapshot=item["duration_snapshot"],
+                monitoring_notes_snapshot=item["monitoring_notes_snapshot"],
+                goal_snapshot=item["goal_snapshot"],
+                rationale_snapshot=item["rationale_snapshot"],
                 safety_notes_snapshot=item["supplement"].safety_notes,
-                rule_snapshot=cls.rule_snapshot(item["rule"]),
+                rule_snapshot=item["rule_snapshot"],
                 prescribed_by_snapshot=(
                     getattr(actor, "display_name", "") or getattr(actor, "fullname", "") or ""
                 )[:150],
@@ -446,6 +538,81 @@ class SupplementRecommendationService:
             )
             for item in normalized
         ])
+
+    @classmethod
+    @transaction.atomic
+    def save_nutrition_supplements(cls, *, plan, payload, athlete, actor):
+        if payload is None:
+            return
+        normalized = cls.normalize_program_payload(payload, athlete=athlete, actor=actor)
+        plan.supplement_items.all().delete()
+        NutritionPlanSupplement.objects.bulk_create([
+            NutritionPlanSupplement(
+                plan=plan,
+                supplement=item["supplement"],
+                rule=item["rule"],
+                name_snapshot=item["supplement"].name,
+                active_ingredient_snapshot=item["supplement"].active_ingredient,
+                use_family_snapshot=item["supplement"].use_family,
+                ais_group_snapshot=item["supplement"].ais_group,
+                dose=item["dose"],
+                dose_unit=item["dose_unit"],
+                frequency=item["frequency"],
+                timing=item["timing"],
+                duration_snapshot=item["duration_snapshot"],
+                monitoring_notes_snapshot=item["monitoring_notes_snapshot"],
+                goal_snapshot=item["goal_snapshot"],
+                rationale_snapshot=item["rationale_snapshot"],
+                safety_notes_snapshot=item["supplement"].safety_notes,
+                rule_snapshot=item["rule_snapshot"],
+                prescribed_by_snapshot=(
+                    getattr(actor, "display_name", "") or getattr(actor, "fullname", "") or ""
+                )[:150],
+                source=item["source"],
+                human_reviewed=item["human_reviewed"],
+                review_note=item["review_note"],
+                added_by=actor,
+            )
+            for item in normalized
+        ])
+
+    @staticmethod
+    def serialize_nutrition_items(plan):
+        goal_labels = dict(SupplementRecommendationRule.Goal.choices)
+        return [
+            {
+                "id": item.pk,
+                "supplement_id": item.supplement_id,
+                "rule_id": item.rule_id,
+                "name": item.name_snapshot,
+                "active_ingredient": item.active_ingredient_snapshot,
+                "use_family": item.use_family_snapshot,
+                "use_family_label": item.get_use_family_snapshot_display() if item.use_family_snapshot else "",
+                "ais_group": item.ais_group_snapshot,
+                "ais_group_label": item.get_ais_group_snapshot_display() if item.ais_group_snapshot else "",
+                "dose": str(item.dose),
+                "dose_unit": item.dose_unit,
+                "dose_unit_label": item.get_dose_unit_display(),
+                "dose_unit_options": [
+                    [value, str(label)] for value, label in SupplementRecommendationRule.DoseUnit.choices
+                ],
+                "frequency": item.frequency,
+                "timing": item.timing,
+                "duration": item.duration_snapshot,
+                "monitoring_notes": item.monitoring_notes_snapshot,
+                "goal": item.goal_snapshot,
+                "goal_label": goal_labels.get(item.goal_snapshot, ""),
+                "rationale": item.rationale_snapshot,
+                "safety_notes": item.safety_notes_snapshot,
+                "rule_snapshot": item.rule_snapshot,
+                "prescribed_by": item.prescribed_by_snapshot,
+                "source": item.source,
+                "human_reviewed": item.human_reviewed,
+                "review_note": item.review_note,
+                "confirmed": True,
+            }
+            for item in plan.supplement_items.all()
+        ]
 
     @staticmethod
     def serialize_program_items(program):

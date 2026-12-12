@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from django.db.models import Count, Prefetch, Q
+
 from home.constants import HOME_LATEST_BLOG_LIMIT, HOME_RELATED_ARTICLE_LIMIT
-from home.models import ArticleBlogModel, CategoryBlog
+from home.models import ArticleBlogModel, BlogSubCategory, CategoryBlog
 
 
 class ArticleSelector:
@@ -15,7 +17,24 @@ class ArticleSelector:
 
     @staticmethod
     def get_blog_categories():
-        return CategoryBlog.objects.order_by("id")
+        public_subcategories = BlogSubCategory.objects.annotate(
+            public_article_count=Count(
+                "articles",
+                filter=Q(articles__publication_status=ArticleBlogModel.PublicationStatus.APPROVED),
+                distinct=True,
+            )
+        ).filter(public_article_count__gt=0).order_by("sort_order", "id")
+        return (
+            CategoryBlog.objects.annotate(
+                public_article_count=Count(
+                    "article_categories",
+                    filter=Q(article_categories__publication_status=ArticleBlogModel.PublicationStatus.APPROVED),
+                    distinct=True,
+                )
+            )
+            .prefetch_related(Prefetch("subcategories", queryset=public_subcategories))
+            .order_by("id")
+        )
 
     @staticmethod
     def get_blog_subcategories():
@@ -31,9 +50,11 @@ class ArticleSelector:
             .order_by("-id")
         )
         if category:
-            queryset = queryset.filter(language_kinds__title__icontains=category)
+            queryset = queryset.filter(language_kinds__slug=category)
         if subcategory:
-            queryset = queryset.filter(subcategory__title__icontains=subcategory)
+            queryset = queryset.filter(subcategory__slug=subcategory)
+            if category:
+                queryset = queryset.filter(subcategory__category__slug=category)
         return queryset
 
     @staticmethod

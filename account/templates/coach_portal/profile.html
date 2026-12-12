@@ -1,7 +1,9 @@
 {% extends 'coach_portal/_shell.html' %}
 {% load i18n %}
+{% load static %}
 
 {% block title %}{% blocktrans %}پروفایل مربی | ایگوفیت{% endblocktrans %}{% endblock %}
+{% block coach_page_css %}<link rel="stylesheet" href="{% static 'css/coach-resumes.css' %}">{% endblock %}
 
 {% block coach_content %}
 <section class="admin-screen admin-coach-portal-screen">
@@ -10,34 +12,13 @@
     </header>
 
     <p class="admin-screen__lead">
-        {% trans 'بیوگرافی، عکس آواتار و شماره تماس خود را به‌روزرسانی کنید. برای تغییر رمز عبور از لینک «تغییر رمز عبور» در منو استفاده کنید.' %}
+        {% trans 'بیوگرافی و تصویر عمومی مربی را همراه با اطلاعات رزومه به‌روز کنید. شماره تماس فقط برای مدیریت حساب استفاده می‌شود و در سایت نمایش داده نخواهد شد.' %}
     </p>
 
     <section class="admin-panel-card">
         <form method="post" enctype="multipart/form-data" class="admin-form-grid admin-form-grid--stacked">
             {% csrf_token %}
-            {{ form.non_field_errors }}
-
-            <div class="field-group admin-form-grid__full">
-                <label for="{{ form.biography.id_for_label }}">{{ form.biography.label }}</label>
-                {{ form.biography }}
-                {{ form.biography.errors }}
-            </div>
-
-            <div class="field-group">
-                <label for="{{ form.phone.id_for_label }}">{{ form.phone.label }}</label>
-                {{ form.phone }}
-                {{ form.phone.errors }}
-            </div>
-
-            <div class="field-group">
-                <label for="{{ form.profile_picture.id_for_label }}">{{ form.profile_picture.label }}</label>
-                {% if request.user.profile_picture %}
-                    <img src="{{ request.user.profile_picture.url }}" alt="{{ request.user.fullname }}" class="admin-avatar-preview" loading="lazy">
-                {% endif %}
-                {{ form.profile_picture }}
-                {{ form.profile_picture.errors }}
-            </div>
+            {% include 'partials/coach_resume_editor_fields.html' %}
 
             <button type="submit" class="admin-primary-btn">{% trans 'ذخیره تغییرات' %}</button>
         </form>

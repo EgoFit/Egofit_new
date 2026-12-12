@@ -9,6 +9,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from account.models import NutritionFoodItem
+from account.services.nutrition_food_classifier_service import NutritionFoodClassifierService
 from account.services.nutrition_food_import_service import (
     API_NINJAS_URL,
     USDA_SEARCH_URL,
@@ -193,8 +194,7 @@ class Command(BaseCommand):
             )
             if not translated_name:
                 note += " ترجمه خودکار در دسترس نبود؛ نام انگلیسی حفظ شد."
-            objects.append(
-                NutritionFoodItem(
+            food = NutritionFoodItem(
                     name=name,
                     name_en=name_en,
                     category=row["category"],
@@ -220,7 +220,9 @@ class Command(BaseCommand):
                     is_active=False,
                     is_reviewed=False,
                 )
-            )
+            for field, value in NutritionFoodClassifierService.classify(food).items():
+                setattr(food, field, value)
+            objects.append(food)
 
         if not objects:
             raise CommandError("All prepared rows conflict with existing food names.")

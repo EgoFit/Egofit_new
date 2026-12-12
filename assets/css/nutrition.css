@@ -975,6 +975,7 @@
     display: grid;
     gap: 6px;
     min-width: 0;
+    padding-bottom: 15px;
 }
 
 .nutrition-plan-form .field-group label {

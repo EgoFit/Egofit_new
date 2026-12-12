@@ -47,8 +47,9 @@
                         <span class="admin-coach-card__athletes"><strong>{{ coach.active_athlete_count }}</strong> {% trans 'شاگرد فعال' %}</span>
                         <div class="admin-coach-card__links">
                             {% if coach.latest_application.resume %}
-                                <a href="{{ coach.latest_application.resume.url }}" target="_blank" rel="noopener">{% trans 'رزومه' %}</a>
+                                <a href="{% url 'register:admin_coach_application_resume' coach.latest_application.pk %}">{% trans 'رزومه درخواست' %}</a>
                             {% endif %}
+                            {% if coach.is_coach and not coach.is_admin %}<a href="{% url 'register:admin_coach_resume' coach.id %}">{% trans 'ویرایش رزومه عمومی' %}</a>{% endif %}
                             <a href="{% url 'register:admin_user_hub' coach.id %}">{% trans 'پروفایل' %}</a>
                         </div>
                     </div>

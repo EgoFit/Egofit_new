@@ -1,0 +1,31 @@
+{% load i18n %}
+
+<nav class="blog-taxonomy" aria-label="{% trans 'دسته‌بندی مقالات وبلاگ' %}">
+    <a class="blog-taxonomy__all{% if not active_category and not active_subcategory %} is-active{% endif %}"
+       href="{% url 'home:blog' %}"{% if not active_category and not active_subcategory %} aria-current="page"{% endif %}>
+        {% trans 'همهٔ مقاله‌ها' %}
+    </a>
+    {% for category in categories %}
+        <details class="blog-taxonomy__category"{% if active_category == category.slug %} open{% endif %}>
+            <summary>
+                <span>{{ category.title }}</span>
+                <span class="blog-taxonomy__count">{{ category.public_article_count }}</span>
+            </summary>
+            <div class="blog-taxonomy__items">
+                <a class="blog-taxonomy__item{% if active_category == category.slug and not active_subcategory %} is-active{% endif %}"
+                   href="{% url 'home:blog' %}?category={{ category.slug }}"{% if active_category == category.slug and not active_subcategory %} aria-current="page"{% endif %}>
+                    {% trans 'همهٔ مقاله‌های این دسته' %}
+                </a>
+                {% for subcategory in category.subcategories.all %}
+                    <a class="blog-taxonomy__item blog-taxonomy__item--child{% if active_category == category.slug and active_subcategory == subcategory.slug %} is-active{% endif %}"
+                       href="{% url 'home:blog' %}?category={{ category.slug }}&amp;subcategory={{ subcategory.slug }}"{% if active_category == category.slug and active_subcategory == subcategory.slug %} aria-current="page"{% endif %}>
+                        <span>{{ subcategory.title }}</span>
+                        <span class="blog-taxonomy__count">{{ subcategory.public_article_count }}</span>
+                    </a>
+                {% empty %}
+                    <span class="blog-taxonomy__empty">{% trans 'زیربخشی ثبت نشده است.' %}</span>
+                {% endfor %}
+            </div>
+        </details>
+    {% endfor %}
+</nav>

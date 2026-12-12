@@ -784,7 +784,7 @@ def coach_supplements(request):
 
 
 NUTRITION_FOOD_FIELDS = (
-    "name", "name_en", "category", "serving_description", "serving_grams", "note", "evidence_sources",
+    "name", "name_en", "category", "plan_role", "cost_tier", "nutrition_basis", "serving_description", "serving_grams", "note", "evidence_sources",
     "calories_kcal", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_alcohols_g", "micronutrients",
     "meal_slots", "dietary_patterns", "goal_tags", "somatotype_tags",
     "exclusion_tags", "cuisine_tags",
@@ -800,6 +800,11 @@ def _serialize_nutrition_food(item):
         "name_en": item.name_en,
         "category": item.category,
         "category_label": item.get_category_display(),
+        "plan_role": item.plan_role,
+        "plan_role_label": item.get_plan_role_display(),
+        "cost_tier": item.cost_tier,
+        "nutrition_basis": item.nutrition_basis,
+        "auto_plan_status": item.auto_plan_status,
         "serving_description": item.serving_description,
         "serving_grams": json_value(item.serving_grams),
         "note": item.note,
@@ -837,7 +842,11 @@ def _save_nutrition_food(request, *, instance=None):
     unknown = set(data) - set(NUTRITION_FOOD_FIELDS)
     if unknown:
         raise ValidationError({"fields": f"Unsupported fields: {', '.join(sorted(unknown))}"})
-    form_data = _merged_model_data(instance, data, NUTRITION_FOOD_FIELDS) if instance else data
+    form_data = _merged_model_data(instance, data, NUTRITION_FOOD_FIELDS) if instance else dict(data)
+    if instance is None:
+        for field_name in ("cost_tier", "nutrition_basis"):
+            if field_name not in form_data:
+                form_data[field_name] = NutritionFoodItem._meta.get_field(field_name).get_default()
     form = NutritionFoodItemForm(form_data, instance=instance)
     if not form.is_valid():
         raise ValidationError(form.errors)
@@ -882,6 +891,9 @@ def admin_nutrition_foods(request):
         queryset = queryset.filter(is_active=False)
     elif status == "unreviewed":
         queryset = queryset.filter(is_reviewed=False)
+    plan_status = (request.GET.get("plan_status") or "").strip()
+    if plan_status in NutritionFoodItem.AutoPlanStatus.values:
+        queryset = queryset.filter(auto_plan_status=plan_status)
     return ok(_page(request, queryset, _serialize_nutrition_food))
 
 
@@ -922,6 +934,13 @@ def _serialize_nutrition_plan(plan, *, include_internal):
         "id": plan.pk,
         "title": plan.title,
         "status": plan.status,
+        "source": plan.source,
+        "days_count": plan.days_count,
+        "generation_settings": plan.generation_settings,
+        "targets": plan.targets_snapshot,
+        "warnings": plan.generation_warnings,
+        "safety_acknowledged_at": json_value(plan.safety_acknowledged_at),
+        "safety_acknowledged_by": plan.safety_acknowledged_by_id,
         "ketogenic_protocol": plan.ketogenic_protocol,
         "ketogenic_protocol_label": plan.get_ketogenic_protocol_display(),
         "fasting_protocol": plan.fasting_protocol,
@@ -947,8 +966,10 @@ def _serialize_nutrition_plan(plan, *, include_internal):
             {
                 "id": item.pk,
                 "food_id": item.food_id,
+                "day_number": item.day_number,
                 "name": item.name_snapshot,
                 "amount": item.amount_text,
+                "grams": json_value(item.grams),
                 "meal": item.meal,
                 "meal_time": item.meal_time.strftime("%H:%M") if item.meal_time else None,
                 "calories_kcal": json_value(item.calories_kcal),
@@ -966,9 +987,18 @@ def _serialize_nutrition_plan(plan, *, include_internal):
             }
             for item in plan.items.all()
         ],
+        "supplements": SupplementRecommendationService.serialize_nutrition_items(plan),
     }
     if include_internal:
         payload["internal_note"] = plan.internal_note
+        from account.services.nutrition_autoplan_service import NutritionAutoPlanService
+
+        medical_review = NutritionAutoPlanService.medical_review_status(plan.user, plan)
+        payload["medical_review"] = {
+            **medical_review,
+            "acknowledged_at": json_value(plan.medical_review_acknowledged_at),
+            "acknowledged_by": plan.medical_review_acknowledged_by_id,
+        }
     return payload
 
 
@@ -978,7 +1008,7 @@ def _plan_bundle(user, *, include_internal):
         NutritionRecommendationPlan.objects.filter(
             user=user, status=NutritionRecommendationPlan.Status.DRAFT
         )
-        .prefetch_related("items")
+        .prefetch_related("items", "supplement_items")
         .order_by("-updated_at", "-pk")
         .first()
     )
@@ -986,7 +1016,7 @@ def _plan_bundle(user, *, include_internal):
         NutritionRecommendationPlan.objects.filter(
             user=user, status=NutritionRecommendationPlan.Status.PUBLISHED
         )
-        .prefetch_related("items")
+        .prefetch_related("items", "supplement_items")
         .order_by("-published_at", "-pk")
         .first()
     )
@@ -1016,11 +1046,80 @@ def _save_plan_from_request(request, user, *, instance=None):
     allowed = {
         "title", "athlete_note", "internal_note", "valid_from", "valid_to",
         "ketogenic_protocol", "fasting_protocol", "eating_window_start", "eating_window_end", "workout_time", "items",
+        "source", "days_count", "generation_settings", "targets_snapshot", "generation_warnings", "safety_acknowledged",
+        "supplements",
     }
     unknown = set(data) - allowed
     if unknown:
         raise ValidationError({"fields": f"Unsupported fields: {', '.join(sorted(unknown))}"})
     return NutritionPlanService.save_plan(user=user, data=data, instance=instance, actor=request.user)
+
+
+def _nutrition_autoplan_settings(data):
+    allowed = {
+        "title", "goal", "energy_goal", "dietary_pattern", "fasting_base_pattern", "fasting_protocol",
+        "ketogenic_protocol", "meals_per_day", "snacks_per_day", "training_time", "workout_time",
+        "budget_level", "calorie_adjustment", "days_count", "eating_window_start",
+        "preferred_food_ids", "disliked_food_ids", "only_day",
+    }
+    unknown = set(data) - allowed
+    if unknown:
+        raise ValidationError({"fields": f"Unsupported fields: {', '.join(sorted(unknown))}"})
+    return data
+
+
+@api_endpoint
+@api_methods("GET")
+@api_auth_required
+@api_admin_permission_required("manage_health_records")
+def admin_user_nutrition_plan_targets(request, user_id):
+    from account.services.nutrition_autoplan_service import NutritionAutoPlanService
+
+    user = get_object_or_404(User, pk=user_id)
+    return ok({"targets": NutritionAutoPlanService.resolve_targets(user, request.GET.dict())})
+
+
+@api_endpoint
+@api_methods("POST")
+@api_auth_required
+@api_admin_permission_required("manage_health_records")
+def admin_user_nutrition_plan_generate(request, user_id):
+    from account.services.nutrition_autoplan_service import NutritionAutoPlanService
+
+    user = get_object_or_404(User, pk=user_id)
+    plan = NutritionAutoPlanService.generate(
+        user=user, settings=_nutrition_autoplan_settings(request_data(request)), actor=request.user
+    )
+    _audit(request.user, "nutrition_plan.generate", object_type="user", object_id=user.pk)
+    return ok(_plan_bundle(user, include_internal=True), status=201)
+
+
+@api_endpoint
+@api_methods("GET")
+@api_auth_required
+@api_coach_capability_required("coach_view_health_records")
+@api_coach_required
+def coach_athlete_nutrition_plan_targets(request, athlete_id):
+    from account.services.nutrition_autoplan_service import NutritionAutoPlanService
+
+    athlete = _coach_athlete(request, athlete_id)
+    return ok({"targets": NutritionAutoPlanService.resolve_targets(athlete, request.GET.dict())})
+
+
+@api_endpoint
+@api_methods("POST")
+@api_auth_required
+@api_coach_capability_required("coach_view_health_records")
+@api_coach_required
+def coach_athlete_nutrition_plan_generate(request, athlete_id):
+    from account.services.nutrition_autoplan_service import NutritionAutoPlanService
+
+    athlete = _coach_athlete(request, athlete_id)
+    plan = NutritionAutoPlanService.generate(
+        user=athlete, settings=_nutrition_autoplan_settings(request_data(request)), actor=request.user
+    )
+    _audit(request.user, "athlete.nutrition_plan.generate", object_type="user", object_id=athlete.pk)
+    return ok(_plan_bundle(athlete, include_internal=True), status=201)
 
 
 @api_endpoint
@@ -1049,7 +1148,17 @@ def admin_user_nutrition_plan_publish(request, user_id):
     ).order_by("-updated_at").first()
     if draft is None:
         return error("no_draft", "No draft nutrition plan exists.", status=409)
-    plan = NutritionPlanService.publish(plan=draft, actor=request.user)
+    publish_data = request_data(request)
+    if publish_data.get("acknowledge_safety") is True:
+        draft.safety_acknowledged_by = request.user
+        draft.safety_acknowledged_at = timezone.now()
+        draft.save(update_fields=["safety_acknowledged_by", "safety_acknowledged_at", "updated_at"])
+    plan = NutritionPlanService.publish(
+        plan=draft,
+        actor=request.user,
+        medical_review_acknowledged=publish_data.get("acknowledge_medical_review") is True,
+        medical_review_fingerprint=publish_data.get("medical_review_fingerprint", ""),
+    )
     _audit(request.user, "nutrition_plan.publish", object_type="user", object_id=user.pk)
     return ok(_serialize_nutrition_plan(plan, include_internal=True))
 
@@ -1098,7 +1207,17 @@ def coach_athlete_nutrition_plan_publish(request, athlete_id):
     ).order_by("-updated_at").first()
     if draft is None:
         return error("no_draft", "No draft nutrition plan exists.", status=409)
-    plan = NutritionPlanService.publish(plan=draft, actor=request.user)
+    publish_data = request_data(request)
+    if publish_data.get("acknowledge_safety") is True:
+        draft.safety_acknowledged_by = request.user
+        draft.safety_acknowledged_at = timezone.now()
+        draft.save(update_fields=["safety_acknowledged_by", "safety_acknowledged_at", "updated_at"])
+    plan = NutritionPlanService.publish(
+        plan=draft,
+        actor=request.user,
+        medical_review_acknowledged=publish_data.get("acknowledge_medical_review") is True,
+        medical_review_fingerprint=publish_data.get("medical_review_fingerprint", ""),
+    )
     _audit(request.user, "athlete.nutrition_plan.publish", object_type="user", object_id=athlete.pk)
     return ok(_serialize_nutrition_plan(plan, include_internal=True))
 
@@ -1725,7 +1844,10 @@ def coach_review_training_recommendation(request, athlete_id, recommendation_id)
         coach_note=note,
     )
     _audit(request.user, "training.recommendation.review", object_type="training_recommendation", object_id=recommendation.pk)
-    return ok({"recommendation": ProgressionRecommendationService.serialize(recommendation), "applied_to_program": False})
+    return ok({
+        "recommendation": ProgressionRecommendationService.serialize(recommendation),
+        "applied_to_program": bool(recommendation.applied_to_program_id),
+    })
 
 
 def _measurement_payload(data) -> dict:

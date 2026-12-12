@@ -259,32 +259,124 @@
 
 /* Supplement library filters and evidence cards */
 .supplement-library-filters {
-    grid-template-columns: minmax(190px, 1.5fr) repeat(5, minmax(135px, 1fr)) auto auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
     align-items: end;
+    gap: 12px;
+    min-width: 0;
+    max-width: 100%;
     margin-block: 1rem;
     padding: 1rem;
     border: 1px solid rgba(52, 84, 209, .16);
     border-radius: 1.1rem;
     background: color-mix(in srgb, var(--admin-surface, #fff) 88%, #eef2ff);
+    overflow: hidden;
+}
+
+.supplement-library-filters > * {
+    min-width: 0;
+    max-width: 100%;
 }
 
 .supplement-library-filters .admin-input,
 .supplement-library-filters .admin-secondary-btn {
     min-height: 44px;
+    width: 100%;
+    max-width: 100%;
+}
+
+.supplement-filter-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.supplement-filter-panel__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.supplement-filter-panel__head h2 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 900;
+}
+
+.supplement-filter-panel__head p {
+    margin: 2px 0 0;
+    color: #6b7280;
+    font-size: .8rem;
+    line-height: 1.7;
+}
+
+.supplement-filter-panel__count {
+    flex: 0 0 auto;
+    padding: .35rem .7rem;
+    border-radius: 999px;
+    background: rgba(52, 84, 209, .1);
+    color: #3454d1;
+    font-size: .78rem;
+    font-weight: 700;
+}
+
+.supplement-filter-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+    gap: 12px;
+    min-width: 0;
+}
+
+.supplement-filter-field {
+    display: grid;
+    gap: .3rem;
+    min-width: 0;
+    color: #475569;
+    font-size: .78rem;
+    font-weight: 700;
+}
+
+.supplement-filter-field .admin-input {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.supplement-filter-field--search {
+    grid-column: span 2;
+}
+
+.supplement-filter-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.supplement-filter-actions .admin-primary-btn,
+.supplement-filter-actions .admin-secondary-btn {
+    width: auto;
+    min-width: 120px;
 }
 
 .supplement-library-list {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
     gap: 1rem;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .supplement-library-card {
     display: grid;
     align-content: start;
     gap: .65rem;
+    min-width: 0;
+    max-width: 100%;
     padding: 1rem;
     border-radius: 1.1rem;
+    overflow: hidden;
 }
 
 .supplement-library-card > header {
@@ -292,6 +384,10 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: .75rem;
+}
+
+.supplement-library-card > header > div {
+    min-width: 0;
 }
 
 .supplement-library-card h2 {
@@ -304,6 +400,20 @@
     margin: 0;
     font-size: .8rem;
     line-height: 1.8;
+}
+
+.supplement-library-card h2,
+.supplement-library-card p,
+.supplement-library-card li,
+.supplement-library-card summary {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+@media (max-width: 719.98px) {
+    .supplement-filter-field--search {
+        grid-column: auto;
+    }
 }
 
 .nutrition-library-form-section {
@@ -530,7 +640,35 @@
 }
 
 .nutrition-library-filters {
-    grid-template-columns: minmax(170px, 1.5fr) repeat(3, minmax(125px, 1fr)) auto auto;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+}
+
+.nutrition-meal-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .4rem;
+    min-width: 0;
+}
+
+.nutrition-meal-chip {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: .2rem .55rem;
+    border: 1px solid rgba(52, 84, 209, .18);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--admin-surface, #fff) 88%, #e0e7ff);
+    color: #1e3a8a;
+    font-size: .78rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.nutrition-meal-chip--empty {
+    border-color: rgba(148, 163, 184, .35);
+    background: rgba(148, 163, 184, .1);
+    color: #64748b;
 }
 
 .nutrition-pagination {
@@ -3326,6 +3464,12 @@
         width: min(820px, 100%);
     }
 
+    /* Library list screens need room for multi-column cards and filter grids. */
+    .admin-screen.admin-library-screen {
+        width: min(1120px, 100%);
+        overflow-x: hidden;
+    }
+
     .admin-dashboard .admin-screen.admin-coach-management-screen {
         width: min(920px, 100%);
     }
@@ -4549,6 +4693,22 @@
     color: #3454d1;
     font-size: 0.74rem;
     font-weight: 900;
+}
+
+.admin-health-alerts__carousel-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    margin: 0 0 14px;
+    color: #64748b;
+    font-size: 0.78rem;
+    font-weight: 800;
+}
+
+.admin-health-alerts__carousel-controls[hidden],
+.admin-health-alerts__slides > [hidden] {
+    display: none !important;
 }
 
 .admin-health-alert {

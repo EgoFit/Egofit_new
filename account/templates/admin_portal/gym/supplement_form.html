@@ -36,13 +36,6 @@
         </section>
         <div class="supplement-form-actions"><button class="admin-primary-btn" type="submit">{% trans 'ذخیره' %}</button><a class="admin-secondary-btn" href="{% url 'register:admin_supplement_list' %}">{% trans 'انصراف' %}</a></div>
     </form>
-    {% if item %}
-        <section class="admin-form-panel supplement-linked-products">
-            <h2>{% trans 'محصول‌های برند مرتبط با این ماده' %}</h2>
-            <p class="admin-form-tip">{% trans 'برای اتصال محصول رسمی، آن را از فهرست برند بازبینی کنید. حضور نام در فهرست به‌تنهایی تأیید مادهٔ مؤثره یا هر بچ محصول نیست.' %}</p>
-            {% if brand_products %}<ul>{% for product in brand_products %}<li><strong>{{ product.brand.name }}</strong> · {{ product.name_fa|default:product.name_en }} · {{ product.get_registry_status_display }}{% if product.registry_month %} · {{ product.registry_month }}{% endif %} <a href="{% url 'register:admin_supplement_product_review' product.pk %}">{% trans 'بازبینی' %}</a></li>{% endfor %}</ul>{% else %}<p>{% trans 'هنوز محصول برندی به این ماده متصل نشده است.' %}</p>{% endif %}
-        </section>
-    {% endif %}
 </section>
 {% endblock %}
 

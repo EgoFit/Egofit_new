@@ -297,8 +297,10 @@ def nutrition_preferences(request):
             "energy_goal": profile.energy_goal,
             "dietary_pattern": profile.dietary_pattern,
             "meals_per_day": profile.meals_per_day,
+            "snacks_per_day": profile.snacks_per_day,
             "training_time": profile.training_time,
             "fasting_protocol": profile.fasting_protocol,
+            "ketogenic_protocol": profile.ketogenic_protocol,
             "preferred_eating_window_start": profile.preferred_eating_window_start.strftime("%H:%M") if profile.preferred_eating_window_start else None,
             "preferred_eating_window_end": profile.preferred_eating_window_end.strftime("%H:%M") if profile.preferred_eating_window_end else None,
             "max_prep_minutes": profile.max_prep_minutes,
@@ -308,6 +310,8 @@ def nutrition_preferences(request):
             "dietary_exclusions": profile.dietary_exclusions,
             "structured_exclusions": profile.structured_exclusions_list,
             "cuisine_preferences": profile.cuisine_preferences_list,
+            "preferred_foods": list(profile.preferred_foods.values_list("pk", flat=True)),
+            "disliked_food_items": list(profile.disliked_food_items.values_list("pk", flat=True)),
         }
         current.update(patch_data)
         data = current
@@ -328,6 +332,7 @@ def nutrition_preferences(request):
     profile = form.save(commit=False)
     profile.user = request.user
     profile.save()
+    form.save_m2m()
     return ok({"saved": True, "preferences": _nutrition_preferences_payload(profile)})
 
 
@@ -338,8 +343,12 @@ def _nutrition_preferences_payload(profile):
             "energy_goal": "",
             "dietary_pattern": "",
             "meals_per_day": None,
+            "snacks_per_day": None,
             "training_time": "",
             "fasting_protocol": "",
+            "ketogenic_protocol": "",
+            "preferred_foods": [],
+            "disliked_food_items": [],
             "preferred_eating_window_start": None,
             "preferred_eating_window_end": None,
             "max_prep_minutes": None,
@@ -359,9 +368,13 @@ def _nutrition_preferences_payload(profile):
         "dietary_pattern": profile.dietary_pattern,
         "dietary_pattern_label": profile.get_dietary_pattern_display(),
         "meals_per_day": profile.meals_per_day,
+        "snacks_per_day": profile.snacks_per_day,
+        "preferred_foods": list(profile.preferred_foods.values_list("pk", flat=True)),
+        "disliked_food_items": list(profile.disliked_food_items.values_list("pk", flat=True)),
         "training_time": profile.training_time,
         "training_time_label": profile.get_training_time_display(),
         "fasting_protocol": profile.fasting_protocol,
+        "ketogenic_protocol": profile.ketogenic_protocol,
         "fasting_protocol_label": profile.get_fasting_protocol_display(),
         "preferred_eating_window_start": profile.preferred_eating_window_start.strftime("%H:%M") if profile.preferred_eating_window_start else None,
         "preferred_eating_window_end": profile.preferred_eating_window_end.strftime("%H:%M") if profile.preferred_eating_window_end else None,

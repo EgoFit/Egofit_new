@@ -327,3 +327,70 @@ test("Swiper card counts match the four screen bands", async ({ page }) => {
   expect(Object.keys(breakpoints[".col3-swiper-slider"]).map(Number).sort((a, b) => a - b)).toEqual([0, 440, 970]);
   expect(Object.keys(breakpoints[".col4-swiper-slider"]).map(Number).sort((a, b) => a - b)).toEqual([0, 440, 760, 970]);
 });
+
+test("library filter panel and cards stay inside the parent at every width", async ({ page }) => {
+  await page.setContent(`
+    <body class="admin-dashboard" dir="rtl">
+      <main class="admin-app">
+        <div class="admin-app__layout">
+          <aside class="admin-app__sidebar">Sidebar</aside>
+          <section class="admin-app__content">
+            <section class="admin-screen admin-library-screen">
+              <form class="admin-search-form supplement-library-filters supplement-filter-panel">
+                <div class="supplement-filter-panel__head">
+                  <div><h2>جستجو و فیلتر کتابخانه</h2><p>مکمل‌ها را بر اساس نام، هدف و گروه محدود کنید.</p></div>
+                  <span class="supplement-filter-panel__count">موارد فعال: <strong>29</strong></span>
+                </div>
+                <div class="supplement-filter-grid">
+                  <label class="supplement-filter-field supplement-filter-field--search"><span>جستجو</span><input class="admin-input" type="search" value=""></label>
+                  <label class="supplement-filter-field"><span>هدف مصرف</span><select class="admin-input"><option>همه اهداف</option></select></label>
+                  <label class="supplement-filter-field"><span>وضعیت</span><select class="admin-input"><option>همه وضعیت‌ها</option></select></label>
+                  <label class="supplement-filter-field"><span>گروه AIS</span><select class="admin-input"><option>همه گروه‌ها</option></select></label>
+                  <label class="supplement-filter-field"><span>نوع کاربرد</span><select class="admin-input"><option>همه انواع</option></select></label>
+                </div>
+                <div class="supplement-filter-actions"><button class="admin-primary-btn" type="button">اعمال فیلتر</button><a class="admin-secondary-btn" href="#">پاک کردن</a></div>
+              </form>
+              <div class="supplement-library-list">
+                ${[1, 2, 3].map(() => `
+                  <article class="admin-form-panel supplement-library-card">
+                    <header><div><h2>کراتین مونوهیدرات با نام بسیار طولانی برای آزمون شکستن متن</h2><p>مکمل عملکردی · گروه A · پودر</p></div><span class="supplement-status is-active">فعال</span></header>
+                    <p class="nutrition-meal-chips"><strong>وعده‌های مناسب:</strong><span class="nutrition-meal-chip">صبحانه</span><span class="nutrition-meal-chip">قبل از تمرین</span><span class="nutrition-meal-chip">بعد از تمرین</span></p>
+                    <p>شواهد: بالا · سازگاری غذایی: همه‌چیزخوار · کربوهیدرات خالص: نامعلوم</p>
+                    <p>این یک متن طولانی برای بررسی سرریز کارت در عرض‌های کوچک است و باید بدون بیرون‌زدگی از والد شکسته شود.</p>
+                  </article>`).join("")}
+              </div>
+            </section>
+          </section>
+        </div>
+        <nav class="admin-bottom-nav">Bottom navigation</nav>
+      </main>
+    </body>
+  `);
+  await addStyles(page, [
+    "assets/css/tokens.css",
+    "assets/css/app.css",
+    "assets/css/account.css",
+    "assets/css/admin-portal.css",
+    "assets/css/dashboard-polish.css",
+    "assets/css/account-mobile.css",
+    "assets/css/responsive.css",
+  ]);
+
+  for (const width of [390, 768, 1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const state = await page.evaluate(() => {
+      const form = document.querySelector(".supplement-library-filters");
+      const screen = document.querySelector(".admin-library-screen").getBoundingClientRect();
+      const cards = [...document.querySelectorAll(".supplement-library-card")].map((card) => card.getBoundingClientRect());
+      return {
+        pageWidth: document.documentElement.scrollWidth,
+        formOverflow: form.scrollWidth - form.clientWidth,
+        screenRight: screen.right,
+        cardOverflowRight: Math.max(...cards.map((card) => card.right)) - screen.right,
+      };
+    });
+    expect(state.pageWidth, `page width at ${width}`).toBeLessThanOrEqual(width + 1);
+    expect(state.formOverflow, `form overflow at ${width}`).toBeLessThanOrEqual(1);
+    expect(state.cardOverflowRight, `card overflow at ${width}`).toBeLessThanOrEqual(1);
+  }
+});

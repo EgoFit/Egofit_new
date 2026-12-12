@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import jdatetime
+import json
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import update_session_auth_hash
@@ -14,7 +15,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils.decorators import method_decorator
 from django.utils import timezone
-from django.utils.http import urlencode
+from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.utils.translation import gettext_lazy as _
 from django.views import View
 from django.views.decorators.cache import never_cache
@@ -46,6 +47,8 @@ from account.admin_forms import (
 from account.froms import (
     CoachApplicationForm,
     CoachProfileForm,
+    CoachResumeEntryFormSet,
+    CoachResumeProfileForm,
     ExerciseSuggestionForm,
     PasswordChanged,
 )
@@ -57,6 +60,7 @@ from account.models import (
     ClientDocument,
     ClientMedia,
     CoachApplication,
+    CoachResumeProfile,
     CoachRequest,
     ExerciseSuggestion,
     MoodReminderSubscription,
@@ -68,6 +72,7 @@ from account.models import (
     SomatotypeAssessment,
     NutritionPreferenceProfile,
     NutritionFoodItem,
+    NutritionPlannerSettings,
     NutritionRecommendationPlan,
     WorkoutSetResult,
 )
@@ -262,7 +267,7 @@ class AdminSearchView(StaffPageMixin, TemplateView):
             }
         )
         context["health_alerts"] = (
-            health_alert_service.get_alerts(self.request.user)
+            health_alert_service.get_alerts(self.request.user, unreviewed_only=True)
             if context["can_manage_health_records"]
             else []
         )
@@ -860,6 +865,12 @@ class TrainingRecommendationQueueView(StaffPageMixin, TemplateView):
                     and tab == "pending"
                     and selected.status == TrainingAdjustmentRecommendation.Status.PENDING
                 ),
+                "selected_can_override_automatic": bool(
+                    selected
+                    and selected.decision_source == TrainingAdjustmentRecommendation.DecisionSource.AUTOMATION
+                    and selected.status in service.APPROVED_STATUSES
+                    and selected.applied_to_program_id is None
+                ),
                 "search_query": query,
                 "user_filter": user_id,
                 "queue_filter_action": self.request.path,
@@ -960,6 +971,9 @@ class TrainingRecommendationReviewView(StaffPageMixin, View):
                 _("بازبینی %(count)s حرکت جلسه ثبت شد و از صف انتظار خارج شد.") % {"count": reviewed_count},
             )
 
+        if request.POST.get("override_automatic") == "1":
+            return self._redirect_to_queue(request, selected_id=recommendation_id, tab="archive")
+
         remaining = service.pending_group_queryset(
             request.user,
             coach_scope=getattr(request, "portal_access_mode", None) == "coach",
@@ -1002,7 +1016,12 @@ class TrainingRecommendationReviewView(StaffPageMixin, View):
             params["user"] = user_filter
         if selected_id:
             params["selected"] = selected_id
-        return redirect(f"{reverse('register:admin_training_recommendations')}?{urlencode(params)}")
+        route_name = (
+            "register:coach_training_recommendations"
+            if getattr(request, "portal_access_mode", None) == "coach"
+            else "register:admin_training_recommendations"
+        )
+        return redirect(f"{reverse(route_name)}?{urlencode(params)}")
 
 
 class AdminUserFilesView(StaffUserMixin, TemplateView):
@@ -1619,19 +1638,60 @@ class AdminUserAnalysisView(StaffUserMixin, TemplateView):
             body_composition=context.get("analysis_body_composition"),
             somatotype=context.get("somatotype_assessment"),
         )
-        context["nutrition_plan_editor_url"] = reverse(
-            "register:admin_nutrition_plan", args=[self.target_user.pk]
-        )
+        nutrition_route = "register:coach_nutrition_planner_user" if getattr(self.request, "portal_access_mode", "") == "coach" else "register:admin_nutrition_planner_user"
+        context["nutrition_plan_editor_url"] = reverse(nutrition_route, args=[self.target_user.pk])
         return context
 
 
+# Display order for plan rows: main meals stay in contiguous blocks and the
+# workout snacks sit between blocks (never inside a main-meal block).
+_MEAL_DISPLAY_ORDER = {
+    "breakfast": 0,
+    "pre_workout": 1,
+    "lunch": 2,
+    "post_workout": 3,
+    "dinner": 4,
+    "snack": 5,
+    "snack_2": 5,
+    "snack_3": 5,
+}
+
+
+def _plan_row_sort_key(item):
+    if isinstance(item, dict):
+        day = item.get("day_number") or 1
+        meal = item.get("meal") or ""
+    else:
+        day = item.day_number or 1
+        meal = item.meal or ""
+    return (day, _MEAL_DISPLAY_ORDER.get(str(meal).strip().lower(), 99))
+
+
 class AdminNutritionPlanView(StaffUserMixin, View):
-    """Coach/admin editor for manually curated athlete nutrition plans."""
+    """Coach/admin editor for automatic and manually curated nutrition plans."""
 
     admin_permission_required = "manage_health_records"
     coach_capability_required = "coach_view_health_records"
-    template_name = "admin_portal/nutrition_plan_editor.html"
-    active_section = "analysis"
+    template_name = "admin_portal/nutrition_planner.html"
+    active_section = "nutrition_planner"
+    PLANNER_SETTING_KEYS = (
+        "title",
+        "goal",
+        "energy_goal",
+        "dietary_pattern",
+        "fasting_base_pattern",
+        "fasting_protocol",
+        "ketogenic_protocol",
+        "meals_per_day",
+        "snacks_per_day",
+        "training_time",
+        "budget_level",
+        "calorie_adjustment",
+        "days_count",
+        "eating_window_start",
+        "preferred_food_ids",
+        "disliked_food_ids",
+    )
 
     def _draft(self):
         return (
@@ -1639,13 +1699,15 @@ class AdminNutritionPlanView(StaffUserMixin, View):
                 user=self.target_user,
                 status=NutritionRecommendationPlan.Status.DRAFT,
             )
-            .prefetch_related("items")
+            .prefetch_related("items__food")
             .order_by("-updated_at", "-pk")
             .first()
         )
 
-    def _context(self, form, draft):
+    def _context(self, form, draft, items=None, active_day=None, planner_settings_override=None):
         from account.services.nutrition_guidance_service import NutritionGuidanceService
+        from account.services.nutrition_plan_service import NutritionPlanService
+        from account.services.supplement_service import SupplementRecommendationService
 
         analysis = admin_portal_service.get_analysis_context(self.target_user)
         guidance = NutritionGuidanceService.build(
@@ -1654,22 +1716,109 @@ class AdminNutritionPlanView(StaffUserMixin, View):
             somatotype=self.target_user.somatotype_assessments.first(),
         )
         preferences = getattr(self.target_user, "nutrition_preferences", None)
-        dietary_pattern = getattr(preferences, "dietary_pattern", "") or ""
+        is_coach = getattr(self.request, "portal_access_mode", "") == "coach"
+        planner_settings = self._planner_settings(preferences, draft, planner_settings_override)
+        food_pattern = planner_settings.get("dietary_pattern") or "none"
+        if food_pattern == "fasting":
+            food_pattern = planner_settings.get("fasting_base_pattern") or "none"
         foods = list(NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name"))
         foods = [
             food for food in foods
-            if NutritionGuidanceService.food_matches_pattern(food, dietary_pattern)
+            if NutritionGuidanceService.food_matches_pattern(food, food_pattern)
         ]
         vegan_example_foods = [
             food for food in NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name")
             if NutritionGuidanceService.food_matches_pattern(food, NutritionPreferenceProfile.Pattern.VEGAN)
-        ][:12] if dietary_pattern != NutritionPreferenceProfile.Pattern.KETOGENIC else []
+        ][:12] if not is_coach and food_pattern != NutritionPreferenceProfile.Pattern.KETOGENIC else []
         mediterranean_example_foods = [
             food for food in NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name")
             if NutritionGuidanceService.food_matches_pattern(
                 food, NutritionPreferenceProfile.Pattern.MEDITERRANEAN
             )
-        ][:12] if dietary_pattern == NutritionPreferenceProfile.Pattern.MEDITERRANEAN else []
+        ][:12] if not is_coach and food_pattern == NutritionPreferenceProfile.Pattern.MEDITERRANEAN else []
+        planner_foods = list(
+            NutritionFoodItem.objects.filter(
+                is_active=True,
+                is_reviewed=True,
+                auto_plan_status=NutritionFoodItem.AutoPlanStatus.APPROVED,
+            ).exclude(plan_role__in=("", NutritionFoodItem.PlanRole.EXCLUDED)).order_by("name")
+        )
+        selectable_food_ids = {str(food.pk) for food in planner_foods}
+        for key in ("preferred_food_ids", "disliked_food_ids"):
+            selected_ids = planner_settings.get(key) or []
+            if not isinstance(selected_ids, (list, tuple)):
+                selected_ids = []
+            planner_settings[key] = [
+                str(food_id)
+                for food_id in selected_ids
+                if str(food_id) in selectable_food_ids
+            ]
+        if items is None:
+            display_items = list(draft.items.all()) if draft else []
+            for item in display_items:
+                item.meal = NutritionPlanService.compatible_meal_for_food(item.food, item.meal)
+        else:
+            foods_by_id = {str(food.pk): food for food in foods}
+            display_items = [
+                {
+                    "food_id": item.get("food_id") or "",
+                    "day_number": item.get("day_number") or 1,
+                    "name_snapshot": item.get("name") or "",
+                    "amount_text": item.get("amount") or "",
+                    "grams": item.get("grams"),
+                    "meal": NutritionPlanService.compatible_meal_for_food(
+                        foods_by_id.get(str(item.get("food_id") or "")),
+                        item.get("meal") or "lunch",
+                    ),
+                    "meal_time": item.get("meal_time") or "",
+                    "calories_kcal": item.get("calories_kcal") or 0,
+                    "protein_g": item.get("protein_g") or 0,
+                    "carbs_g": item.get("carbs_g") or 0,
+                    "fat_g": item.get("fat_g") or 0,
+                    "fiber_g": item.get("fiber_g"),
+                    "sugar_alcohols_g": item.get("sugar_alcohols_g"),
+                    "note": item.get("note") or "",
+                    "macros_source": item.get("macros_source") or "manual",
+                }
+                for item in items
+            ]
+        display_items = sorted(display_items, key=_plan_row_sort_key)
+        try:
+            requested_day = active_day
+            if requested_day is None:
+                requested_day = self.request.POST.get("day_number") if self.request.method == "POST" else self.request.GET.get("day")
+            active_day = int(requested_day or 1)
+        except (TypeError, ValueError):
+            active_day = 1
+        max_days = draft.days_count if draft else 1
+        active_day = max(1, min(active_day, max_days))
+        food_library = [
+            {
+                "id": food.pk,
+                "name": food.name,
+                "description": food.note or food.serving_description or "",
+                "amount": food.serving_description or "",
+                "serving_grams": float(food.serving_grams) if food.serving_grams is not None else None,
+                "nutrition_basis": food.nutrition_basis,
+                "calories": float(food.calories_kcal),
+                "protein": float(food.protein_g),
+                "carbs": float(food.carbs_g),
+                "fat": float(food.fat_g),
+                "fiber": float(food.fiber_g) if food.fiber_g is not None else None,
+                "sugar_alcohols": float(food.sugar_alcohols_g) if food.sugar_alcohols_g is not None else None,
+                "meal": NutritionPlanService.default_meal_for_food(food),
+                "meal_slots": list(food.meal_slots or []),
+                "meal_groups": NutritionPlanService.meal_groups_for_food(food),
+                "meal_values": NutritionPlanService.meal_values_for_food(food),
+                "role_ranks": {
+                    group: NutritionPlanService.food_role_rank(food, group)
+                    for group in NutritionPlanService.MEAL_GROUPS
+                },
+                "plan_role": food.plan_role or "",
+                "plan_role_label": food.get_plan_role_display() if food.plan_role else _("سایر"),
+            }
+            for food in foods
+        ]
         return {
             "target_user": self.target_user,
             "athlete_fasting_preference": (
@@ -1684,11 +1833,19 @@ class AdminNutritionPlanView(StaffUserMixin, View):
             ),
             "form": form,
             "draft": draft,
-            "items": list(draft.items.all()) if draft else [],
+            "items": display_items,
+            "food_library_json": food_library,
+            "active_day": active_day,
+            "safety_acknowledged": bool(
+                self.request.POST.get("safety_acknowledged") == "on"
+                or (draft and draft.safety_acknowledged_at)
+            ),
+            "medical_review": self._medical_review_status(draft),
+            "day_numbers": range(1, (draft.days_count if draft else 1) + 1),
             "library_foods": foods,
             "vegan_example_foods": vegan_example_foods,
             "mediterranean_example_foods": mediterranean_example_foods,
-            "library_foods_are_pattern_filtered": dietary_pattern not in {
+            "library_foods_are_pattern_filtered": food_pattern not in {
                 "", NutritionPreferenceProfile.Pattern.NO_PREFERENCE, NutritionPreferenceProfile.Pattern.OTHER,
             },
             "published_plan": NutritionRecommendationPlan.objects.filter(
@@ -1701,15 +1858,149 @@ class AdminNutritionPlanView(StaffUserMixin, View):
                 ("lunch", _("ناهار")),
                 ("dinner", _("شام")),
                 ("snack", _("میان‌وعده")),
+                ("snack_2", _("میان‌وعدهٔ دوم")),
+                ("snack_3", _("میان‌وعدهٔ سوم")),
                 ("pre_workout", _("قبل از تمرین")),
                 ("post_workout", _("بعد از تمرین")),
             ],
-            "active_section": "analysis",
-            "portal_page_title": _("برنامه تغذیه"),
+            "meal_group_choices": [
+                ("breakfast", _("صبحانه")),
+                ("lunch", _("ناهار")),
+                ("dinner", _("شام")),
+                ("snack", _("میان‌وعده‌ها")),
+            ],
+            "active_section": "nutrition_planner",
+            "portal_page_title": _("برنامه‌ریزی غذایی خودکار"),
+            "preferences": preferences,
+            "planner_settings": planner_settings,
+            "planner_foods": planner_foods,
+            "nutrition_goals": NutritionPreferenceProfile.Goal.choices,
+            "energy_goals": NutritionPreferenceProfile.EnergyGoal.choices,
+            "dietary_patterns": NutritionPreferenceProfile.Pattern.choices,
+            "fasting_protocols": NutritionPreferenceProfile.FastingProtocol.choices,
+            "ketogenic_protocols": NutritionPreferenceProfile.KetogenicProtocol.choices,
+            "training_times": NutritionPreferenceProfile.TrainingTime.choices,
+            "budget_levels": NutritionPreferenceProfile.BudgetLevel.choices,
+            "calorie_adjustments": (
+                ("none", _("بدون تعدیل")), ("minus_500", _("۵۰۰- کیلوکالری")),
+                ("minus_1000", _("۱۰۰۰- کیلوکالری")), ("minus_20", _("۲۰٪- از TDEE")),
+                ("plus_500", _("۵۰۰+ کیلوکالری")), ("plus_1000", _("۱۰۰۰+ کیلوکالری")),
+                ("plus_20", _("۲۰٪+ از TDEE")),
+            ),
+            "target_preview": self._target_preview(planner_settings),
+            "supplement_catalog": SupplementRecommendationService.manual_catalog_for_athlete(self.target_user),
+            "plan_supplements": (
+                SupplementRecommendationService.serialize_nutrition_items(draft)
+                if draft
+                else []
+            ),
         }
 
-    def get(self, request, user_id):
-        draft = self._draft()
+    def _planner_settings(self, preferences, draft, override=None):
+        preferred_food_ids = []
+        disliked_food_ids = []
+        if preferences:
+            preferred_food_ids = list(preferences.preferred_foods.values_list("pk", flat=True))
+            disliked_food_ids = list(preferences.disliked_food_items.values_list("pk", flat=True))
+        dietary_pattern = getattr(preferences, "dietary_pattern", "") or "none"
+        fasting_base_pattern = getattr(preferences, "dietary_pattern", "") or "none"
+        if (
+            fasting_base_pattern not in NutritionPreferenceProfile.Pattern.values
+            or fasting_base_pattern == NutritionPreferenceProfile.Pattern.OTHER
+        ):
+            fasting_base_pattern = "none"
+        if preferences and preferences.fasting_protocol:
+            dietary_pattern = "fasting"
+        settings = {
+            "title": "",
+            "goal": getattr(preferences, "goal", "") or NutritionPreferenceProfile.Goal.GENERAL,
+            "energy_goal": getattr(preferences, "energy_goal", "") or "",
+            "dietary_pattern": dietary_pattern,
+            "fasting_base_pattern": fasting_base_pattern,
+            "fasting_protocol": getattr(preferences, "fasting_protocol", "") or "",
+            "ketogenic_protocol": getattr(preferences, "ketogenic_protocol", "") or "skd",
+            "meals_per_day": getattr(preferences, "meals_per_day", None) or 3,
+            "snacks_per_day": (
+                preferences.snacks_per_day
+                if preferences and preferences.snacks_per_day is not None
+                else 1
+            ),
+            "training_time": getattr(preferences, "training_time", "") or "none",
+            "budget_level": getattr(preferences, "budget_level", "") or "medium",
+            "calorie_adjustment": "",
+            "days_count": (
+                draft.days_count
+                if draft and draft.source == NutritionRecommendationPlan.Source.AUTOMATIC
+                else 7
+            ),
+            "eating_window_start": (
+                preferences.preferred_eating_window_start.strftime("%H:%M")
+                if preferences and preferences.preferred_eating_window_start else "09:00"
+            ),
+            "preferred_food_ids": preferred_food_ids,
+            "disliked_food_ids": disliked_food_ids,
+        }
+        saved = NutritionPlannerSettings.objects.filter(
+            athlete=self.target_user,
+            responsible=self.request.user,
+        ).first()
+        if saved and isinstance(saved.settings, dict):
+            settings.update(saved.settings)
+        else:
+            # Older plans have no staff-specific settings row. Reuse a plan's
+            # snapshot only for the staff member who created it.
+            previous_plan = None
+            if draft and draft.source == NutritionRecommendationPlan.Source.AUTOMATIC:
+                if draft.created_by_id == self.request.user.pk:
+                    previous_plan = draft
+            if previous_plan is None:
+                previous_plan = NutritionRecommendationPlan.objects.filter(
+                    user=self.target_user,
+                    source=NutritionRecommendationPlan.Source.AUTOMATIC,
+                    created_by=self.request.user,
+                ).order_by("-updated_at", "-pk").first()
+            if previous_plan and isinstance(previous_plan.generation_settings, dict):
+                settings.update(previous_plan.generation_settings)
+        if override is not None:
+            settings.update(override)
+        return {key: settings[key] for key in self.PLANNER_SETTING_KEYS if key in settings}
+
+    def _target_preview(self, planner_settings):
+        from account.services.nutrition_autoplan_service import NutritionAutoPlanService
+
+        settings = {
+            key: planner_settings.get(key, "")
+            for key in (
+                "dietary_pattern",
+                "fasting_base_pattern",
+                "goal",
+                "energy_goal",
+                "ketogenic_protocol",
+                "training_time",
+                "calorie_adjustment",
+            )
+        }
+        try:
+            return NutritionAutoPlanService.resolve_targets(self.target_user, settings)
+        except ValidationError as exc:
+            return {"error": "; ".join(exc.messages)}
+
+    def _save_planner_settings(self, responsible, settings):
+        snapshot = {key: settings.get(key, "") for key in self.PLANNER_SETTING_KEYS}
+        for key in ("preferred_food_ids", "disliked_food_ids"):
+            selected_ids = settings.get(key) or []
+            snapshot[key] = (
+                [str(food_id) for food_id in selected_ids]
+                if isinstance(selected_ids, (list, tuple))
+                else []
+            )
+        NutritionPlannerSettings.objects.update_or_create(
+            athlete=self.target_user,
+            responsible=responsible,
+            defaults={"settings": snapshot},
+        )
+
+    def _meta_form(self, draft):
         initial = {
             "title": draft.title if draft else _("برنامه تغذیه %(name)s") % {"name": self.target_user.fullname},
             "ketogenic_protocol": draft.ketogenic_protocol if draft else "",
@@ -1722,10 +2013,59 @@ class AdminNutritionPlanView(StaffUserMixin, View):
             "valid_from": draft.valid_from if draft else None,
             "valid_to": draft.valid_to if draft else None,
         }
-        return render(request, self.template_name, self._context(NutritionPlanMetaForm(initial=initial), draft))
+        return NutritionPlanMetaForm(initial=initial)
+
+    def _medical_review_status(self, draft):
+        from account.services.nutrition_autoplan_service import NutritionAutoPlanService
+
+        return NutritionAutoPlanService.medical_review_status(self.target_user, draft)
+
+    def get(self, request, user_id):
+        if getattr(request.resolver_match, "url_name", "") in {"admin_nutrition_plan", "coach_athlete_nutrition"}:
+            return redirect(self._planner_url(self.target_user.pk, request))
+        draft = self._draft()
+        return render(request, self.template_name, self._context(self._meta_form(draft), draft))
 
     def post(self, request, user_id):
         from account.services.nutrition_plan_service import NutritionPlanService
+        from account.services.nutrition_autoplan_service import NutritionAutoPlanService
+
+        if getattr(request.resolver_match, "url_name", "") in {"admin_nutrition_plan", "coach_athlete_nutrition"}:
+            return redirect(self._planner_url(self.target_user.pk, request))
+
+        action = request.POST.get("action", "save")
+        if action in {"generate", "regenerate_day"}:
+            settings = self._generation_settings(request)
+            if action == "regenerate_day":
+                draft = self._draft()
+                if draft is None or draft.source != NutritionRecommendationPlan.Source.AUTOMATIC:
+                    messages.error(request, _("برای بازتولید یک روز، ابتدا برنامهٔ خودکار بسازید."))
+                    return redirect(self._planner_url(self.target_user.pk, request))
+                settings = {
+                    **(draft.generation_settings or {}),
+                    "days_count": draft.days_count,
+                    "only_day": request.POST.get("day_number"),
+                }
+            try:
+                with transaction.atomic():
+                    NutritionAutoPlanService.generate(user=self.target_user, settings=settings, actor=request.user)
+                    if action == "generate":
+                        self._save_planner_settings(request.user, settings)
+                messages.success(request, _("پیش‌نویس برنامهٔ تغذیه ساخته شد؛ پیش از انتشار آن را بازبینی کنید."))
+            except ValidationError as exc:
+                messages.error(request, "; ".join(exc.messages))
+                if action == "generate":
+                    draft = self._draft()
+                    return render(
+                        request,
+                        self.template_name,
+                        self._context(
+                            self._meta_form(draft),
+                            draft,
+                            planner_settings_override=settings,
+                        ),
+                    )
+            return redirect(self._planner_url(self.target_user.pk, request))
 
         if request.POST.get("action") == "archive":
             published = NutritionRecommendationPlan.objects.filter(
@@ -1735,34 +2075,112 @@ class AdminNutritionPlanView(StaffUserMixin, View):
             if published is not None:
                 NutritionPlanService.archive(plan=published)
                 messages.success(request, _("برنامه تغذیه بایگانی شد."))
-            return redirect("register:admin_nutrition_plan", user_id=self.target_user.pk)
+            return redirect(self._planner_url(self.target_user.pk, request))
 
         draft = self._draft()
         form = NutritionPlanMetaForm(request.POST)
+        try:
+            items = self._parse_items(request)
+            supplements = self._parse_supplements(request)
+        except ValidationError as exc:
+            messages.error(request, "; ".join(exc.messages))
+            return render(request, self.template_name, self._context(form, draft, items=[]))
         if not form.is_valid():
-            return render(request, self.template_name, self._context(form, draft))
-        action = request.POST.get("action", "save")
-        items = self._parse_items(request)
+            return render(request, self.template_name, self._context(form, draft, items=items))
         try:
             plan = NutritionPlanService.save_plan(
                 user=self.target_user,
-                data={**form.cleaned_data, "items": items},
+                data={
+                    **form.cleaned_data,
+                    "items": items,
+                    "supplements": supplements,
+                    "source": draft.source if draft else NutritionRecommendationPlan.Source.MANUAL,
+                    "days_count": draft.days_count if draft else 1,
+                    "generation_settings": draft.generation_settings if draft else {},
+                    "targets_snapshot": draft.targets_snapshot if draft else {},
+                    "generation_warnings": draft.generation_warnings if draft else [],
+                    "safety_acknowledged": request.POST.get("safety_acknowledged") == "on",
+                },
                 instance=draft,
                 actor=request.user,
             )
             if action == "publish":
-                NutritionPlanService.publish(plan=plan, actor=request.user)
+                NutritionPlanService.publish(
+                    plan=plan,
+                    actor=request.user,
+                    medical_review_acknowledged=request.POST.get("medical_review_acknowledged") == "on",
+                    medical_review_fingerprint=request.POST.get("medical_review_fingerprint", ""),
+                )
                 messages.success(request, _("برنامه تغذیه منتشر شد و برای ورزشکار نمایش داده می‌شود."))
             else:
                 messages.success(request, _("پیش‌نویس برنامه تغذیه ذخیره شد."))
         except ValidationError as exc:
             messages.error(request, "; ".join(exc.messages))
-            return render(request, self.template_name, self._context(form, draft))
-        return redirect("register:admin_nutrition_plan", user_id=self.target_user.pk)
+            return render(request, self.template_name, self._context(form, draft, items=items))
+        return redirect(self._planner_url(self.target_user.pk, request, day=request.POST.get("day_number", 1)))
+
+    @staticmethod
+    def _planner_url(user_id, request, day=None):
+        route = "register:coach_nutrition_planner_user" if getattr(request, "portal_access_mode", "") == "coach" else "register:admin_nutrition_planner_user"
+        query = {"user": user_id}
+        if day not in (None, ""):
+            try:
+                query["day"] = max(1, int(day))
+            except (TypeError, ValueError):
+                query["day"] = 1
+        return f"{reverse(route, args=[user_id])}?{urlencode(query)}"
+
+    @staticmethod
+    def _generation_settings(request):
+        pattern = request.POST.get("dietary_pattern", "none")
+        return {
+            "title": request.POST.get("title", "").strip(),
+            "goal": request.POST.get("goal", ""),
+            "energy_goal": request.POST.get("energy_goal", ""),
+            "dietary_pattern": pattern,
+            "fasting_base_pattern": request.POST.get("fasting_base_pattern", "none"),
+            "fasting_protocol": request.POST.get("fasting_protocol", "") if pattern == "fasting" else "",
+            "ketogenic_protocol": request.POST.get("ketogenic_protocol", "skd"),
+            "meals_per_day": request.POST.get("meals_per_day", 3),
+            "snacks_per_day": request.POST.get("snacks_per_day", 1),
+            "training_time": request.POST.get("training_time", "none"),
+            "budget_level": request.POST.get("budget_level", "medium"),
+            "calorie_adjustment": request.POST.get("calorie_adjustment", ""),
+            "days_count": request.POST.get("days_count", 7),
+            "eating_window_start": request.POST.get("eating_window_start", ""),
+            "preferred_food_ids": request.POST.getlist("preferred_food_ids"),
+            "disliked_food_ids": request.POST.getlist("disliked_food_ids"),
+        }
+
+    @staticmethod
+    def _parse_supplements(request):
+        encoded = request.POST.get("supplements_json")
+        if not encoded:
+            return []
+        try:
+            parsed = json.loads(encoded)
+        except (TypeError, ValueError):
+            raise ValidationError(_("ساختار مکمل‌های برنامه نامعتبر است."))
+        if not isinstance(parsed, list) or not all(isinstance(item, dict) for item in parsed):
+            raise ValidationError(_("ساختار مکمل‌های برنامه نامعتبر است."))
+        return parsed
 
     @staticmethod
     def _parse_items(request):
+        encoded_items = request.POST.get("items_json")
+        if encoded_items:
+            try:
+                parsed_items = json.loads(encoded_items)
+            except (TypeError, ValueError):
+                parsed_items = None
+            if isinstance(parsed_items, list) and all(isinstance(item, dict) for item in parsed_items):
+                if len(parsed_items) > 2000:
+                    raise ValidationError(_("تعداد ردیف‌های برنامه نمی‌تواند بیش از ۲۰۰۰ باشد."))
+                return parsed_items
+
         names = request.POST.getlist("item_name")
+        if len(names) > 2000:
+            raise ValidationError(_("تعداد ردیف‌های برنامه نمی‌تواند بیش از ۲۰۰۰ باشد."))
         amounts = request.POST.getlist("item_amount")
         meals = request.POST.getlist("item_meal")
         calories = request.POST.getlist("item_calories")
@@ -1774,6 +2192,8 @@ class AdminNutritionPlanView(StaffUserMixin, View):
         meal_times = request.POST.getlist("item_meal_time")
         notes = request.POST.getlist("item_note")
         food_ids = request.POST.getlist("item_food_id")
+        days = request.POST.getlist("item_day_number")
+        grams = request.POST.getlist("item_grams")
 
         def at(values, index, default=""):
             return values[index] if index < len(values) else default
@@ -1784,8 +2204,10 @@ class AdminNutritionPlanView(StaffUserMixin, View):
                 continue
             items.append({
                 "food_id": at(food_ids, index) or None,
+                "day_number": at(days, index, 1) or 1,
                 "name": name,
                 "amount": at(amounts, index),
+                "grams": at(grams, index),
                 "meal": at(meals, index) or "lunch",
                 "meal_time": at(meal_times, index),
                 "calories_kcal": at(calories, index) or 0,
@@ -1797,6 +2219,59 @@ class AdminNutritionPlanView(StaffUserMixin, View):
                 "note": at(notes, index),
             })
         return items
+
+
+class NutritionPlannerSearchView(StaffPageMixin, TemplateView):
+    """Athlete picker page for the shared admin and coach nutrition planner."""
+
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
+    template_name = "admin_portal/nutrition_planner_search.html"
+    active_section = "nutrition_planner"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        query = (self.request.GET.get("q") or "").strip()[:100]
+        if getattr(self.request, "portal_access_mode", "") == "coach":
+            athletes = coach_roster_queryset(self.request.user)
+            url_name = "register:coach_nutrition_planner_user"
+            search_endpoint = "register:coach_nutrition_planner_search"
+        else:
+            athletes = User.objects.filter(is_active=True, is_admin=False, is_coach=False)
+            url_name = "register:admin_nutrition_planner_user"
+            search_endpoint = "register:admin_nutrition_planner_search"
+        context.update({
+            "query": query,
+            "search_results": list(UserSelector.search_clients(athletes, query).order_by("fullname")[:40]) if query else [],
+            "planner_user_url_name": url_name,
+            "planner_search_endpoint": reverse(search_endpoint),
+            "active_section": "nutrition_planner",
+            "portal_page_title": _("برنامه‌ریزی غذایی خودکار"),
+        })
+        return context
+
+
+class NutritionPlannerUserSearchView(StaffPageMixin, View):
+    """Scoped JSON search used by the planner autocomplete."""
+
+    admin_permission_required = "manage_health_records"
+    coach_capability_required = "coach_view_health_records"
+
+    def get(self, request):
+        query = (request.GET.get("q") or "").strip()[:100]
+        if len(query) < 2:
+            return JsonResponse({"results": []})
+        if getattr(request, "portal_access_mode", "") == "coach":
+            athletes = coach_roster_queryset(request.user)
+            route = "register:coach_nutrition_planner_user"
+        else:
+            athletes = User.objects.filter(is_active=True, is_admin=False, is_coach=False)
+            route = "register:admin_nutrition_planner_user"
+        results = UserSelector.search_clients(athletes, query).order_by("fullname")[:20]
+        return JsonResponse({"results": [
+            {"id": athlete.pk, "name": athlete.fullname, "email": athlete.email, "phone": athlete.phone, "url": reverse(route, args=[athlete.pk])}
+            for athlete in results
+        ]})
 
 
 class AdminSomatotypeAssessmentView(StaffUserMixin, View):
@@ -1988,6 +2463,82 @@ class AdminCoachManagementView(AdminPageMixin, View):
             }
         )
         return context
+
+
+def _coach_resume_editor_context(coach, *, request=None, user_form=None, resume_form=None, entry_formset=None):
+    profile, _created = CoachResumeProfile.objects.get_or_create(user=coach)
+    return {
+        "form": user_form or CoachProfileForm(instance=coach),
+        "resume_form": resume_form or CoachResumeProfileForm(instance=profile),
+        "entry_formset": entry_formset or CoachResumeEntryFormSet(instance=profile),
+        "coach": coach,
+        "active_section": "coaches" if request and getattr(request, "portal_access_mode", "") == "admin" else "coach_profile",
+        "is_coach_only": not bool(request and getattr(request, "portal_access_mode", "") == "admin"),
+        "portal_role": "admin" if request and getattr(request, "portal_access_mode", "") == "admin" else "coach",
+        "page_title": _("ویرایش رزومه مربی"),
+    }
+
+
+class AdminCoachResumeView(AdminPageMixin, View):
+    admin_permission_required = "manage_coaches"
+    template_name = "admin_portal/coach_resume_form.html"
+    active_section = "coaches"
+
+    def get_coach(self, user_id):
+        return get_object_or_404(User, pk=user_id, is_coach=True, is_admin=False)
+
+    def get(self, request, user_id):
+        coach = self.get_coach(user_id)
+        context = _coach_resume_editor_context(coach, request=request)
+        context["is_coach_only"] = False
+        context["page_title"] = _("ویرایش رزومه %(name)s") % {"name": coach.fullname}
+        return render(request, self.template_name, context)
+
+    def post(self, request, user_id):
+        coach = self.get_coach(user_id)
+        profile, _created = CoachResumeProfile.objects.get_or_create(user=coach)
+        user_form = CoachProfileForm(request.POST, request.FILES, instance=coach)
+        resume_form = CoachResumeProfileForm(request.POST, instance=profile)
+        entry_formset = CoachResumeEntryFormSet(request.POST, instance=profile)
+        forms_valid = user_form.is_valid()
+        forms_valid = resume_form.is_valid() and forms_valid
+        forms_valid = entry_formset.is_valid() and forms_valid
+        if forms_valid:
+            with transaction.atomic():
+                user_form.save()
+                resume_form.save()
+                entry_formset.save()
+            messages.success(request, _("رزومه مربی به‌روزرسانی شد."))
+            return redirect("register:admin_coach_resume", user_id=coach.pk)
+
+        context = _coach_resume_editor_context(
+            coach, request=request, user_form=user_form, resume_form=resume_form, entry_formset=entry_formset
+        )
+        context["is_coach_only"] = False
+        context["page_title"] = _("ویرایش رزومه %(name)s") % {"name": coach.fullname}
+        return render(request, self.template_name, context)
+
+
+class AdminCoachApplicationResumeView(AdminPageMixin, View):
+    admin_permission_required = "manage_coaches"
+
+    def get(self, request, application_id):
+        application = get_object_or_404(CoachApplication, pk=application_id)
+        if not application.resume:
+            raise Http404("Resume not found")
+        try:
+            resume_file = application.resume.open("rb")
+        except (OSError, ValueError):
+            raise Http404("Resume not found")
+        response = FileResponse(
+            resume_file,
+            as_attachment=True,
+            filename=f"coach-resume-{application.pk}.pdf",
+            content_type="application/pdf",
+        )
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
 
 
 class AdminPasswordChangeView(StaffPageMixin, PasswordChangeView):
@@ -2452,7 +3003,10 @@ class CoachDashboardView(CoachPortalRequiredMixin, TemplateView):
                 "suggestion_count": ExerciseSuggestion.objects.filter(
                     requested_by=self.request.user
                 ).count(),
-                "health_alerts": health_alert_service.get_alerts(self.request.user),
+                "health_alerts": health_alert_service.get_alerts(
+                    self.request.user,
+                    unreviewed_only=True,
+                ),
                 "coach_health_alerts_enabled": health_alert_service.is_enabled_for_coach(self.request.user),
                 "health_alert_push_enabled": bool(
                     settings.WEBPUSH_VAPID_PUBLIC_KEY and settings.WEBPUSH_VAPID_PRIVATE_KEY
@@ -2529,6 +3083,13 @@ class HealthAlertReviewView(StaffRequiredMixin, View):
         updated = queryset.update(reviewed_at=timezone.now())
         if updated:
             messages.success(request, _("اعلان به‌عنوان بررسی‌شده ثبت شد."))
+        next_url = request.POST.get("next", "")
+        if url_has_allowed_host_and_scheme(
+            next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            return redirect(next_url)
         destination = "register:coach_dashboard" if coach_mode else "register:admin_notifications"
         return redirect(destination)
 
@@ -2537,32 +3098,39 @@ class CoachProfileView(CoachPortalRequiredMixin, View):
     template_name = "account/coach-profile.html"
 
     def get(self, request, *args, **kwargs):
+        context = _coach_resume_editor_context(request.user, request=request)
         return render(
             request,
             self.template_name,
-            {
-                "form": CoachProfileForm(instance=request.user),
-                "active_section": "coach_profile",
-                "is_coach_only": True,
-                "portal_role": "coach",
-            },
+            context,
         )
 
     def post(self, request, *args, **kwargs):
+        profile, _created = CoachResumeProfile.objects.get_or_create(user=request.user)
         form = CoachProfileForm(request.POST, request.FILES, instance=request.user)
-        if form.is_valid():
-            form.save()
+        resume_form = CoachResumeProfileForm(request.POST, instance=profile)
+        entry_formset = CoachResumeEntryFormSet(request.POST, instance=profile)
+        forms_valid = form.is_valid()
+        forms_valid = resume_form.is_valid() and forms_valid
+        forms_valid = entry_formset.is_valid() and forms_valid
+        if forms_valid:
+            with transaction.atomic():
+                form.save()
+                resume_form.save()
+                entry_formset.save()
             messages.success(request, _("پروفایل مربی به‌روزرسانی شد."))
             return redirect("register:coach_profile")
+        context = _coach_resume_editor_context(
+            request.user,
+            request=request,
+            user_form=form,
+            resume_form=resume_form,
+            entry_formset=entry_formset,
+        )
         return render(
             request,
             self.template_name,
-            {
-                "form": form,
-                "active_section": "coach_profile",
-                "is_coach_only": True,
-                "portal_role": "coach",
-            },
+            context,
         )
 
 

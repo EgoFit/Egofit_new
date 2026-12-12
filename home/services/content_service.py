@@ -127,7 +127,6 @@ class ContentService:
         context = {
             "blog": blog_list,
             "categories": ArticleSelector.get_blog_categories(),
-            "subcategories": ArticleSelector.get_blog_subcategories(),
             "active_category": category or "",
             "active_subcategory": subcategory or "",
             "warning_message": warning_message,

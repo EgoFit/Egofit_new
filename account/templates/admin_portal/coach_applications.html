@@ -37,7 +37,7 @@
 
                 <div class="admin-result-card__links">
                     {% if application.resume %}
-                        <a href="{{ application.resume.url }}" target="_blank" rel="noopener">{% trans 'دانلود رزومه' %}</a>
+                        <a href="{% url 'register:admin_coach_application_resume' application.pk %}">{% trans 'دانلود رزومه' %}</a>
                     {% endif %}
                     {% if application.photo %}
                         <a href="{{ application.photo.url }}" target="_blank" rel="noopener">{% trans 'مشاهده عکس' %}</a>

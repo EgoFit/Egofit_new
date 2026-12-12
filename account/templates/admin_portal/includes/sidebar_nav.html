@@ -9,6 +9,11 @@
                 <span>{% if is_coach_only %}{% trans 'شاگردان من' %}{% else %}{% trans 'جستجو و داشبورد' %}{% endif %}</span>
             </a>
         </li>
+        {% if is_coach_only %}
+        <li><a href="{% url 'register:coach_nutrition_planner' %}" class="admin-sidebar-nav__item {% if active_section == 'nutrition_planner' %}is-active{% endif %}"><span class="admin-sidebar-nav__icon" aria-hidden="true">🥗</span><span>{% trans 'برنامه‌ریزی غذایی خودکار' %}</span></a></li>
+        {% elif perms.account.manage_health_records %}
+        <li><a href="{% url 'register:admin_nutrition_planner' %}" class="admin-sidebar-nav__item {% if active_section == 'nutrition_planner' %}is-active{% endif %}"><span class="admin-sidebar-nav__icon" aria-hidden="true">🥗</span><span>{% trans 'برنامه‌ریزی غذایی خودکار' %}</span></a></li>
+        {% endif %}
         {% if is_coach_only and request.user.is_admin and perms.account.access_admin_portal %}
         <li>
             <a href="{% url 'register:admin_notifications' %}" class="admin-sidebar-nav__item">

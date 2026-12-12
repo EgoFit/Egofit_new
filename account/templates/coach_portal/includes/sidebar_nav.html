@@ -4,6 +4,7 @@
     <ul class="coach-nav__list">
         <li><a href="{% url 'register:coach_dashboard' %}" class="coach-nav__item {% if active_section == 'coach_dashboard' %}is-active{% endif %}">{% trans 'داشبورد مربی' %}</a></li>
         <li><a href="{% url 'register:coach_athlete_search' %}" class="coach-nav__item {% if active_section == 'search' %}is-active{% endif %}">{% trans 'شاگردان من' %}</a></li>
+        <li><a href="{% url 'register:coach_nutrition_planner' %}" class="coach-nav__item {% if active_section == 'nutrition_planner' %}is-active{% endif %}">{% trans 'برنامه‌ریزی غذایی خودکار' %}</a></li>
         <li><a href="{% url 'register:coach_training_recommendations' %}" class="coach-nav__item {% if active_section == 'recommendations' %}is-active{% endif %}">{% trans 'بازبینی پیشرفت تمرین' %}</a></li>
         {% if request.user.can_access_automatic_programming %}
             <li><a href="{% url 'register:coach_automatic_programming' %}" class="coach-nav__item {% if active_section == 'automatic' %}is-active{% endif %}">{% trans 'برنامه‌ریزی خودکار' %}</a></li>

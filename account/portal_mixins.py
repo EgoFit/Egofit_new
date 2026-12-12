@@ -145,6 +145,9 @@ def coach_roster_queryset(coach):
 
 COACH_ROUTE_ALIASES = {
     "admin_search": ("coach_athlete_search", ()),
+    "admin_nutrition_planner": ("coach_nutrition_planner", ()),
+    "admin_nutrition_planner_search": ("coach_nutrition_planner_search", ()),
+    "admin_nutrition_planner_user": ("coach_nutrition_planner_user", ("user_id",)),
     "admin_user_hub": ("coach_athlete_hub", ("user_id",)),
     "admin_personal_info": ("coach_athlete_personal", ("user_id",)),
     "admin_health": ("coach_athlete_health", ("user_id",)),

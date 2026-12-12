@@ -6,7 +6,7 @@
         <img class="ef-card__media-img" src="{{ blog.image|public_media_url }}" alt="{{ blog.title }}" loading="lazy" decoding="async">
         {% if blog.language_kinds %}
             <div class="ef-card__chips">
-                <a href="{% url 'home:blog' %}?category={{ blog.language_kinds.title|urlencode }}" class="ef-chip">{{ blog.language_kinds }}</a>
+                <a href="{% url 'home:blog' %}?category={{ blog.language_kinds.slug|urlencode }}" class="ef-chip">{{ blog.language_kinds }}</a>
             </div>
         {% endif %}
     </div>

@@ -1,18 +1,37 @@
 import logging
 import mimetypes
+import posixpath
 from pathlib import Path
 from typing import Dict
 from urllib.parse import quote, unquote
 
 from django.conf import settings
 from django.core.files.storage import default_storage
-from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotModified, StreamingHttpResponse
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotFound, HttpResponseNotModified, StreamingHttpResponse
 from django.utils.http import http_date, parse_http_date_safe
 from django.views import View
 
 from home.video_streaming import iter_file_range, parse_http_range
 
 logger = logging.getLogger(__name__)
+
+
+def is_private_coach_resume_path(path: str) -> bool:
+    candidate = str(path or "").replace("\\", "/").lstrip("/")
+    for _ in range(3):
+        lowered = posixpath.normpath(candidate).lstrip("/").lower()
+        if lowered.startswith(("coach_applications/resumes/", "coach-resumes/")):
+            return True
+        decoded = unquote(candidate)
+        if decoded == candidate:
+            break
+        candidate = decoded.replace("\\", "/").lstrip("/")
+    lowered = posixpath.normpath(candidate).lstrip("/").lower()
+    return lowered.startswith(("coach_applications/resumes/", "coach-resumes/"))
+
+
+def private_coach_resume_not_found(request, path=""):
+    return HttpResponseNotFound("File not found")
 
 
 class ResilientMediaView(View):
@@ -97,7 +116,7 @@ class ResilientMediaView(View):
     def _safe_media_path(self, path: str):
         """Return a normalized media name and path confined to MEDIA_ROOT."""
         normalized_path = (path or "").lstrip("/")
-        if not normalized_path or "\x00" in normalized_path:
+        if not normalized_path or "\x00" in normalized_path or is_private_coach_resume_path(normalized_path):
             raise Http404("File not found")
 
         media_root = Path(settings.MEDIA_ROOT).resolve()

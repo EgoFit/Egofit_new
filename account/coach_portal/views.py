@@ -155,7 +155,15 @@ class CoachAthleteAnalysisView(CoachPortalPageMixin, admin_views.AdminUserAnalys
 
 
 class CoachAthleteNutritionView(CoachPortalPageMixin, admin_views.AdminNutritionPlanView):
-    template_name = "coach_portal/nutrition_plan_editor.html"
+    template_name = "coach_portal/nutrition_planner.html"
+
+
+class CoachNutritionPlannerSearchView(CoachPortalPageMixin, admin_views.NutritionPlannerSearchView):
+    template_name = "coach_portal/nutrition_planner_search.html"
+
+
+class CoachNutritionPlannerUserSearchView(CoachPortalPageMixin, admin_views.NutritionPlannerUserSearchView):
+    pass
 
 
 class CoachAthleteSomatotypeView(CoachPortalPageMixin, admin_views.AdminSomatotypeAssessmentView):
