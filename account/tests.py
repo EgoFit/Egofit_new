@@ -1586,8 +1586,16 @@ class BodyCompositionCalculatorTests(TestCase):
         self.assertIsNone(result.body_density)
 
     def test_protein_and_calorie_targets_are_explicit(self):
-        self.assertEqual(calculate_protein_range(80, activity_level="sedentary"), (64, 80))
-        self.assertEqual(calculate_protein_range(80, activity_level="active"), (112, 160))
+        # Step-count activity is not treated as training evidence, so it does
+        # not move the estimate away from the general planning range.
+        self.assertEqual(calculate_protein_range(80, activity_level="sedentary"), (96, 128))
+        self.assertEqual(calculate_protein_range(80, activity_level="active"), (96, 128))
+        self.assertEqual(calculate_protein_range(80, energy_goal="loss"), (96, 128))
+        self.assertEqual(calculate_protein_range(80, training_time="evening"), (112, 160))
+        self.assertEqual(calculate_protein_range(80, nutrition_goal="performance"), (112, 160))
+        self.assertEqual(calculate_protein_range(80, nutrition_goal="muscle_gain"), (128, 176))
+        self.assertEqual(calculate_protein_range(80, age_years=16), (None, None))
+        self.assertEqual(calculate_protein_range(None), (None, None))
         self.assertEqual(calculate_calories_for_weight_loss(2500), 1900)
         self.assertEqual(calculate_calories_for_weight_gain(2500), 2800)
 
@@ -1613,8 +1621,8 @@ class BodyCompositionCalculatorTests(TestCase):
         self.assertIsNotNone(snapshot.tdee)
         self.assertEqual(snapshot.calories_for_loss, snapshot.tdee - 600)
         self.assertEqual(snapshot.calories_for_gain, snapshot.tdee + 300)
-        self.assertEqual(snapshot.protein_min_g, 64)
-        self.assertEqual(snapshot.protein_max_g, 80)
+        self.assertEqual(snapshot.protein_min_g, 96)
+        self.assertEqual(snapshot.protein_max_g, 128)
         self.assertEqual(snapshot.whr, 0.84)
         self.assertEqual(snapshot.bmi, 24.7)
 

@@ -315,7 +315,7 @@ class NutritionGuidanceFilteringTests(TestCase):
         guidance = NutritionGuidanceService.build(self.athlete)
         self.assertEqual([food["name"] for food in guidance["foods"]], ["وگان سازگار"])
 
-    def test_ketogenic_guidance_requires_explicit_compatibility_and_known_net_carbs(self):
+    def test_ketogenic_guidance_requires_explicit_compatibility_and_marks_unknown_net_carbs(self):
         make_food("کتو با داده معلوم", dietary_patterns=["ketogenic"], fiber_g=Decimal("1.0"), sugar_alcohols_g=Decimal("0"), carbs_g=Decimal("5"))
         make_food("کتو با داده ناقص", dietary_patterns=["ketogenic"], fiber_g=Decimal("1.0"), sugar_alcohols_g=None, carbs_g=Decimal("5"))
         make_food("بدون برچسب کتو", dietary_patterns=["omnivore"], fiber_g=Decimal("1.0"), sugar_alcohols_g=Decimal("0"), carbs_g=Decimal("5"))
@@ -324,9 +324,19 @@ class NutritionGuidanceFilteringTests(TestCase):
 
         guidance = NutritionGuidanceService.build(self.athlete)
 
-        self.assertEqual([food["name"] for food in guidance["foods"]], ["کتو با داده معلوم"])
-        self.assertEqual(guidance["foods"][0]["net_carbs_g"], 4.0)
-        self.assertIsNone(guidance["targets"]["protein_min_g"])
+        # Only explicitly tagged keto foods are eligible; a missing sugar-alcohol
+        # value keeps the food visible but leaves its net carbs unknown.
+        self.assertEqual(
+            [food["name"] for food in guidance["foods"]],
+            ["کتو با داده معلوم", "کتو با داده ناقص"],
+        )
+        by_name = {food["name"]: food for food in guidance["foods"]}
+        self.assertEqual(by_name["کتو با داده معلوم"]["net_carbs_g"], 4.0)
+        self.assertIsNone(by_name["کتو با داده ناقص"]["sugar_alcohols_g"])
+        self.assertIsNone(by_name["کتو با داده ناقص"]["net_carbs_g"])
+        # Protein stays a weight/goal-based planning estimate for keto.
+        self.assertEqual(guidance["targets"]["protein_min_g"], 105)
+        self.assertEqual(guidance["targets"]["protein_max_g"], 150)
         self.assertTrue(any("پروتکل" in warning for warning in guidance["warnings"]))
 
     def test_ketogenic_guidance_remains_visible_when_coach_plan_is_needed(self):
