@@ -50,7 +50,18 @@ from account.admin_portal.views import AdminPageMixin, AdminUserMixin, StaffPage
 from account.portal_mixins import coach_roster_queryset, is_coach_only
 from account.access_control import has_coach_capability
 from account.domain.exercise_goals import canonical_goal_key
-from account.domain.nutrition_food_tags import MEAL_SLOT_CHOICES, MEAL_SLOT_KEYS, label_for
+from account.domain.nutrition_food_tags import (
+    DIETARY_PATTERN_TAG_CHOICES,
+    EXCLUSION_TAG_CHOICES,
+    MEAL_SLOT_CHOICES,
+    MEAL_SLOT_KEYS,
+    label_for,
+)
+from account.domain.nutrition_patterns import (
+    PLANT_BASED_STORED_VALUES,
+    PLANT_BASED_UI_VALUE,
+    ui_pattern_choices,
+)
 from account.models import (
     CardioExercise,
     CorrectiveExercise,
@@ -407,17 +418,17 @@ class NutritionFoodLibraryListView(LibraryPageMixin, TemplateView):
             items = items.filter(Q(evidence_sources="") | Q(evidence_sources__isnull=True))
         if plan_status in {value for value, _label in NutritionFoodItem.AutoPlanStatus.choices}:
             items = items.filter(auto_plan_status=plan_status)
-        pattern_choices = tuple(
-            (value, label)
-            for value, label in NutritionPreferenceProfile.Pattern.choices
-            if value not in {
-                NutritionPreferenceProfile.Pattern.NO_PREFERENCE,
-                NutritionPreferenceProfile.Pattern.OTHER,
-            }
-        )
+        pattern_choices = ui_pattern_choices(include_none=False, include_other=False)
         pattern_values = {value for value, _label in pattern_choices}
         if pattern in pattern_values:
-            items = [item for item in items if pattern in (item.dietary_patterns or [])]
+            if pattern == PLANT_BASED_UI_VALUE:
+                items = [
+                    item
+                    for item in items
+                    if set(PLANT_BASED_STORED_VALUES) & set(item.dietary_patterns or [])
+                ]
+            else:
+                items = [item for item in items if pattern in (item.dietary_patterns or [])]
         if meal in MEAL_SLOT_KEYS:
             items = [item for item in items if meal in (item.meal_slots or [])]
         pagination_query = self.request.GET.copy()
@@ -434,6 +445,14 @@ class NutritionFoodLibraryListView(LibraryPageMixin, TemplateView):
                 label_for(MEAL_SLOT_CHOICES, slot)
                 for slot in (item.meal_slots or [])
                 if slot in MEAL_SLOT_KEYS
+            ]
+            item.dietary_pattern_labels = [
+                label_for(DIETARY_PATTERN_TAG_CHOICES, value)
+                for value in (item.dietary_patterns or [])
+            ]
+            item.exclusion_tag_labels = [
+                label_for(EXCLUSION_TAG_CHOICES, value)
+                for value in (item.exclusion_tags or [])
             ]
         context.update({
             "items": page_obj.object_list,

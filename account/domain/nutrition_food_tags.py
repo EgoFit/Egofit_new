@@ -31,11 +31,14 @@ DIETARY_PATTERN_TAG_CHOICES = (
     ("pescatarian", "پسکتارین"),
     ("ketogenic", "کتوژنیک"),
     ("mediterranean", "مدیترانه‌ای"),
+    ("high_protein", "پروتئین بالا"),
+    ("paleo", "پالئو"),
 )
 
 EXCLUSION_TAG_CHOICES = (
     ("dairy", "لبنیات"),
     ("gluten", "گلوتن"),
+    ("grains", "غلات"),
     ("nuts", "مغزها"),
     ("shellfish", "صدف"),
     ("fish", "ماهی"),
@@ -45,6 +48,7 @@ EXCLUSION_TAG_CHOICES = (
     ("poultry", "مرغ و پرندگان"),
     ("legumes", "حبوبات"),
     ("pork", "گوشت خوک"),
+    ("added_sugar", "قند افزوده"),
 )
 
 CUISINE_TAG_CHOICES = (

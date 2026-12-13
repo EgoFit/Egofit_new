@@ -264,7 +264,12 @@ class NutritionPreferencesView(AccountPageMixin, UserPortalRequiredMixin, View):
     def _context(self, request, form):
         profile = getattr(request.user, "nutrition_preferences", None)
         somatotype = request.user.somatotype_assessments.first()
-        guidance = NutritionGuidanceService.build(request.user, somatotype=somatotype)
+        analysis_context = profile_service.get_analysis_context(request.user)
+        guidance = NutritionGuidanceService.build(
+            request.user,
+            body_composition=analysis_context.get("analysis_body_composition"),
+            somatotype=somatotype,
+        )
         return {
             "form": form,
             "nutrition_preview": {

@@ -44,6 +44,12 @@ from account.admin_forms import (
     SomatotypeAssessmentForm,
     NutritionPlanMetaForm,
 )
+from account.domain.nutrition_patterns import (
+    PLANT_BASED_VARIANT_CHOICES,
+    normalize_plant_based,
+    plant_based_form_state,
+    ui_pattern_choices,
+)
 from account.froms import (
     CoachApplicationForm,
     CoachProfileForm,
@@ -1679,6 +1685,7 @@ class AdminNutritionPlanView(StaffUserMixin, View):
         "goal",
         "energy_goal",
         "dietary_pattern",
+        "plant_based_variant",
         "fasting_base_pattern",
         "fasting_protocol",
         "ketogenic_protocol",
@@ -1721,6 +1728,9 @@ class AdminNutritionPlanView(StaffUserMixin, View):
         food_pattern = planner_settings.get("dietary_pattern") or "none"
         if food_pattern == "fasting":
             food_pattern = planner_settings.get("fasting_base_pattern") or "none"
+        food_pattern = normalize_plant_based(
+            food_pattern, planner_settings.get("plant_based_variant")
+        ) or "none"
         foods = list(NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name"))
         foods = [
             food for food in foods
@@ -1729,13 +1739,28 @@ class AdminNutritionPlanView(StaffUserMixin, View):
         vegan_example_foods = [
             food for food in NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name")
             if NutritionGuidanceService.food_matches_pattern(food, NutritionPreferenceProfile.Pattern.VEGAN)
-        ][:12] if not is_coach and food_pattern != NutritionPreferenceProfile.Pattern.KETOGENIC else []
+        ][:12] if not is_coach and food_pattern in {
+            NutritionPreferenceProfile.Pattern.VEGETARIAN,
+            NutritionPreferenceProfile.Pattern.VEGAN,
+        } else []
         mediterranean_example_foods = [
             food for food in NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name")
             if NutritionGuidanceService.food_matches_pattern(
                 food, NutritionPreferenceProfile.Pattern.MEDITERRANEAN
             )
         ][:12] if not is_coach and food_pattern == NutritionPreferenceProfile.Pattern.MEDITERRANEAN else []
+        high_protein_example_foods = [
+            food for food in NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name")
+            if NutritionGuidanceService.food_matches_pattern(
+                food, NutritionPreferenceProfile.Pattern.HIGH_PROTEIN
+            )
+        ][:12] if not is_coach and food_pattern == NutritionPreferenceProfile.Pattern.HIGH_PROTEIN else []
+        paleo_example_foods = [
+            food for food in NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name")
+            if NutritionGuidanceService.food_matches_pattern(
+                food, NutritionPreferenceProfile.Pattern.PALEO
+            )
+        ][:12] if not is_coach and food_pattern == NutritionPreferenceProfile.Pattern.PALEO else []
         planner_foods = list(
             NutritionFoodItem.objects.filter(
                 is_active=True,
@@ -1845,6 +1870,8 @@ class AdminNutritionPlanView(StaffUserMixin, View):
             "library_foods": foods,
             "vegan_example_foods": vegan_example_foods,
             "mediterranean_example_foods": mediterranean_example_foods,
+            "high_protein_example_foods": high_protein_example_foods,
+            "paleo_example_foods": paleo_example_foods,
             "library_foods_are_pattern_filtered": food_pattern not in {
                 "", NutritionPreferenceProfile.Pattern.NO_PREFERENCE, NutritionPreferenceProfile.Pattern.OTHER,
             },
@@ -1876,7 +1903,8 @@ class AdminNutritionPlanView(StaffUserMixin, View):
             "planner_foods": planner_foods,
             "nutrition_goals": NutritionPreferenceProfile.Goal.choices,
             "energy_goals": NutritionPreferenceProfile.EnergyGoal.choices,
-            "dietary_patterns": NutritionPreferenceProfile.Pattern.choices,
+            "dietary_patterns": ui_pattern_choices(),
+            "plant_based_variants": PLANT_BASED_VARIANT_CHOICES,
             "fasting_protocols": NutritionPreferenceProfile.FastingProtocol.choices,
             "ketogenic_protocols": NutritionPreferenceProfile.KetogenicProtocol.choices,
             "training_times": NutritionPreferenceProfile.TrainingTime.choices,
@@ -1902,13 +1930,15 @@ class AdminNutritionPlanView(StaffUserMixin, View):
         if preferences:
             preferred_food_ids = list(preferences.preferred_foods.values_list("pk", flat=True))
             disliked_food_ids = list(preferences.disliked_food_items.values_list("pk", flat=True))
-        dietary_pattern = getattr(preferences, "dietary_pattern", "") or "none"
-        fasting_base_pattern = getattr(preferences, "dietary_pattern", "") or "none"
+        stored_pattern = getattr(preferences, "dietary_pattern", "") or "none"
+        dietary_pattern, plant_based_variant = plant_based_form_state(stored_pattern)
+        fasting_base_pattern, _fasting_variant = plant_based_form_state(stored_pattern)
         if (
             fasting_base_pattern not in NutritionPreferenceProfile.Pattern.values
             or fasting_base_pattern == NutritionPreferenceProfile.Pattern.OTHER
         ):
-            fasting_base_pattern = "none"
+            if fasting_base_pattern != "plant_based":
+                fasting_base_pattern = "none"
         if preferences and preferences.fasting_protocol:
             dietary_pattern = "fasting"
         settings = {
@@ -1916,6 +1946,7 @@ class AdminNutritionPlanView(StaffUserMixin, View):
             "goal": getattr(preferences, "goal", "") or NutritionPreferenceProfile.Goal.GENERAL,
             "energy_goal": getattr(preferences, "energy_goal", "") or "",
             "dietary_pattern": dietary_pattern,
+            "plant_based_variant": plant_based_variant,
             "fasting_base_pattern": fasting_base_pattern,
             "fasting_protocol": getattr(preferences, "fasting_protocol", "") or "",
             "ketogenic_protocol": getattr(preferences, "ketogenic_protocol", "") or "skd",
@@ -1972,6 +2003,7 @@ class AdminNutritionPlanView(StaffUserMixin, View):
             key: planner_settings.get(key, "")
             for key in (
                 "dietary_pattern",
+                "plant_based_variant",
                 "fasting_base_pattern",
                 "goal",
                 "energy_goal",
@@ -2138,6 +2170,7 @@ class AdminNutritionPlanView(StaffUserMixin, View):
             "goal": request.POST.get("goal", ""),
             "energy_goal": request.POST.get("energy_goal", ""),
             "dietary_pattern": pattern,
+            "plant_based_variant": request.POST.get("plant_based_variant", ""),
             "fasting_base_pattern": request.POST.get("fasting_base_pattern", "none"),
             "fasting_protocol": request.POST.get("fasting_protocol", "") if pattern == "fasting" else "",
             "ketogenic_protocol": request.POST.get("ketogenic_protocol", "skd"),

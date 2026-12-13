@@ -841,6 +841,7 @@ class ProfileAnalysisService:
         snapshot_age = self._age_at_measurement(user, latest_circumference or paired_caliper)
         if snapshot_age is not None and snapshot_age < 18:
             selected_body_fat_formula = "auto"
+        nutrition_preferences = getattr(user, "nutrition_preferences", None)
         composition = build_body_composition_snapshot(
             weight_kg=snapshot_weight,
             height_cm=snapshot_height,
@@ -849,6 +850,9 @@ class ProfileAnalysisService:
             skinfolds=skinfolds,
             circumference=measures,
             activity_level=user.activity_level,
+            energy_goal=getattr(nutrition_preferences, "energy_goal", ""),
+            nutrition_goal=getattr(nutrition_preferences, "goal", ""),
+            training_time=getattr(nutrition_preferences, "training_time", ""),
             body_fat_formula=selected_body_fat_formula,
         )
         body_fat_result = resolve_body_fat_result(
@@ -1040,6 +1044,7 @@ class ProfileAnalysisService:
             "analysis_formula_used": body_fat_result.formula_name if body_fat_result else composition.body_fat_formula,
             "analysis_measurements": measurements,
             "analysis_body_composition": {
+                "age_years": snapshot_age,
                 "fat_mass_kg": composition.fat_mass_kg,
                 "lean_mass_kg": composition.lean_mass_kg,
                 "tdee": composition.tdee,

@@ -636,11 +636,14 @@
         if (previousDay) previousDay.addEventListener("click", function () { showDay(activeDay - 1); });
         if (nextDay) nextDay.addEventListener("click", function () { showDay(activeDay + 1); });
 
-        ["[data-vegan-food-picker]", "[data-mediterranean-food-picker]"].forEach(function (selector) {
-            var picker = root.querySelector(selector);
-            var addButton = selector.indexOf("vegan") !== -1
-                ? root.querySelector("[data-add-vegan-foods]")
-                : root.querySelector("[data-add-mediterranean-foods]");
+        [
+            ["[data-vegan-food-picker]", "[data-add-vegan-foods]"],
+            ["[data-mediterranean-food-picker]", "[data-add-mediterranean-foods]"],
+            ["[data-high-protein-food-picker]", "[data-add-high-protein-foods]"],
+            ["[data-paleo-food-picker]", "[data-add-paleo-foods]"],
+        ].forEach(function (pair) {
+            var picker = root.querySelector(pair[0]);
+            var addButton = root.querySelector(pair[1]);
             if (!picker || !addButton) return;
             addButton.addEventListener("click", function () {
                 Array.from(picker.selectedOptions).forEach(function (option) {

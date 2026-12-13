@@ -65,6 +65,9 @@ class SupplementRecommendationService:
             NutritionPreferenceProfile.Pattern.PESCATARIAN: {"pescatarian", "vegetarian", "vegan"},
             NutritionPreferenceProfile.Pattern.OMNIVORE: {"omnivore", "pescatarian", "vegetarian", "vegan"},
             NutritionPreferenceProfile.Pattern.MEDITERRANEAN: {"omnivore", "pescatarian", "vegetarian", "vegan"},
+            NutritionPreferenceProfile.Pattern.KETOGENIC: {"omnivore", "pescatarian", "vegetarian", "vegan"},
+            NutritionPreferenceProfile.Pattern.HIGH_PROTEIN: {"omnivore", "pescatarian", "vegetarian", "vegan"},
+            NutritionPreferenceProfile.Pattern.PALEO: {"omnivore", "pescatarian", "vegetarian", "vegan"},
             NutritionPreferenceProfile.Pattern.OTHER: set(),
         }
         if user_pattern == NutritionPreferenceProfile.Pattern.NO_PREFERENCE:

@@ -2171,6 +2171,8 @@ class NutritionPreferenceProfile(models.Model):
         PESCATARIAN = "pescatarian", _("پسکتارین")
         KETOGENIC = "ketogenic", _("کتوژنیک")
         MEDITERRANEAN = "mediterranean", _("مدیترانه‌ای")
+        HIGH_PROTEIN = "high_protein", _("پروتئین بالا")
+        PALEO = "paleo", _("پالئو")
         OTHER = "other", _("سایر")
 
     class EnergyGoal(models.TextChoices):

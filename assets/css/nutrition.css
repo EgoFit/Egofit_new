@@ -590,6 +590,144 @@
     transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
 }
 
+.nutrition-preferences .nutrition-form select[data-food-preference] {
+    box-sizing: border-box;
+    height: 300px;
+    min-height: 300px;
+    max-height: 300px;
+}
+
+.nutrition-food-picker {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+.nutrition-food-picker__selected {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 12px;
+    background: hsl(var(--secondary) / 0.35);
+}
+
+.nutrition-food-picker__selected-title,
+.nutrition-food-picker__search-label > span {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: hsl(var(--foreground));
+}
+
+.nutrition-food-picker__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    min-width: 0;
+}
+
+.nutrition-food-picker__chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 5px 8px 5px 5px;
+    border: 1px solid hsl(var(--border));
+    border-radius: 999px;
+    background: hsl(var(--background));
+    color: hsl(var(--foreground));
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+.nutrition-food-picker__remove {
+    display: grid;
+    flex: 0 0 22px;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: hsl(var(--secondary));
+    color: hsl(var(--foreground));
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.nutrition-food-picker__remove:focus-visible,
+.nutrition-food-picker__option:focus-within {
+    outline: 2px solid rgba(52, 84, 209, 0.65);
+    outline-offset: 2px;
+}
+
+.nutrition-food-picker__search-label {
+    display: grid;
+    gap: 6px;
+}
+
+.nutrition-food-picker__options {
+    box-sizing: border-box;
+    display: grid;
+    align-content: start;
+    gap: 5px;
+    width: 100%;
+    height: 300px;
+    min-height: 300px;
+    max-height: 300px;
+    padding: 8px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border: 1px solid hsl(var(--border));
+    border-radius: 12px;
+    background: hsl(var(--secondary) / 0.22);
+}
+
+.nutrition-food-picker__option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    min-height: 40px;
+    padding: 7px 9px;
+    border-radius: 9px;
+    color: hsl(var(--foreground));
+    font-size: 0.82rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.nutrition-food-picker__option:hover {
+    background: hsl(var(--secondary) / 0.8);
+}
+
+.nutrition-food-picker__option[hidden] {
+    display: none !important;
+}
+
+.nutrition-food-picker__option input {
+    flex: 0 0 18px;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: #3454d1;
+}
+
+.nutrition-food-picker__option span {
+    min-width: 0;
+}
+
+.nutrition-food-picker__empty {
+    margin: 0;
+    padding: 10px 2px;
+    color: hsl(var(--muted));
+    font-size: 0.78rem;
+}
+
 .nutrition-form textarea {
     min-height: 84px;
     resize: vertical;

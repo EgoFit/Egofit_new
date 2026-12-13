@@ -58,6 +58,7 @@
                 <label>{% trans 'هدف غذایی' %}<select name="goal">{% for value,label in nutrition_goals %}<option value="{{ value }}" {% if planner_settings.goal == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
                 <label>{% trans 'هدف انرژی' %}<select name="energy_goal"><option value="" {% if not planner_settings.energy_goal %}selected{% endif %}>{% if preferences.energy_goal %}{% trans 'هدف ورزشکار' %}: {{ preferences.get_energy_goal_display }}{% else %}{% trans 'بر اساس تحلیل سیستم' %}{% endif %}</option>{% for value,label in energy_goals %}<option value="{{ value }}" {% if planner_settings.energy_goal == value %}selected{% endif %}>{{ label }} · {% trans 'انتخاب مسئول برنامه' %}</option>{% endfor %}</select></label>
                 <label>{% trans 'الگوی غذایی' %}<select name="dietary_pattern" data-pattern-select><option value="fasting" {% if planner_settings.dietary_pattern == 'fasting' %}selected{% endif %}>{% trans 'فستینگ' %}</option>{% for value,label in dietary_patterns %}<option value="{{ value }}" {% if planner_settings.dietary_pattern == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+                <label data-pattern-option="plant_based">{% trans 'نوع گیاه‌خواری/وگان' %}<select name="plant_based_variant">{% for value,label in plant_based_variants %}<option value="{{ value }}" {% if planner_settings.plant_based_variant == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
                 <label data-pattern-option="fasting">{% trans 'الگوی پایهٔ فستینگ' %}<select name="fasting_base_pattern">{% for value,label in dietary_patterns %}{% if value != 'other' %}<option value="{{ value }}" {% if planner_settings.fasting_base_pattern == value %}selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select></label>
                 <label data-pattern-option="fasting">{% trans 'پروتکل فستینگ' %}<select name="fasting_protocol">{% for value,label in fasting_protocols %}<option value="{{ value }}" {% if planner_settings.fasting_protocol == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
                 <label data-pattern-option="ketogenic">{% trans 'پروتکل کتوژنیک' %}<select name="ketogenic_protocol">{% for value,label in ketogenic_protocols %}<option value="{{ value }}" {% if planner_settings.ketogenic_protocol == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
@@ -206,6 +207,36 @@
                         {% endfor %}
                     </select>
                     <button type="button" class="nutrition-btn nutrition-btn--ghost" data-add-mediterranean-foods>{% trans 'افزودن موارد انتخاب‌شده' %}</button>
+                </div>
+            </div>
+            {% endif %}
+            {% if planner_variant == 'admin' and high_protein_example_foods %}
+            <div class="nutrition-plan-vegan-starter nutrition-plan-high-protein-starter" data-high-protein-starter>
+                <h3>{% trans 'مواد نمونهٔ پروتئین بالا برای مربی' %}</h3>
+                <p>{% trans 'این فهرست از غذاهای فعال و بازبینی‌شدهٔ کتابخانه ساخته می‌شود و فقط پیش‌نویس اولیه است؛ مقدار، زمان وعده و جمع درشت‌مغذی‌ها را پیش از انتشار بررسی کنید.' %}</p>
+                <label class="sr-only" for="high-protein-food-picker">{% trans 'انتخاب مواد پروتئین بالا برای پیش‌نویس' %}</label>
+                <div class="nutrition-plan-picker">
+                    <select id="high-protein-food-picker" data-high-protein-food-picker multiple size="5">
+                        {% for food in high_protein_example_foods %}
+                            <option value="{{ food.pk }}" data-name="{{ food.name }}" data-amount="{{ food.serving_description }}" data-calories="{{ food.calories_kcal }}" data-protein="{{ food.protein_g }}" data-carbs="{{ food.carbs_g }}" data-fiber="{{ food.fiber_g }}" data-sugar-alcohols="{{ food.sugar_alcohols_g|default_if_none:'' }}" data-fat="{{ food.fat_g }}" data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% endif %}">{{ food.name }}{% if food.serving_description %} — {{ food.serving_description }}{% endif %}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="button" class="nutrition-btn nutrition-btn--ghost" data-add-high-protein-foods>{% trans 'افزودن موارد انتخاب‌شده' %}</button>
+                </div>
+            </div>
+            {% endif %}
+            {% if planner_variant == 'admin' and paleo_example_foods %}
+            <div class="nutrition-plan-vegan-starter nutrition-plan-paleo-starter" data-paleo-starter>
+                <h3>{% trans 'مواد نمونهٔ پالئو برای مربی' %}</h3>
+                <p>{% trans 'این فهرست از غذاهای فعال و بازبینی‌شدهٔ کتابخانه ساخته می‌شود و فقط پیش‌نویس اولیه است؛ مقدار، زمان وعده و جمع درشت‌مغذی‌ها را پیش از انتشار بررسی کنید.' %}</p>
+                <label class="sr-only" for="paleo-food-picker">{% trans 'انتخاب مواد پالئو برای پیش‌نویس' %}</label>
+                <div class="nutrition-plan-picker">
+                    <select id="paleo-food-picker" data-paleo-food-picker multiple size="5">
+                        {% for food in paleo_example_foods %}
+                            <option value="{{ food.pk }}" data-name="{{ food.name }}" data-amount="{{ food.serving_description }}" data-calories="{{ food.calories_kcal }}" data-protein="{{ food.protein_g }}" data-carbs="{{ food.carbs_g }}" data-fiber="{{ food.fiber_g }}" data-sugar-alcohols="{{ food.sugar_alcohols_g|default_if_none:'' }}" data-fat="{{ food.fat_g }}" data-meal="{% if food.meal_slots %}{{ food.meal_slots|first }}{% endif %}">{{ food.name }}{% if food.serving_description %} — {{ food.serving_description }}{% endif %}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="button" class="nutrition-btn nutrition-btn--ghost" data-add-paleo-foods>{% trans 'افزودن موارد انتخاب‌شده' %}</button>
                 </div>
             </div>
             {% endif %}

@@ -22,13 +22,12 @@ class NutritionFoodClassifierService:
     def classify(cls, food: NutritionFoodItem) -> dict:
         from account.services.nutrition_food_tag_service import NutritionFoodTagService
 
+        labels = NutritionFoodTagService.label(food)
         name = re.sub(r"\s+", " ", (food.name_en or food.name or "").casefold())
         data_type = str(food.external_data_type or "").casefold()
         category = NutritionFoodTagService.normalized_category(food)
         role = NutritionFoodItem.PlanRole.EXCLUDED
         slots = []
-        patterns = []
-        exclusions = []
         if "branded" not in data_type and not any(term in name for term in cls.EXCLUDED_TERMS):
             if category == NutritionFoodItem.Category.PROTEIN or any(
                 term in name for term in ("chicken", "turkey", "fish", "salmon", "tuna", "egg", "tofu", "beef", "pork")
@@ -68,26 +67,8 @@ class NutritionFoodClassifierService:
                 role = NutritionFoodItem.PlanRole.SNACK
                 slots = ["snack"]
 
-        patterns = ["omnivore", "vegetarian", "vegan", "pescatarian", "mediterranean"]
-        if any(term in name for term in ("beef", "pork", "chicken", "turkey", "lamb", "meat")):
-            patterns = ["omnivore"]
-        elif any(term in name for term in ("fish", "salmon", "tuna", "shrimp", "seafood")):
-            patterns = ["omnivore", "pescatarian", "mediterranean"]
-        elif any(term in name for term in ("milk", "yogurt", "cheese", "egg", "honey")):
-            patterns = ["omnivore", "vegetarian", "pescatarian", "mediterranean"]
-        elif role == NutritionFoodItem.PlanRole.EXCLUDED:
-            patterns = []
-
-        for term, tag in (
-            ("dairy", "dairy"), ("milk", "dairy"), ("cheese", "dairy"), ("yogurt", "dairy"),
-            ("peanut", "nuts"), ("almond", "nuts"), ("walnut", "nuts"), ("nut", "nuts"),
-            ("soy", "soy"), ("tofu", "soy"), ("wheat", "gluten"), ("barley", "gluten"),
-            ("rye", "gluten"), ("oat", "gluten"), ("egg", "eggs"), ("shellfish", "shellfish"),
-            ("shrimp", "shellfish"), ("pork", "pork"), ("chicken", "poultry"), ("turkey", "poultry"),
-            ("fish", "fish"), ("salmon", "fish"),
-        ):
-            if term in name and tag not in exclusions:
-                exclusions.append(tag)
+        patterns = list(labels["dietary_patterns"])
+        exclusions = list(labels["exclusion_tags"])
 
         cost = NutritionFoodItem.CostTier.MEDIUM
         if any(term in name for term in cls.HIGH_COST_TERMS):
@@ -95,7 +76,7 @@ class NutritionFoodClassifierService:
         elif any(term in name for term in cls.LOW_COST_TERMS):
             cost = NutritionFoodItem.CostTier.LOW
 
-        slots = NutritionFoodTagService.label(food)["meal_slots"]
+        slots = labels["meal_slots"]
         if not slots and role != NutritionFoodItem.PlanRole.EXCLUDED:
             role = NutritionFoodItem.PlanRole.EXCLUDED
             patterns = []

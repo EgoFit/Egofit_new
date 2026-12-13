@@ -262,6 +262,120 @@ class NutritionFoodTagServiceTests(TestCase):
             food = NutritionFoodItem(name=name, category=category)
             self.assertEqual(NutritionFoodTagService.normalized_category(food), expected)
 
+    def test_grains_and_added_sugar_are_tagged(self):
+        rice = NutritionFoodItem(
+            name="برنج سفید پخته",
+            category=NutritionFoodItem.Category.CARBOHYDRATE,
+            calories_kcal=Decimal("130"),
+            protein_g=Decimal("2.7"),
+            carbs_g=Decimal("28"),
+            fat_g=Decimal("0.3"),
+        )
+        soda = NutritionFoodItem(
+            name="نوشابه شیرین",
+            category=NutritionFoodItem.Category.BEVERAGE,
+            calories_kcal=Decimal("42"),
+            protein_g=Decimal("0"),
+            carbs_g=Decimal("10.6"),
+            fat_g=Decimal("0"),
+        )
+        rice_tags = NutritionFoodTagService.label(rice)["exclusion_tags"]
+        soda_tags = NutritionFoodTagService.label(soda)["exclusion_tags"]
+        self.assertIn("grains", rice_tags)
+        self.assertIn("added_sugar", soda_tags)
+        self.assertNotIn("paleo", NutritionFoodTagService.label(rice)["dietary_patterns"])
+
+    def test_paleo_tagging_excludes_dairy_grains_legumes_and_added_sugar(self):
+        chicken = NutritionFoodItem(
+            name="سینه مرغ پخته",
+            category=NutritionFoodItem.Category.PROTEIN,
+            calories_kcal=Decimal("165"),
+            protein_g=Decimal("31"),
+            carbs_g=Decimal("0"),
+            fat_g=Decimal("3.6"),
+            fiber_g=Decimal("0"),
+        )
+        yogurt = NutritionFoodItem(
+            name="ماست یونانی",
+            category=NutritionFoodItem.Category.DAIRY,
+            calories_kcal=Decimal("97"),
+            protein_g=Decimal("9"),
+            carbs_g=Decimal("3.6"),
+            fat_g=Decimal("5"),
+            fiber_g=Decimal("0"),
+        )
+        lentils = NutritionFoodItem(
+            name="عدس پخته",
+            category=NutritionFoodItem.Category.LEGUME,
+            calories_kcal=Decimal("116"),
+            protein_g=Decimal("9"),
+            carbs_g=Decimal("20"),
+            fat_g=Decimal("0.4"),
+            fiber_g=Decimal("7.9"),
+        )
+        self.assertIn("paleo", NutritionFoodTagService.label(chicken)["dietary_patterns"])
+        self.assertNotIn("paleo", NutritionFoodTagService.label(yogurt)["dietary_patterns"])
+        self.assertNotIn("paleo", NutritionFoodTagService.label(lentils)["dietary_patterns"])
+
+    def test_high_protein_tagging_covers_dense_protein_and_legumes(self):
+        chicken = NutritionFoodItem(
+            name="سینه مرغ",
+            category=NutritionFoodItem.Category.PROTEIN,
+            calories_kcal=Decimal("165"),
+            protein_g=Decimal("31"),
+            carbs_g=Decimal("0"),
+            fat_g=Decimal("3.6"),
+            fiber_g=Decimal("0"),
+        )
+        lentils = NutritionFoodItem(
+            name="عدس",
+            category=NutritionFoodItem.Category.LEGUME,
+            calories_kcal=Decimal("116"),
+            protein_g=Decimal("9"),
+            carbs_g=Decimal("20"),
+            fat_g=Decimal("0.4"),
+            fiber_g=Decimal("7.9"),
+        )
+        self.assertIn("high_protein", NutritionFoodTagService.label(chicken)["dietary_patterns"])
+        self.assertIn("high_protein", NutritionFoodTagService.label(lentils)["dietary_patterns"])
+
+    def test_breakfast_slots_cover_legumes_and_plant_protein(self):
+        tofu = NutritionFoodItem(
+            name="توفو",
+            category=NutritionFoodItem.Category.PROTEIN,
+            calories_kcal=Decimal("144"),
+            protein_g=Decimal("15"),
+            carbs_g=Decimal("3"),
+            fat_g=Decimal("8"),
+            fiber_g=Decimal("2"),
+        )
+        lentils = NutritionFoodItem(
+            name="عدس پخته",
+            category=NutritionFoodItem.Category.LEGUME,
+            calories_kcal=Decimal("116"),
+            protein_g=Decimal("9"),
+            carbs_g=Decimal("20"),
+            fat_g=Decimal("0.4"),
+            fiber_g=Decimal("7.9"),
+        )
+        self.assertIn("breakfast", NutritionFoodTagService.label(tofu)["meal_slots"])
+        self.assertIn("breakfast", NutritionFoodTagService.label(lentils)["meal_slots"])
+
+    def test_merge_labels_removes_contradictory_vegan_tags(self):
+        chicken = make_food(
+            "سینه مرغ برچسب‌دار",
+            dietary_patterns=["omnivore", "vegan", "vegetarian"],
+            exclusion_tags=["poultry"],
+        )
+        NutritionFoodTagService.label_library(
+            NutritionFoodItem.objects.filter(pk=chicken.pk),
+            merge=True,
+        )
+        chicken.refresh_from_db()
+        self.assertNotIn("vegan", chicken.dietary_patterns)
+        self.assertNotIn("vegetarian", chicken.dietary_patterns)
+        self.assertIn("omnivore", chicken.dietary_patterns)
+
 
 class NutritionDenylistTests(TestCase):
     def test_alcohol_and_soda_are_denylisted(self):

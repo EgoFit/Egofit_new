@@ -426,31 +426,53 @@ def calculate_protein_range(
     weight_kg: float | int | None,
     *,
     activity_level: str | None = None,
+    age_years: int | None = None,
+    energy_goal: str | None = None,
     goal: str | None = None,
-    fat_free_mass_kg: float | int | None = None,
+    nutrition_goal: str | None = None,
+    training_time: str | None = None,
 ) -> tuple[int | None, int | None]:
-    """Estimate a daily protein range in grams.
+    """Estimate an adult daily protein planning range from body weight.
 
-    For exercising users, 1.4–2.0 g/kg/day is used. A sedentary profile
-    receives the adult 0.8 g/kg/day reference through a modest 0.8–1.0
-    g/kg/day range. During intentional weight loss, the higher 1.8–2.7
-    g/kg/day range is used when body weight is the only available basis;
-    if fat-free mass is available, the athlete-focused 2.3–3.1 g/kg FFM
-    range is used. These are planning estimates, not a medical prescription.
+    Step-count activity levels are not treated as evidence of sports training.
+    A selected resistance-oriented nutrition goal uses 1.6–2.2 g/kg/day;
+    explicit workout timing or a performance goal uses 1.4–2.0 g/kg/day; the
+    general planning range is 1.2–1.6 g/kg/day. The specialized 1.9–3.2 g/kg
+    range is reserved for lean, resistance-trained adults in an energy deficit;
+    the profile fields do not establish that status reliably enough to assign
+    it automatically. The upper value is a planning range endpoint, not a
+    general safety limit.
     """
     weight = _positive_float(weight_kg)
     if weight is None:
         return None, None
+    energy_goal = energy_goal or goal
+    try:
+        age = int(age_years) if age_years not in (None, "") else None
+    except (TypeError, ValueError):
+        age = None
+    if age is not None and age < 18:
+        # Adult protein-planning ranges should not be assigned automatically
+        # to children or adolescents.
+        return None, None
 
-    if goal == "loss":
-        ffm = _positive_float(fat_free_mass_kg)
-        if ffm is not None:
-            return round(ffm * 2.3), round(ffm * 3.1)
-        return round(weight * 1.8), round(weight * 2.7)
+    resistance_goals = {"muscle_gain", "body_composition"}
+    active_training_times = {"morning", "noon", "afternoon", "evening", "night", "variable"}
+    if nutrition_goal in resistance_goals:
+        low_rate, high_rate = 1.6, 2.2
+    elif nutrition_goal == "performance" or training_time in active_training_times:
+        low_rate, high_rate = 1.4, 2.0
+    elif energy_goal == "loss":
+        # A calorie deficit alone does not establish that someone is a lean,
+        # resistance-trained athlete, so it does not trigger the specialized
+        # high-protein range.
+        low_rate, high_rate = 1.2, 1.6
+    else:
+        # `activity_level` is a daily-step category, not a training-mode field.
+        # It therefore does not move a person into athlete-specific ranges.
+        low_rate, high_rate = 1.2, 1.6
 
-    if activity_level in (None, "sedentary"):
-        return round(weight * 0.8), round(weight * 1.0)
-    return round(weight * 1.4), round(weight * 2.0)
+    return round(weight * low_rate), round(weight * high_rate)
 
 
 def calculate_calories_for_weight_loss(
@@ -839,6 +861,9 @@ def build_body_composition_snapshot(
     skinfolds: CaliperSkinfolds | None,
     circumference: CircumferenceMeasures | None,
     activity_level: str | None = None,
+    energy_goal: str | None = None,
+    nutrition_goal: str | None = None,
+    training_time: str | None = None,
     body_fat_formula: str | None = None,
 ) -> BodyCompositionSnapshot:
     waist = circumference.waist_cm if circumference else None
@@ -861,9 +886,14 @@ def build_body_composition_snapshot(
         age=age,
         gender=gender,
     )
+    lean_mass = calculate_lean_mass(weight_kg, body_fat)
     protein_min, protein_max = calculate_protein_range(
         weight_kg,
+        age_years=age,
         activity_level=activity_level,
+        energy_goal=energy_goal,
+        nutrition_goal=nutrition_goal,
+        training_time=training_time,
     )
     whr = calculate_whr(waist, hips)
     whtr = calculate_whtr(waist, height_cm)
@@ -897,7 +927,7 @@ def build_body_composition_snapshot(
     return BodyCompositionSnapshot(
         body_fat_percent=body_fat,
         body_fat_formula=body_fat_result.formula_name if body_fat_result else None,
-        lean_mass_kg=calculate_lean_mass(weight_kg, body_fat),
+        lean_mass_kg=lean_mass,
         fat_mass_kg=calculate_fat_mass(weight_kg, body_fat),
         bmi=calculate_bmi(weight_kg, height_cm),
         whr=whr,

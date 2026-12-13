@@ -287,6 +287,7 @@ def nutrition_preferences(request):
         return ok({"preferences": _nutrition_preferences_payload(profile)})
     data = request_data(request)
     allowed = set(NutritionPreferenceProfileForm.Meta.fields)
+    allowed.add("plant_based_variant")
     unknown = set(data) - allowed
     if unknown:
         raise ValidationError({"fields": [f"Unsupported fields: {', '.join(sorted(unknown))}"]})
@@ -296,6 +297,7 @@ def nutrition_preferences(request):
             "goal": profile.goal,
             "energy_goal": profile.energy_goal,
             "dietary_pattern": profile.dietary_pattern,
+            "plant_based_variant": "",
             "meals_per_day": profile.meals_per_day,
             "snacks_per_day": profile.snacks_per_day,
             "training_time": profile.training_time,

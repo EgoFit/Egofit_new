@@ -11,6 +11,7 @@ from account.models import (
     NutritionPreferenceProfile,
     NutritionRecommendationPlan,
 )
+from account.domain.body_composition.calculator import calculate_protein_range
 from account.services.somatotype_service import dominant_somatotype
 
 
@@ -71,11 +72,13 @@ class NutritionGuidanceService:
             goal_key = "general"
 
         weight = cls._number(getattr(user, "weight_kg", None))
-        protein_min, protein_max = cls._protein_range(weight, body_composition)
-        if pattern == NutritionPreferenceProfile.Pattern.KETOGENIC:
-            # A ketogenic preference alone is not enough context to prescribe
-            # macros; the coach records and reviews the actual plan.
-            protein_min, protein_max = None, None
+        protein_min, protein_max = cls._protein_range(
+            weight,
+            body_composition,
+            nutrition_goal=goal_key,
+            energy_goal=getattr(preferences, "energy_goal", "") if preferences else "",
+            training_time=getattr(preferences, "training_time", "") if preferences else "",
+        )
         somatotype_context = cls._somatotype_context(somatotype)
         dominant = somatotype_context["dominant"] if somatotype_context else None
 
@@ -83,6 +86,21 @@ class NutritionGuidanceService:
             body_composition,
             preferences=preferences,
         )
+        supported_energy_goals = {
+            NutritionPreferenceProfile.EnergyGoal.LOSS,
+            NutritionPreferenceProfile.EnergyGoal.MAINTAIN,
+            NutritionPreferenceProfile.EnergyGoal.GAIN,
+        }
+        if calories is not None:
+            calories_basis = _("برآورد بر پایهٔ هدف انتخاب‌شده و دادهٔ آنالیز فعلی")
+        elif getattr(preferences, "energy_goal", "") not in supported_energy_goals:
+            calories_basis = _(
+                "برای نمایش کالری، هدف انرژی را روی کاهش وزن، حفظ وزن یا افزایش وزن تنظیم کنید."
+            )
+        else:
+            calories_basis = _(
+                "برای برآورد کالری، وزن، قد، سن و جنسیت ثبت‌شده در پروفایل را کامل کنید."
+            )
 
         manual_plan = cls._manual_plan(user)
         manual_food_names = cls._manual_food_names(manual_plan)
@@ -134,7 +152,7 @@ class NutritionGuidanceService:
         if fasting_context["available"]:
             warnings.append(_("فستینگ برای همه مناسب نیست. در صورت بیماری، داروی نیازمند مصرف با غذا، سابقهٔ اختلال خوردن یا افت عملکرد و ریکاوری، پیش از اجرا با متخصص مشورت کنید."))
         if pattern == NutritionPreferenceProfile.Pattern.KETOGENIC and not manual_plan:
-            warnings.append(_("الگوی کتوژنیک ثبت شده است؛ پروتکل و برنامهٔ وعده‌ای باید توسط مربی تنظیم و بازبینی شود."))
+            warnings.append(_("الگوی کتوژنیک ثبت شده است؛ پروتکل و برنامهٔ وعده‌ای باید توسط مربی تنظیم و بازبینی شود. مقدار پروتئین همچنان بر پایهٔ وزن و هدف تمرینی برآورد می‌شود."))
         if (
             pattern == NutritionPreferenceProfile.Pattern.KETOGENIC
             and manual_plan
@@ -156,11 +174,21 @@ class NutritionGuidanceService:
             warnings.append(
                 _("هنوز غذای فعال و بازبینی‌شده‌ای با برچسب الگوی مدیترانه‌ای در کتابخانه نیست؛ از این ترجیح برنامهٔ خودکار ساخته نشده است.")
             )
+        if pattern == NutritionPreferenceProfile.Pattern.HIGH_PROTEIN:
+            warnings.append(
+                _("رژیم پروتئین بالا برای افراد با بیماری کلیوی، نقرس یا محدودیت پزشکی بدون تأیید متخصص مناسب نیست.")
+            )
+        if pattern == NutritionPreferenceProfile.Pattern.PALEO:
+            warnings.append(
+                _("رژیم پالئو ممکن است کلسیم، فیبر و ویتامین D کافی تأمین نکند؛ مکمل خودکار تجویز نمی‌شود.")
+            )
 
         return {
             "available": bool(foods) or bool(manual_plan) or pattern in {
                 NutritionPreferenceProfile.Pattern.KETOGENIC,
                 NutritionPreferenceProfile.Pattern.MEDITERRANEAN,
+                NutritionPreferenceProfile.Pattern.HIGH_PROTEIN,
+                NutritionPreferenceProfile.Pattern.PALEO,
             } or fasting_context["available"],
             "goal": goal_key,
             "goal_label": cls.GOAL_LABELS[goal_key],
@@ -181,11 +209,7 @@ class NutritionGuidanceService:
                 "protein_max_g": protein_max,
                 "water_ml": None,
                 "calories_status": "estimated" if calories is not None else "not_set",
-                "calories_basis": (
-                    _("برآورد بر پایهٔ هدف انتخاب‌شده و دادهٔ آنالیز فعلی")
-                    if calories is not None
-                    else _("برای نمایش کالری، هدف انرژی و دادهٔ کافی لازم است")
-                ),
+                "calories_basis": calories_basis,
             },
             "foods": foods,
             "meal_groups": cls._meal_groups(foods),
@@ -213,15 +237,30 @@ class NutritionGuidanceService:
             return None
 
     @classmethod
-    def _protein_range(cls, weight, body_composition):
+    def _protein_range(
+        cls,
+        weight,
+        body_composition,
+        *,
+        nutrition_goal=None,
+        energy_goal=None,
+        training_time=None,
+    ):
         if body_composition:
             low = body_composition.get("protein_min_g")
             high = body_composition.get("protein_max_g")
             if low is not None and high is not None:
                 return round(float(low)), round(float(high))
-        if not weight:
-            return None, None
-        return round(weight * 1.6), round(weight * 2.0)
+            age_years = body_composition.get("age_years")
+        else:
+            age_years = None
+        return calculate_protein_range(
+            weight,
+            age_years=age_years,
+            nutrition_goal=nutrition_goal,
+            energy_goal=energy_goal,
+            training_time=training_time,
+        )
 
     @classmethod
     def _calorie_target(cls, body_composition, *, preferences=None):

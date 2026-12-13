@@ -332,17 +332,15 @@
         <section class="analysis-nutrition-panel" aria-labelledby="analysis-nutrition-title">
             <div class="analysis-nutrition-panel__intro">
                 <span class="analysis-nutrition-panel__icon" aria-hidden="true">✦</span>
-                <div><span class="analysis-kicker">{% trans 'راهنمای تغذیه' %}</span><h3 id="analysis-nutrition-title">{% trans 'برآوردهای روزانه برای شروع برنامه‌ریزی' %}</h3><p>{% trans 'این اعداد تخمینی‌اند و در صورت وجود داده کافی و هدف انرژی انتخاب‌شده نمایش داده می‌شوند؛ مربی یا متخصص باید آن‌ها را با سابقه، تمرین و شرایط فرد بازبینی کند.' %}</p></div>
+                <div><span class="analysis-kicker">{% trans 'راهنمای تغذیه' %}</span><h3 id="analysis-nutrition-title">{% trans 'برآوردهای روزانه برای شروع برنامه‌ریزی' %}</h3><p>{% trans 'پروتئین بر پایهٔ وزن و هدف غذایی یا تمرینی برآورد می‌شود؛ کالری به دادهٔ کافی و هدف انرژی انتخاب‌شده نیاز دارد. مربی یا متخصص باید اعداد را با سابقه و شرایط فرد بازبینی کند.' %}</p></div>
             </div>
             <div class="analysis-nutrition-grid">
                 <article class="analysis-nutrition-card analysis-nutrition-card--loss"><span class="analysis-nutrition-card__label">{% trans 'کالری مورد نیاز برای کاهش وزن' %}</span><strong>{{ analysis_body_composition.calories_for_loss|default:'—' }}</strong><small>{% trans 'کیلوکالری در روز' %}</small><span class="analysis-nutrition-card__hint">{% trans 'کسری کالری پیشنهادی' %}</span></article>
                 <article class="analysis-nutrition-card analysis-nutrition-card--gain"><span class="analysis-nutrition-card__label">{% trans 'کالری مورد نیاز برای افزایش وزن' %}</span><strong>{{ analysis_body_composition.calories_for_gain|default:'—' }}</strong><small>{% trans 'کیلوکالری در روز' %}</small><span class="analysis-nutrition-card__hint">{% trans 'مازاد کالری پیشنهادی' %}</span></article>
-                {% if not nutrition_guidance.is_ketogenic %}
-                <article class="analysis-nutrition-card analysis-nutrition-card--protein"><span class="analysis-nutrition-card__label">{% trans 'حداقل پروتئین روزانه' %}</span><strong>{{ analysis_body_composition.protein_min_g|default:'—' }}</strong><small>{% trans 'گرم در روز' %}</small><span class="analysis-nutrition-card__hint">{% trans 'برای حفظ و ساخت عضله' %}</span></article>
-                <article class="analysis-nutrition-card analysis-nutrition-card--protein"><span class="analysis-nutrition-card__label">{% trans 'حداکثر پروتئین روزانه' %}</span><strong>{{ analysis_body_composition.protein_max_g|default:'—' }}</strong><small>{% trans 'گرم در روز' %}</small><span class="analysis-nutrition-card__hint">{% trans 'سقف بازه پیشنهادی' %}</span></article>
-                {% else %}<p class="analysis-nutrition-note">{% trans 'هدف‌های درشت‌مغذی برای الگوی کتوژنیک در برنامهٔ منتشرشدهٔ مربی ثبت می‌شوند.' %}</p>{% endif %}
+                <article class="analysis-nutrition-card analysis-nutrition-card--protein"><span class="analysis-nutrition-card__label">{% trans 'حداقل پروتئین روزانه' %}</span><strong>{{ analysis_body_composition.protein_min_g|default:'—' }}</strong><small>{% trans 'گرم در روز' %}</small><span class="analysis-nutrition-card__hint">{% trans 'حد پایین بازهٔ برآوردی' %}</span></article>
+                <article class="analysis-nutrition-card analysis-nutrition-card--protein"><span class="analysis-nutrition-card__label">{% trans 'حداکثر پروتئین روزانه' %}</span><strong>{{ analysis_body_composition.protein_max_g|default:'—' }}</strong><small>{% trans 'گرم در روز' %}</small><span class="analysis-nutrition-card__hint">{% trans 'حد بالای بازهٔ برنامه‌ریزی، نه سقف ایمنی همگانی' %}</span></article>
             </div>
-            <p class="analysis-nutrition-note">{% trans 'این مقادیر تخمینی هستند؛ در صورت بیماری، دارو یا شرایط ویژه با متخصص تغذیه مشورت کنید.' %}</p>
+            <p class="analysis-nutrition-note">{% trans 'این بازه‌ها برای بزرگسالان برآورد شده‌اند؛ برای افراد زیر ۱۸ سال باید با متخصص تعیین شوند. کتوژنیک یا فستینگ بودن به‌تنهایی بازهٔ پروتئین را تغییر نمی‌دهد. در صورت بیماری کلیوی، بارداری یا شرایط پزشکی ویژه با متخصص هماهنگ کنید.' %}</p>
         </section>
         {% endif %}
 

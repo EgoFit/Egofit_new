@@ -1,6 +1,6 @@
 # Body-composition formula review
 
-Reviewed September 4, 2026. The calculator returns estimates from
+Reviewed September 4, 2026; protein guidance updated December 12, 2026. The calculator returns estimates from
 anthropometric measurements; none of these equations replaces a clinical
 assessment or indirect calorimetry.
 
@@ -36,11 +36,17 @@ assessment or indirect calorimetry.
 - **Lean mass / fat mass:** `weight × (1 - body_fat / 100)` and
   `weight × body_fat / 100`. “Lean mass” here means fat-free mass, not
   muscle mass alone.
-- **Protein:** profiles with unknown or sedentary activity receive
-  `0.8–1.0 g/kg/day`; exercising
-  profiles receive `1.4–2.0 g/kg/day`. The optional weight-loss context
-  supports `1.8–2.7 g/kg/day`, or `2.3–3.1 g/kg fat-free mass` when FFM is
-  supplied.
+- **Protein:** the planning range is calculated from current body weight and
+  the declared nutrition goal, for adults only. General or weight-management planning uses
+  `1.2–1.6 g/kg/day`; a declared workout/performance goal uses
+  `1.4–2.0 g/kg/day`; resistance-oriented muscle-gain or body-composition
+  goals use `1.6–2.2 g/kg/day`. Daily step-count activity is not used as a
+  proxy for exercise. Keto or fasting preferences do not suppress or
+  independently change protein targets. The higher `1.9–3.2 g/kg/day`
+  range is reserved for lean, resistance-trained people in an energy deficit;
+  the profile does not reliably establish all those conditions, so the site
+  does not assign that range automatically. The displayed maximum is a
+  planning endpoint, not a universal safety ceiling.
 - **Weight targets:** the snapshot exposes a starting loss target of
   `TDEE - 600 kcal` and gain target of `TDEE + 300 kcal`. These are adjustable
   planning defaults, not universal prescriptions; targets must be reviewed
@@ -68,6 +74,11 @@ assessment or indirect calorimetry.
 7. International Society of Sports Nutrition position stand on protein and
    exercise (JISSN 2017), plus Morton et al. resistance-training meta-analysis
    (British Journal of Sports Medicine 2018, PMID 28698222).
-8. NHS weight-management guidance commonly starts with an average
+8. International Society of Sports Nutrition position stand on diets for body
+  weight reduction (2026), DOI `10.1080/15502783.2026.2740266`, which reports
+  `1.2–1.6 g/kg/day` for the general population, `1.6–2.2 g/kg/day` with
+  resistance training, and `1.9–3.2 g/kg/day` for lean resistance-trained
+  individuals in a hypocaloric condition.
+9. NHS weight-management guidance commonly starts with an average
    `600 kcal/day` reduction; sports-nutrition weight-gain reviews commonly
    discuss a `300–500 kcal/day` surplus.

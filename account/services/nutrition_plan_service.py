@@ -440,6 +440,28 @@ class NutritionPlanService:
                 previous_offset = offset
 
     @classmethod
+    def _validate_pattern_compatibility(cls, plan):
+        settings = plan.generation_settings or {}
+        pattern = str(settings.get("dietary_pattern") or "").strip()
+        if pattern in {"", "none", "other"}:
+            return
+        from account.services.nutrition_autoplan_service import NutritionAutoPlanService
+
+        incompatible = [
+            item.food.name
+            for item in plan.items.select_related("food")
+            if item.food_id and not NutritionAutoPlanService.food_is_pattern_compatible(
+                item.food,
+                pattern,
+                ketogenic_protocol=plan.ketogenic_protocol or "",
+            )
+        ]
+        if incompatible:
+            raise ValidationError({"items": _("این غذاها با الگوی غذایی برنامه سازگار نیستند: %(names)s") % {
+                "names": "، ".join(dict.fromkeys(incompatible)),
+            }})
+
+    @classmethod
     def publish(
         cls,
         *,
@@ -496,6 +518,7 @@ class NutritionPlanService:
                 cls._validate_automatic_allocation(plan)
             plan.full_clean()
             cls._validate_fasting_schedule(plan)
+            cls._validate_pattern_compatibility(plan)
             plan.recalculate_totals(save=False)
             NutritionRecommendationPlan.objects.filter(
                 user=plan.user,

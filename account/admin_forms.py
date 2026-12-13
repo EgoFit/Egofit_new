@@ -28,6 +28,13 @@ from account.domain.nutrition_food_tags import (
     MEAL_SLOT_CHOICES,
     SOMATOTYPE_TAG_CHOICES,
 )
+from account.domain.nutrition_patterns import (
+    PLANT_BASED_UI_VALUE,
+    PLANT_BASED_STORED_VALUES,
+    PLANT_BASED_VARIANT_CHOICES,
+    plant_based_form_state,
+    ui_pattern_choices,
+)
 from account.froms import INPUT_CLASS
 from account.models import (
     BodyCircumferenceMeasurement,
@@ -738,7 +745,25 @@ class ChipMultipleChoiceField(forms.MultipleChoiceField):
         return super().to_python(value)
 
 
+class PatternChoiceField(forms.ChoiceField):
+    """Choice field that also accepts the stored vegetarian/vegan values.
+
+    The web UI only displays the merged ``plant_based`` option, but stored
+    preferences and API clients may still send the legacy values.
+    """
+
+    def valid_value(self, value):
+        if value in PLANT_BASED_STORED_VALUES:
+            return True
+        return super().valid_value(value)
+
+
 class NutritionPreferenceProfileForm(forms.ModelForm):
+    dietary_pattern = PatternChoiceField(
+        required=False,
+        label=_("الگوی غذایی"),
+        widget=forms.Select(attrs={"class": INPUT_CLASS}),
+    )
     preferred_foods = forms.ModelMultipleChoiceField(
         queryset=NutritionFoodItem.objects.filter(is_active=True, is_reviewed=True).order_by("name"),
         required=False,
@@ -762,6 +787,12 @@ class NutritionPreferenceProfileForm(forms.ModelForm):
         required=False,
         widget=forms.CheckboxSelectMultiple(attrs={"class": "nutrition-check-chip"}),
         label=_("سلیقه‌های آشپزی"),
+    )
+    plant_based_variant = forms.ChoiceField(
+        choices=(("", _("---------")), *PLANT_BASED_VARIANT_CHOICES),
+        required=False,
+        label=_("نوع گیاه‌خواری/وگان"),
+        widget=forms.Select(attrs={"class": INPUT_CLASS, "data-plant-based-variant": ""}),
     )
 
     class Meta:
@@ -807,9 +838,27 @@ class NutritionPreferenceProfileForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["dietary_pattern"].choices = (
+            ("", _("---------")),
+            *ui_pattern_choices(),
+        )
         if self.instance and self.instance.pk:
             self.fields["structured_exclusions"].initial = self.instance.structured_exclusions_list
             self.fields["cuisine_preferences"].initial = self.instance.cuisine_preferences_list
+            ui_pattern, variant = plant_based_form_state(self.instance.dietary_pattern)
+            self.initial["dietary_pattern"] = ui_pattern
+            self.initial["plant_based_variant"] = variant
+
+    def clean(self):
+        cleaned_data = super().clean()
+        pattern = cleaned_data.get("dietary_pattern")
+        variant = cleaned_data.get("plant_based_variant")
+        if pattern == PLANT_BASED_UI_VALUE:
+            if variant not in dict(PLANT_BASED_VARIANT_CHOICES):
+                self.add_error("plant_based_variant", _("نوع گیاه‌خواری/وگان را انتخاب کنید."))
+            else:
+                cleaned_data["dietary_pattern"] = variant
+        return cleaned_data
 
     def clean_structured_exclusions(self):
         return list(dict.fromkeys(self.cleaned_data.get("structured_exclusions") or []))

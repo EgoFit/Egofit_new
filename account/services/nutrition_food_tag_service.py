@@ -7,11 +7,17 @@ from django.db import transaction
 
 from account.domain.nutrition_food_tags import (
     CUISINE_TAG_KEYS,
+    CUISINE_TAG_CHOICES,
     DIETARY_PATTERN_TAG_KEYS,
+    DIETARY_PATTERN_TAG_CHOICES,
     EXCLUSION_TAG_KEYS,
+    EXCLUSION_TAG_CHOICES,
     GOAL_TAG_KEYS,
+    GOAL_TAG_CHOICES,
     MEAL_SLOT_KEYS,
+    MEAL_SLOT_CHOICES,
     SOMATOTYPE_TAG_KEYS,
+    SOMATOTYPE_TAG_CHOICES,
 )
 
 
@@ -29,6 +35,13 @@ EXCLUSION_KEYWORDS = (
         "tortilla", "breaded",
         "نان", "ماکارونی", "رشته", "اسپاگتی", "لازانیا", "آرد", "ویفر", "کیک", "بیسکویت",
         "پاستا", "سمولینا", "جو", "گندم", "چاودار", "بلغور", "خمیر", "پیتزا", "کروسان",
+    )),
+    ("grains", (
+        "rice", "corn", "quinoa", "oat", "oatmeal", "millet", "buckwheat", "teff",
+        "sorghum", "polenta", "grits", "wheat", "barley", "rye", "couscous", "bulgur",
+        "bread", "pasta", "noodle", "tortilla", "cereal", "flour",
+        "برنج", "ذرت", "کینوا", "جو دوسر", "جو", "ارزن", "گندم سیاه", "بلغور",
+        "نان", "ماکارونی", "رشته", "آرد", "غله",
     )),
     ("nuts", (
         "almond", "walnut", "pistachio", "hazelnut", "cashew", "pecan", "peanut", "nut",
@@ -73,6 +86,12 @@ EXCLUSION_KEYWORDS = (
         "lentil", "bean", "chickpea", "pea", "fava", "mung", "split pea",
         "عدس", "لوبیا", "نخود", "باقلا", "ماش", "لپه", "نخودچی",
     )),
+    ("added_sugar", (
+        "sugar", "syrup", "honey", "jam", "jelly", "candy", "chocolate", "cake",
+        "cookie", "biscuit", "dessert", "pastry", "soda", "soft drink", "cola",
+        "lemonade", "sweetened", "شکر", "شربت", "عسل", "مربا", "آب نبات", "شکلات",
+        "کیک", "بیسکویت", "دسر", "نوشابه", "لیموناد", "شیرین",
+    )),
 )
 
 BREAKFAST_KEYWORDS = (
@@ -99,6 +118,22 @@ MAIN_CARB_KEYWORDS = (
     "rice", "pasta", "spaghetti", "macaroni", "noodle", "potato", "bread", "tortilla",
     "quinoa", "bulgur", "couscous", "برنج", "ماکارونی", "رشته", "سیب زمینی", "نان",
     "جو", "بلغور", "کینوا",
+)
+
+BREAKFAST_FAT_KEYWORDS = (
+    "avocado", "butter", "ghee", "nut butter", "almond butter", "peanut butter",
+    "chia", "flax", "coconut", "cream cheese", "آووکادو", "کره", "گی", "خامه",
+    "پنیر خامه‌ای", "نارگیل", "تخم کتان", "چیا", "کره بادام زمینی",
+)
+
+BREAKFAST_VEGETABLE_KEYWORDS = (
+    "spinach", "tomato", "cucumber", "mushroom", "pepper", "lettuce", "kale",
+    "اسفناج", "گوجه", "خیار", "قارچ", "فلفل", "کاهو", "کلم",
+)
+
+PLANT_BREAKFAST_PROTEIN_KEYWORDS = (
+    "tofu", "tempeh", "soy yogurt", "seitan", "edamame",
+    "توفو", "تمپه", "ماست سویا", "سویا", "ادامامه",
 )
 
 PRE_WORKOUT_KEYWORDS = (
@@ -189,9 +224,15 @@ class NutritionFoodTagService:
         tokens = cls._tokenize(text)
         per100 = cls._macros_per_100g(food)
         exclusions = cls._exclusion_tags(text, tokens, food)
+        category = cls.normalized_category(food)
         return {
             "meal_slots": cls._meal_slots(text, tokens, food),
-            "dietary_patterns": cls._dietary_patterns(exclusions, per100),
+            "dietary_patterns": cls._dietary_patterns(
+                exclusions,
+                per100,
+                category=category,
+                plan_role=str(getattr(food, "plan_role", "") or ""),
+            ),
             "goal_tags": cls._goal_tags(per100, food),
             "exclusion_tags": exclusions,
             "cuisine_tags": cls._cuisine_tags(text, tokens),
@@ -199,11 +240,26 @@ class NutritionFoodTagService:
         }
 
     @classmethod
-    def label_library(cls, queryset=None, *, dry_run: bool = False, only_empty: bool = False) -> dict:
+    def label_library(
+        cls,
+        queryset=None,
+        *,
+        dry_run: bool = False,
+        only_empty: bool = False,
+        merge: bool = False,
+    ) -> dict:
         from account.models import NutritionFoodItem
 
         queryset = queryset if queryset is not None else NutritionFoodItem.objects.all()
         fields = ("meal_slots", "dietary_patterns", "goal_tags", "exclusion_tags", "cuisine_tags", "somatotype_tags")
+        choices_by_field = {
+            "meal_slots": MEAL_SLOT_CHOICES,
+            "dietary_patterns": DIETARY_PATTERN_TAG_CHOICES,
+            "goal_tags": GOAL_TAG_CHOICES,
+            "exclusion_tags": EXCLUSION_TAG_CHOICES,
+            "cuisine_tags": CUISINE_TAG_CHOICES,
+            "somatotype_tags": SOMATOTYPE_TAG_CHOICES,
+        }
         stats = {
             "total": 0,
             "changed": 0,
@@ -217,6 +273,8 @@ class NutritionFoodTagService:
                     for name in fields:
                         if getattr(food, name):
                             labels[name] = list(getattr(food, name))
+                elif merge:
+                    labels = cls._merge_labels(food, labels, fields, choices_by_field)
                 stats["total"] += 1
                 if any(getattr(food, name) != labels[name] for name in fields):
                     changed += 1
@@ -228,6 +286,34 @@ class NutritionFoodTagService:
                     food.save(update_fields=[*fields, "updated_at"])
         stats["changed"] = changed
         return stats
+
+    @classmethod
+    def _merge_labels(cls, food, labels, fields, choices_by_field):
+        """Union new labels with existing ones without discarding manual tags."""
+        exclusions = set(labels["exclusion_tags"]) | set(getattr(food, "exclusion_tags", []) or [])
+        merged = dict(labels)
+        for name in fields:
+            existing = list(getattr(food, name) or [])
+            if name == "dietary_patterns":
+                values = list(dict.fromkeys([*existing, *labels[name]]))
+                if {"red_meat", "poultry", "pork", "fish", "shellfish"} & exclusions:
+                    values = [value for value in values if value not in {"vegan", "vegetarian"}]
+                if {"dairy", "eggs"} & exclusions:
+                    values = [value for value in values if value != "vegan"]
+                merged[name] = cls._ordered_values(values, choices_by_field[name])
+            elif name == "exclusion_tags":
+                merged[name] = cls._ordered_values(exclusions, choices_by_field[name])
+            else:
+                merged[name] = cls._ordered_values(
+                    [*existing, *labels[name]], choices_by_field[name]
+                )
+        return merged
+
+    @staticmethod
+    def _ordered_values(values, choices):
+        keys = [value for value, _label in choices]
+        present = set(values)
+        return [key for key in keys if key in present]
 
     # -- helpers ---------------------------------------------------------
     @staticmethod
@@ -301,13 +387,19 @@ class NutritionFoodTagService:
 
         if cls._matches_any(BREAKFAST_KEYWORDS, text, tokens):
             slots.add("breakfast")
+        if cls._matches_any(BREAKFAST_FAT_KEYWORDS, text, tokens):
+            slots.add("breakfast")
+        if cls._matches_any(BREAKFAST_VEGETABLE_KEYWORDS, text, tokens):
+            slots.add("breakfast")
+        if cls._matches_any(PLANT_BREAKFAST_PROTEIN_KEYWORDS, text, tokens):
+            slots.add("breakfast")
         if cls._matches_any(SNACK_KEYWORDS, text, tokens):
             slots.add("snack")
         if cls._matches_any(MAIN_DISH_KEYWORDS, text, tokens):
             slots.update({"lunch", "dinner"})
 
         if category == "legume":
-            slots.update({"lunch", "dinner", "snack"})
+            slots.update({"breakfast", "lunch", "dinner", "snack"})
         elif category == "vegetable":
             slots.update({"lunch", "dinner"})
         elif category == "fruit":
@@ -324,10 +416,7 @@ class NutritionFoodTagService:
         elif category == "protein":
             slots.update({"lunch", "dinner"})
         elif category == "fat":
-            if cls._matches_any(("oil", "روغن", "زیتون", "olive oil"), text, tokens):
-                slots.update({"lunch", "dinner"})
-            else:
-                slots.add("snack")
+            slots.update({"lunch", "dinner", "snack"})
         elif category == "mixed":
             slots.update({"lunch", "dinner"})
 
@@ -368,12 +457,13 @@ class NutritionFoodTagService:
         )
 
     @staticmethod
-    def _dietary_patterns(exclusions: list[str], per100) -> list[str]:
+    def _dietary_patterns(exclusions: list[str], per100, *, category="", plan_role="") -> list[str]:
         tags = set(exclusions)
-        meat = bool({"red_meat", "poultry", "pork"} & tags)
+        red_meat = bool({"red_meat", "pork"} & tags)
+        poultry = "poultry" in tags
         fish = bool({"fish", "shellfish"} & tags)
         animal_but_veg = bool({"dairy", "eggs"} & tags)
-        if meat:
+        if red_meat or poultry:
             patterns = {"omnivore"}
         elif fish:
             patterns = {"omnivore", "pescatarian", "mediterranean"}
@@ -381,8 +471,27 @@ class NutritionFoodTagService:
             patterns = {"omnivore", "vegetarian", "pescatarian", "mediterranean"}
         else:
             patterns = {"omnivore", "vegetarian", "vegan", "pescatarian", "mediterranean"}
+        if poultry and not red_meat:
+            patterns.add("mediterranean")
         if per100["carbs_g"] - per100["fiber_g"] <= 8:
             patterns.add("ketogenic")
+        protein_share = per100["protein_g"] * 4 / max(per100["calories_kcal"], 1)
+        if (
+            (per100["protein_g"] >= 10 and protein_share >= 0.25)
+            or (category in {"protein", "legume"} and per100["protein_g"] >= 8)
+            or (category == "dairy" and per100["protein_g"] >= 8)
+        ):
+            patterns.add("high_protein")
+        paleo_blockers = {"dairy", "grains", "legumes", "soy", "added_sugar"}
+        if (
+            not (paleo_blockers & tags)
+            and category not in {"dairy", "legume"}
+            and (
+                category in {"protein", "vegetable", "fruit", "fat", "mixed"}
+                or plan_role in {"protein_main", "vegetable", "fruit", "fat"}
+            )
+        ):
+            patterns.add("paleo")
         return [tag for tag in DIETARY_PATTERN_TAG_KEYS if tag in patterns]
 
     @staticmethod

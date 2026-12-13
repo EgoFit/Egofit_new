@@ -574,11 +574,14 @@ class OomaFoodImportService:
 
     @staticmethod
     def _dietary_patterns(tags: list[str]) -> list[str]:
-        if {"red_meat", "poultry"} & set(tags):
+        tag_set = set(tags)
+        if {"red_meat", "poultry", "pork"} & tag_set:
             return ["omnivore"]
-        if {"fish", "shellfish"} & set(tags):
+        if {"fish", "shellfish"} & tag_set:
             return ["omnivore", "pescatarian", "mediterranean"]
-        return ["omnivore", "vegetarian", "pescatarian", "mediterranean"]
+        if {"dairy", "eggs"} & tag_set:
+            return ["omnivore", "vegetarian", "pescatarian", "mediterranean"]
+        return ["omnivore", "vegetarian", "vegan", "pescatarian", "mediterranean"]
 
     @staticmethod
     def _cost_tier(tags: list[str], group: dict) -> str:

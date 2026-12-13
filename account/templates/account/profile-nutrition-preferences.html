@@ -63,7 +63,12 @@
                     <div class="field-group">
                         <label for="{{ form.dietary_pattern.id_for_label }}">{{ form.dietary_pattern.label }}</label>
                         {{ form.dietary_pattern }}{{ form.dietary_pattern.errors }}
-                        <small>{% trans 'مدیترانه‌ای یک الگوی غذایی مستقل است؛ سلیقهٔ آشپزی در بخش جداگانه انتخاب می‌شود. اگر کتوژنیک را انتخاب می‌کنید، پروتکل اجرایی و هدف‌های برنامه را مربی با توجه به شرایط شما تعیین می‌کند.' %}</small>
+                        <small>{% trans 'مدیترانه‌ای، پروتئین بالا و پالئو الگوهای مستقل‌اند؛ سلیقهٔ آشپزی در بخش جداگانه انتخاب می‌شود. اگر کتوژنیک را انتخاب می‌کنید، پروتکل اجرایی و هدف‌های برنامه را مربی با توجه به شرایط شما تعیین می‌کند.' %}</small>
+                    </div>
+                    <div class="field-group" data-pattern-option="plant_based">
+                        <label for="{{ form.plant_based_variant.id_for_label }}">{{ form.plant_based_variant.label }}</label>
+                        {{ form.plant_based_variant }}{{ form.plant_based_variant.errors }}
+                        <small>{% trans 'وگان سخت‌گیرانه محصولات حیوانی را حذف می‌کند؛ گیاه‌خواری لبنیات و تخم‌مرغ را مجاز می‌داند.' %}</small>
                     </div>
                     <div class="field-group">
                         <label for="{{ form.ketogenic_protocol.id_for_label }}">{{ form.ketogenic_protocol.label }}</label>
@@ -177,12 +182,17 @@
             <div class="nutrition-preview__stat">
                 <span>{% trans 'کالری هدف' %}</span>
                 <strong>{{ nutrition_preview.targets.calories_kcal|default:'—' }}</strong>
-                <small>{% trans 'کیلوکالری در روز' %}</small>
+                {% if nutrition_preview.targets.calories_kcal %}
+                    <small>{% trans 'کیلوکالری در روز' %}</small>
+                {% else %}
+                    <small class="nutrition-preview__hint">{{ nutrition_preview.targets.calories_basis }}</small>
+                {% endif %}
             </div>
             <div class="nutrition-preview__stat">
                 <span>{% trans 'پروتئین هدف' %}</span>
                 <strong>{% if nutrition_preview.targets.protein_min_g %}{{ nutrition_preview.targets.protein_min_g }}–{{ nutrition_preview.targets.protein_max_g }}{% else %}—{% endif %}</strong>
-                <small>{% trans 'گرم در روز' %}</small>
+                <small>{% trans 'گرم در روز؛ برآورد بر پایهٔ وزن و هدف تمرینی' %}</small>
+                <small class="nutrition-preview__hint">{% trans 'این بازه برای بزرگسالان است؛ برای افراد زیر ۱۸ سال باید با متخصص تعیین شود.' %}</small>
             </div>
             <div class="nutrition-preview__stat">
                 <span>{% trans 'غذاهای هماهنگ' %}</span>

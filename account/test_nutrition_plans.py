@@ -731,6 +731,31 @@ class NutritionPlanWebTests(TestCase):
         self.assertContains(response, "data-recalculate-macros")
         self.assertContains(response, "data-items-json")
 
+    def test_profile_page_maps_plant_based_variant_to_stored_value(self):
+        self.client.force_login(self.athlete)
+        url = reverse("register:profile_nutrition_preferences")
+        response = self.client.post(url, {
+            "goal": NutritionPreferenceProfile.Goal.PERFORMANCE,
+            "dietary_pattern": "plant_based",
+            "plant_based_variant": "vegan",
+            "meals_per_day": "3",
+            "snacks_per_day": "1",
+        })
+        self.assertRedirects(response, url)
+        profile = NutritionPreferenceProfile.objects.get(user=self.athlete)
+        self.assertEqual(profile.dietary_pattern, NutritionPreferenceProfile.Pattern.VEGAN)
+
+    def test_profile_page_requires_a_variant_for_plant_based(self):
+        self.client.force_login(self.athlete)
+        url = reverse("register:profile_nutrition_preferences")
+        response = self.client.post(url, {
+            "goal": NutritionPreferenceProfile.Goal.GENERAL,
+            "dietary_pattern": "plant_based",
+        })
+        self.assertEqual(response.status_code, 200)
+        profile = NutritionPreferenceProfile.objects.get(user=self.athlete)
+        self.assertNotEqual(profile.dietary_pattern, NutritionPreferenceProfile.Pattern.VEGAN)
+
     def test_plan_rows_group_main_meals_and_keep_workouts_between_blocks(self):
         NutritionPlanService.save_plan(
             user=self.athlete,
@@ -847,6 +872,10 @@ class NutritionPlanWebTests(TestCase):
 
     def test_admin_can_copy_reviewed_vegan_foods_as_draft_starters(self):
         make_food("توفوی وگان", dietary_patterns=["vegan"])
+        NutritionPreferenceProfile.objects.create(
+            user=self.athlete,
+            dietary_pattern=NutritionPreferenceProfile.Pattern.VEGAN,
+        )
         self.client.force_login(self.admin)
         response = self.client.get(reverse("register:admin_nutrition_planner_user", args=[self.athlete.pk]))
         self.assertEqual(response.status_code, 200)

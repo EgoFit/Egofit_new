@@ -19,6 +19,10 @@ from account.domain.body_composition.calculator import (
 )
 from account.domain.nutrition_timing import EATING_WINDOW_MINUTES, eating_window_offset, time_in_eating_window
 from account.domain.nutrition_food_tags import slots_for_meal
+from account.domain.nutrition_patterns import (
+    PLANT_BASED_UI_VALUE,
+    normalize_plant_based,
+)
 from account.domain.nutrition_meal_schedule import (
     MAIN_MEAL_NAMES,
     is_snack_meal,
@@ -103,8 +107,12 @@ class NutritionAutoPlanService:
         return {"required": bool(fingerprint), "acknowledged": acknowledged, "fingerprint": fingerprint}
 
     @classmethod
-    def _protein_target(cls, *, weight_kg, energy_goal, nutrition_goal, active, reliable_lean_mass=False):
+    def _protein_target(cls, *, weight_kg, energy_goal, nutrition_goal, active, reliable_lean_mass=False, pattern=""):
         """Choose a deterministic, goal-based daily protein target in g/kg body weight."""
+        if pattern == NutritionPreferenceProfile.Pattern.HIGH_PROTEIN:
+            rate = 2.2 if energy_goal == "loss" else 2.0
+            target = min(weight_kg * 3.3, max(weight_kg, weight_kg * rate))
+            return round(target, 1), round(target / weight_kg, 2), "high_protein_pattern"
         training_goals = {
             NutritionPreferenceProfile.Goal.PERFORMANCE,
             NutritionPreferenceProfile.Goal.MUSCLE_GAIN,
@@ -125,10 +133,14 @@ class NutritionAutoPlanService:
 
     @classmethod
     def resolve_targets(cls, user: User, settings: dict | None = None) -> dict:
-        settings = settings or {}
+        settings = dict(settings or {})
         nutrition_goal = settings.get("goal") or ""
         energy_goal_override = settings.get("energy_goal") or ""
-        dietary_pattern = settings.get("dietary_pattern") or ""
+        raw_pattern = settings.get("dietary_pattern") or ""
+        dietary_pattern = normalize_plant_based(raw_pattern, settings.get("plant_based_variant"))
+        if raw_pattern == PLANT_BASED_UI_VALUE and not dietary_pattern:
+            raise ValidationError({"plant_based_variant": _("نوع گیاه‌خواری/وگان را انتخاب کنید.")})
+        settings["dietary_pattern"] = dietary_pattern
         if nutrition_goal and nutrition_goal not in NutritionPreferenceProfile.Goal.values:
             raise ValidationError({"goal": _("هدف غذایی معتبر نیست.")})
         if energy_goal_override and energy_goal_override not in NutritionPreferenceProfile.EnergyGoal.values:
@@ -206,7 +218,10 @@ class NutritionAutoPlanService:
 
         pattern = settings.get("dietary_pattern") or getattr(preferences, "dietary_pattern", "") or "none"
         if pattern == "fasting":
-            pattern = settings.get("fasting_base_pattern") or "none"
+            pattern = normalize_plant_based(
+                settings.get("fasting_base_pattern") or "none",
+                settings.get("plant_based_variant"),
+            ) or "none"
         body_composition = analysis_context.get("analysis_body_composition", {})
         lean_mass = cls._positive_number(body_composition.get("lean_mass_kg"))
         body_fat = 100 * (1 - lean_mass / weight) if lean_mass is not None and weight else None
@@ -220,9 +235,13 @@ class NutritionAutoPlanService:
             nutrition_goal=nutrition_goal,
             active=active,
             reliable_lean_mass=reliable_lean_mass,
+            pattern=pattern,
         )
 
-        fat_rate = 0.35 if pattern == NutritionPreferenceProfile.Pattern.MEDITERRANEAN else 0.25
+        fat_rate = 0.35 if pattern in {
+            NutritionPreferenceProfile.Pattern.MEDITERRANEAN,
+            NutritionPreferenceProfile.Pattern.PALEO,
+        } else 0.25
         keto_protocol = settings.get("ketogenic_protocol") or getattr(preferences, "ketogenic_protocol", "") or "skd"
         if pattern == NutritionPreferenceProfile.Pattern.KETOGENIC:
             carb_g = 30
@@ -284,6 +303,11 @@ class NutritionAutoPlanService:
         # Exact workout clocks remain available in manual plans. Automatic
         # placement uses the athlete's broad training period only.
         settings.pop("workout_time", None)
+        raw_pattern = settings.get("dietary_pattern") or ""
+        normalized_pattern = normalize_plant_based(raw_pattern, settings.get("plant_based_variant"))
+        if raw_pattern == PLANT_BASED_UI_VALUE and not normalized_pattern:
+            raise ValidationError({"plant_based_variant": _("نوع گیاه‌خواری/وگان را انتخاب کنید.")})
+        settings["dietary_pattern"] = normalized_pattern or raw_pattern
         title = str(settings.get("title") or "").strip()
         if len(title) > 160:
             raise ValidationError({"title": _("عنوان برنامه نمی‌تواند بیشتر از ۱۶۰ نویسه باشد.")})
@@ -318,7 +342,10 @@ class NutritionAutoPlanService:
         pattern = targets["dietary_pattern"]
         fasting_protocol = settings.get("fasting_protocol") or ""
         if pattern == "fasting":
-            pattern = settings.get("fasting_base_pattern") or "none"
+            pattern = normalize_plant_based(
+                settings.get("fasting_base_pattern") or "none",
+                settings.get("plant_based_variant"),
+            ) or "none"
             targets["dietary_pattern"] = pattern
         if pattern not in NutritionPreferenceProfile.Pattern.values:
             raise ValidationError({"fasting_base_pattern": _("الگوی پایهٔ فستینگ معتبر نیست.")})
@@ -329,6 +356,10 @@ class NutritionAutoPlanService:
         meal_names = cls._meal_names(meals_per_day, snacks_per_day, training_time)
         total_eating_events = len(meal_names)
         selected_pattern = settings.get("_ui_pattern") or settings.get("dietary_pattern") or getattr(NutritionPreferenceProfile.objects.filter(user=user).first(), "dietary_pattern", "") or "none"
+        if selected_pattern == PLANT_BASED_UI_VALUE:
+            selected_pattern = normalize_plant_based(
+                selected_pattern, settings.get("plant_based_variant")
+            ) or selected_pattern
         if selected_pattern == "fasting" and not fasting_protocol:
             raise ValidationError({"fasting_protocol": _("برای الگوی فستینگ، پنجرهٔ ۱۴:۱۰، ۱۶:۸ یا ۱۸:۶ را انتخاب کنید.")})
         if fasting_protocol and selected_pattern != "fasting":
@@ -350,9 +381,19 @@ class NutritionAutoPlanService:
         foods = cls._eligible_foods(pattern=pattern, preferences=preferences, settings=settings)
         roles = {food.plan_role for food in foods}
         required_roles = {NutritionFoodItem.PlanRole.PROTEIN}
-        if pattern != NutritionPreferenceProfile.Pattern.KETOGENIC:
+        if pattern in {
+            NutritionPreferenceProfile.Pattern.KETOGENIC,
+            NutritionPreferenceProfile.Pattern.HIGH_PROTEIN,
+        }:
+            required_roles.add(NutritionFoodItem.PlanRole.FAT)
+        elif pattern == NutritionPreferenceProfile.Pattern.PALEO:
+            required_roles.update({
+                NutritionFoodItem.PlanRole.CARBOHYDRATE,
+                NutritionFoodItem.PlanRole.FAT,
+            })
+        else:
             required_roles.add(NutritionFoodItem.PlanRole.CARBOHYDRATE)
-        if not roles.intersection(required_roles):
+        if not required_roles.issubset(roles):
             raise ValidationError({"foods": _("برای این الگو غذای تأییدشدهٔ کافی وجود ندارد؛ کتابخانه را بازبینی کنید.")})
 
         warnings = list(targets["warnings"])
@@ -362,11 +403,28 @@ class NutritionAutoPlanService:
             warnings.append(str(_("پرهیزهای متنی ورزشکار به‌صورت خودکار تفسیر نشده‌اند و باید پیش از انتشار بررسی شوند.")))
         if pattern == NutritionPreferenceProfile.Pattern.VEGAN:
             warnings.append(str(_("رژیم وگان می‌تواند به برنامه‌ریزی منبع ویتامین B12 نیاز داشته باشد؛ مکمل به‌طور خودکار تجویز نمی‌شود.")))
+        if pattern == NutritionPreferenceProfile.Pattern.VEGETARIAN:
+            warnings.append(str(_("رژیم گیاه‌خواری باید آهن، روی و امگا-۳ را از منابع گیاهی متنوع تأمین کند؛ مکمل خودکار تجویز نمی‌شود.")))
+        if pattern == NutritionPreferenceProfile.Pattern.HIGH_PROTEIN:
+            warnings.append(str(_("رژیم پروتئین بالا برای افراد با بیماری کلیوی، نقرس یا محدودیت پزشکی بدون تأیید متخصص مناسب نیست.")))
+        if pattern == NutritionPreferenceProfile.Pattern.PALEO:
+            warnings.append(str(_("رژیم پالئو ممکن است کلسیم، فیبر و ویتامین D کافی تأمین نکند؛ مکمل خودکار تجویز نمی‌شود.")))
+        if fasting_protocol:
+            warnings.append(str(_("فستینگ برای افراد باردار، دیابتی، مصرف‌کننده داروهای نیازمند غذا یا با سابقه اختلال خوردن بدون تأیید متخصص مناسب نیست.")))
+        if settings.get("_fasting_food_filter_applied"):
+            warnings.append(str(_("برخی میان‌وعده‌ها یا نوشیدنی‌های پرکربوهیدرات و کم‌فیبر برای برنامه فستینگ حذف شدند.")))
         if not roles.intersection({NutritionFoodItem.PlanRole.VEGETABLE, NutritionFoodItem.PlanRole.FRUIT}):
             warnings.append(str(_("غذای تأییدشدهٔ سبزی یا میوه در مخزن فعلی موجود نیست.")))
         if len(foods) < 8:
             warnings.append(str(_("تنوع مخزن غذا محدود است؛ ممکن است بعضی غذاها تکرار شوند.")))
         warnings.append(str(_("پیش‌فرض ماکرو و ترکیب وعده‌ها برآورد برنامه‌ریزی است و باید توسط مربی یا متخصص بازبینی شود.")))
+        cls._preflight_coverage(
+            pattern=pattern,
+            foods=foods,
+            meal_names=meal_names,
+            fasting_protocol=fasting_protocol,
+            training_time=training_time,
+        )
 
         start_time = cls._parse_time(settings.get("eating_window_start"))
         end_time = cls._parse_time(settings.get("eating_window_end"))
@@ -668,11 +726,59 @@ class NutritionAutoPlanService:
                     NutritionFoodItem.PlanRole.SNACK,
                 }:
                     continue
+            elif pattern == NutritionPreferenceProfile.Pattern.HIGH_PROTEIN:
+                nutrient = cls._nutrients_per_100g(food)
+                if food.plan_role in {
+                    NutritionFoodItem.PlanRole.VEGETABLE,
+                    NutritionFoodItem.PlanRole.FAT,
+                    NutritionFoodItem.PlanRole.FRUIT,
+                }:
+                    selected.append(food)
+                    continue
+                if food.plan_role == NutritionFoodItem.PlanRole.DAIRY and nutrient["protein_g"] >= 8:
+                    selected.append(food)
+                    continue
+                if "high_protein" in (food.dietary_patterns or []):
+                    selected.append(food)
+                    continue
+                continue
+            elif pattern == NutritionPreferenceProfile.Pattern.PALEO:
+                food_exclusions = set(food.exclusion_tags or [])
+                if {"dairy", "grains", "legumes", "soy", "added_sugar"} & food_exclusions:
+                    continue
+                if food.category in {
+                    NutritionFoodItem.Category.DAIRY,
+                    NutritionFoodItem.Category.LEGUME,
+                }:
+                    continue
+                if food.plan_role not in {
+                    NutritionFoodItem.PlanRole.PROTEIN,
+                    NutritionFoodItem.PlanRole.CARBOHYDRATE,
+                    NutritionFoodItem.PlanRole.VEGETABLE,
+                    NutritionFoodItem.PlanRole.FRUIT,
+                    NutritionFoodItem.PlanRole.FAT,
+                }:
+                    continue
             elif pattern not in ("", "none", NutritionPreferenceProfile.Pattern.NO_PREFERENCE, "other"):
                 compatible = set(food.dietary_patterns or [])
                 if pattern not in compatible:
                     continue
             selected.append(food)
+        if settings.get("fasting_protocol"):
+            filtered = []
+            for food in selected:
+                if food.plan_role in {
+                    NutritionFoodItem.PlanRole.SNACK,
+                    NutritionFoodItem.PlanRole.BEVERAGE,
+                }:
+                    nutrient = cls._nutrients_per_100g(food)
+                    net_carbs = nutrient["net_carbs_g"]
+                    if net_carbs is not None and net_carbs > 20 and nutrient["fiber_g"] < 2:
+                        continue
+                filtered.append(food)
+            if len(filtered) != len(selected):
+                settings["_fasting_food_filter_applied"] = True
+            selected = filtered
         settings["_preferred_food_ids"] = list(selected_preferred)
         settings["_cuisine_preferences"] = sorted(cuisine_preferences)
         selected.sort(key=lambda food: (food.pk not in selected_preferred, food.pk))
@@ -680,15 +786,23 @@ class NutritionAutoPlanService:
         if budget == NutritionPreferenceProfile.BudgetLevel.LOW:
             low = [food for food in selected if food.cost_tier != NutritionFoodItem.CostTier.HIGH]
             required_roles = {NutritionFoodItem.PlanRole.PROTEIN}
-            if pattern != NutritionPreferenceProfile.Pattern.KETOGENIC:
+            if pattern in {
+                NutritionPreferenceProfile.Pattern.KETOGENIC,
+                NutritionPreferenceProfile.Pattern.HIGH_PROTEIN,
+            }:
+                required_roles.add(NutritionFoodItem.PlanRole.FAT)
+            elif pattern == NutritionPreferenceProfile.Pattern.PALEO:
+                required_roles.update({
+                    NutritionFoodItem.PlanRole.CARBOHYDRATE,
+                    NutritionFoodItem.PlanRole.FAT,
+                })
+            else:
                 required_roles.add(NutritionFoodItem.PlanRole.CARBOHYDRATE)
-            elif settings.get("ketogenic_protocol") in {
+            if pattern == NutritionPreferenceProfile.Pattern.KETOGENIC and settings.get("ketogenic_protocol") in {
                 NutritionRecommendationPlan.KetogenicProtocol.TKD,
                 NutritionRecommendationPlan.KetogenicProtocol.CKD,
             }:
                 required_roles.add(NutritionFoodItem.PlanRole.CARBOHYDRATE)
-            if pattern == NutritionPreferenceProfile.Pattern.KETOGENIC:
-                required_roles.add(NutritionFoodItem.PlanRole.FAT)
             if low and required_roles.issubset({food.plan_role for food in low}):
                 selected = low
             elif low:
@@ -720,6 +834,181 @@ class NutritionAutoPlanService:
         return {**values, "net_carbs_g": net_carbs}
 
     @classmethod
+    def food_is_pattern_compatible(cls, food, pattern, *, ketogenic_protocol=""):
+        """Return whether a library food is allowed by a dietary pattern."""
+        pattern = str(pattern or "")
+        if pattern in {
+            "",
+            "none",
+            "other",
+            NutritionPreferenceProfile.Pattern.NO_PREFERENCE,
+            NutritionPreferenceProfile.Pattern.OTHER,
+        }:
+            return True
+        if pattern == NutritionPreferenceProfile.Pattern.KETOGENIC:
+            if food.plan_role == NutritionFoodItem.PlanRole.CARBOHYDRATE and ketogenic_protocol in {
+                NutritionRecommendationPlan.KetogenicProtocol.TKD,
+                NutritionRecommendationPlan.KetogenicProtocol.CKD,
+            }:
+                return True
+            net_carbs = cls._nutrients_per_100g(food)["net_carbs_g"]
+            return (
+                net_carbs is not None
+                and net_carbs <= 8
+                and food.plan_role in {
+                    NutritionFoodItem.PlanRole.PROTEIN,
+                    NutritionFoodItem.PlanRole.FAT,
+                    NutritionFoodItem.PlanRole.VEGETABLE,
+                    NutritionFoodItem.PlanRole.DAIRY,
+                    NutritionFoodItem.PlanRole.SNACK,
+                }
+            )
+        if pattern == NutritionPreferenceProfile.Pattern.HIGH_PROTEIN:
+            nutrient = cls._nutrients_per_100g(food)
+            if food.plan_role in {
+                NutritionFoodItem.PlanRole.VEGETABLE,
+                NutritionFoodItem.PlanRole.FAT,
+                NutritionFoodItem.PlanRole.FRUIT,
+            }:
+                return True
+            if food.plan_role == NutritionFoodItem.PlanRole.DAIRY and nutrient["protein_g"] >= 8:
+                return True
+            return "high_protein" in (food.dietary_patterns or [])
+        if pattern == NutritionPreferenceProfile.Pattern.PALEO:
+            exclusions = set(food.exclusion_tags or [])
+            if {"dairy", "grains", "legumes", "soy", "added_sugar"} & exclusions:
+                return False
+            if food.category in {
+                NutritionFoodItem.Category.DAIRY,
+                NutritionFoodItem.Category.LEGUME,
+            }:
+                return False
+            return food.plan_role in {
+                NutritionFoodItem.PlanRole.PROTEIN,
+                NutritionFoodItem.PlanRole.CARBOHYDRATE,
+                NutritionFoodItem.PlanRole.VEGETABLE,
+                NutritionFoodItem.PlanRole.FRUIT,
+                NutritionFoodItem.PlanRole.FAT,
+            }
+        return pattern in (food.dietary_patterns or [])
+
+    @classmethod
+    def _meal_role_plan(cls, *, pattern, meal, first_event=False):
+        """Return the food roles requested for a main meal under a pattern."""
+        if pattern == NutritionPreferenceProfile.Pattern.KETOGENIC:
+            roles = (
+                [NutritionFoodItem.PlanRole.PROTEIN, NutritionFoodItem.PlanRole.FAT]
+                if meal == "breakfast" else
+                [NutritionFoodItem.PlanRole.PROTEIN, NutritionFoodItem.PlanRole.VEGETABLE,
+                 NutritionFoodItem.PlanRole.FAT]
+            )
+        elif pattern == NutritionPreferenceProfile.Pattern.HIGH_PROTEIN:
+            roles = (
+                [NutritionFoodItem.PlanRole.PROTEIN, NutritionFoodItem.PlanRole.FRUIT,
+                 NutritionFoodItem.PlanRole.FAT]
+                if meal == "breakfast" else
+                [NutritionFoodItem.PlanRole.PROTEIN, NutritionFoodItem.PlanRole.VEGETABLE,
+                 NutritionFoodItem.PlanRole.FAT]
+            )
+        elif pattern == NutritionPreferenceProfile.Pattern.PALEO:
+            roles = (
+                [NutritionFoodItem.PlanRole.PROTEIN, NutritionFoodItem.PlanRole.CARBOHYDRATE,
+                 NutritionFoodItem.PlanRole.FRUIT, NutritionFoodItem.PlanRole.FAT]
+                if meal == "breakfast" else
+                [NutritionFoodItem.PlanRole.PROTEIN, NutritionFoodItem.PlanRole.CARBOHYDRATE,
+                 NutritionFoodItem.PlanRole.VEGETABLE, NutritionFoodItem.PlanRole.FAT]
+            )
+        else:
+            roles = (
+                [NutritionFoodItem.PlanRole.PROTEIN, NutritionFoodItem.PlanRole.CARBOHYDRATE,
+                 NutritionFoodItem.PlanRole.FAT]
+                if meal == "breakfast" else
+                [NutritionFoodItem.PlanRole.PROTEIN, NutritionFoodItem.PlanRole.CARBOHYDRATE,
+                 NutritionFoodItem.PlanRole.VEGETABLE, NutritionFoodItem.PlanRole.FAT]
+            )
+        if first_event:
+            if NutritionFoodItem.PlanRole.VEGETABLE not in roles:
+                roles.append(NutritionFoodItem.PlanRole.VEGETABLE)
+        return roles
+
+    @staticmethod
+    def _pattern_requires_fat(pattern):
+        return pattern in {
+            NutritionPreferenceProfile.Pattern.KETOGENIC,
+            NutritionPreferenceProfile.Pattern.HIGH_PROTEIN,
+            NutritionPreferenceProfile.Pattern.PALEO,
+        }
+
+    @classmethod
+    def _meal_candidates(cls, roles, role, meal):
+        candidates = roles.get(role, [])
+        if not candidates:
+            return []
+        meal_slots = slots_for_meal(meal)
+        return [
+            food for food in candidates
+            if not food.meal_slots or meal_slots.intersection({
+                str(slot).strip().lower()
+                for slot in (food.meal_slots or [])
+                if slot
+            })
+        ]
+
+    @classmethod
+    def _first_eating_event(cls, meal_names, training_time):
+        minutes = cls._nominal_event_minutes(meal_names, training_time)
+        return min(
+            (meal for meal, _meal_time in meal_names),
+            key=lambda meal: minutes.get(meal, 12 * 60),
+        )
+
+    @classmethod
+    def _preflight_coverage(cls, *, pattern, foods, meal_names, fasting_protocol, training_time):
+        roles = {
+            role: [food for food in foods if food.plan_role == role]
+            for role in NutritionFoodItem.PlanRole.values
+        }
+        first_event = cls._first_eating_event(meal_names, training_time) if fasting_protocol else None
+        missing = []
+        for meal, _meal_time in meal_names:
+            if cls._is_snack_meal(meal):
+                snack_roles = (
+                    NutritionFoodItem.PlanRole.PROTEIN,
+                    NutritionFoodItem.PlanRole.FAT,
+                    NutritionFoodItem.PlanRole.DAIRY,
+                    NutritionFoodItem.PlanRole.SNACK,
+                    NutritionFoodItem.PlanRole.FRUIT,
+                )
+                if not any(cls._meal_candidates(roles, role, meal) for role in snack_roles):
+                    missing.append((meal, "snack"))
+                continue
+            for role in cls._meal_role_plan(
+                pattern=pattern,
+                meal=meal,
+                first_event=(meal == first_event),
+            ):
+                if role in {
+                    NutritionFoodItem.PlanRole.VEGETABLE,
+                    NutritionFoodItem.PlanRole.FRUIT,
+                }:
+                    continue
+                if role == NutritionFoodItem.PlanRole.FAT and not cls._pattern_requires_fat(pattern):
+                    continue
+                if not cls._meal_candidates(roles, role, meal):
+                    missing.append((meal, role))
+        if missing:
+            details = "، ".join(
+                "%(meal)s: %(role)s" % {
+                    "meal": cls.MEAL_LABELS.get(meal, meal),
+                    "role": dict(NutritionFoodItem.PlanRole.choices).get(role, role),
+                }
+                for meal, role in missing
+            )
+            raise ValidationError({"foods": _("کتابخانه برای این الگو غذای کافی ندارد: %(details)s") % {
+                "details": details,
+            }})
+
+    @classmethod
     def _build_day(cls, *, foods, settings, targets, preferences, meal_names, day_number, rng,
                    fasting_protocol, start_time, training_time, weekly_usage=None,
                    previous_day_proteins=None, variety_state=None):
@@ -738,21 +1027,12 @@ class NutritionAutoPlanService:
         mains = [name for name, _time in meal_names if not cls._is_snack_meal(name)]
         rows = []
         previous_protein_by_meal = {}
+        first_event = (
+            cls._first_eating_event(meal_names, training_time)
+            if fasting_protocol else None
+        )
         for index, (meal, meal_time) in enumerate(meal_names):
             main_meal = not cls._is_snack_meal(meal)
-            requested_roles = [NutritionFoodItem.PlanRole.PROTEIN]
-            if pattern != NutritionPreferenceProfile.Pattern.KETOGENIC:
-                requested_roles.append(NutritionFoodItem.PlanRole.CARBOHYDRATE)
-                if roles[NutritionFoodItem.PlanRole.VEGETABLE]:
-                    requested_roles.append(NutritionFoodItem.PlanRole.VEGETABLE)
-            else:
-                if roles[NutritionFoodItem.PlanRole.VEGETABLE]:
-                    requested_roles.append(NutritionFoodItem.PlanRole.VEGETABLE)
-                requested_roles.append(NutritionFoodItem.PlanRole.FAT)
-                if meal == "pre_workout" and targets.get("ketogenic_protocol") == NutritionRecommendationPlan.KetogenicProtocol.TKD:
-                    requested_roles.append(NutritionFoodItem.PlanRole.CARBOHYDRATE)
-                if main_meal and targets.get("_ckd_refeed"):
-                    requested_roles.append(NutritionFoodItem.PlanRole.CARBOHYDRATE)
             if not main_meal:
                 current_protein = sum(float(row["protein_g"]) for row in rows)
                 snack_roles = (
@@ -768,27 +1048,35 @@ class NutritionAutoPlanService:
                 requested_roles = [snack_role] if snack_role else []
                 if meal == "pre_workout" and pattern == NutritionPreferenceProfile.Pattern.KETOGENIC and targets.get("ketogenic_protocol") == NutritionRecommendationPlan.KetogenicProtocol.TKD:
                     requested_roles.append(NutritionFoodItem.PlanRole.CARBOHYDRATE)
-            if main_meal and roles[NutritionFoodItem.PlanRole.FAT] and pattern != NutritionPreferenceProfile.Pattern.KETOGENIC:
-                requested_roles.append(NutritionFoodItem.PlanRole.FAT)
+            else:
+                requested_roles = cls._meal_role_plan(
+                    pattern=pattern,
+                    meal=meal,
+                    first_event=(meal == first_event),
+                )
+                if targets.get("_ckd_refeed"):
+                    requested_roles.append(NutritionFoodItem.PlanRole.CARBOHYDRATE)
             if not requested_roles:
                 raise ValidationError({"foods": _("برای میان‌وعده غذای تأییدشده‌ای با نقش سازگار وجود ندارد.")})
-            meal_slots = slots_for_meal(meal)
             for role in requested_roles:
                 candidates = roles.get(role, [])
                 if not candidates:
-                    if role == NutritionFoodItem.PlanRole.VEGETABLE:
+                    if role in {
+                        NutritionFoodItem.PlanRole.VEGETABLE,
+                        NutritionFoodItem.PlanRole.FRUIT,
+                    }:
+                        continue
+                    if role == NutritionFoodItem.PlanRole.FAT and not cls._pattern_requires_fat(pattern):
                         continue
                     raise ValidationError({"foods": _("برای نقش %(role)s غذای تأییدشده‌ای در این الگو وجود ندارد.") % {"role": role}})
-                meal_candidates = [
-                    food for food in candidates
-                    if not food.meal_slots or meal_slots.intersection({
-                        str(slot).strip().lower()
-                        for slot in (food.meal_slots or [])
-                        if slot
-                    })
-                ]
+                meal_candidates = cls._meal_candidates(roles, role, meal)
                 if meal_candidates:
                     candidates = meal_candidates
+                elif role in {
+                    NutritionFoodItem.PlanRole.VEGETABLE,
+                    NutritionFoodItem.PlanRole.FRUIT,
+                }:
+                    continue
                 else:
                     raise ValidationError({
                         "foods": _("برای وعدهٔ %(meal)s غذای برچسب‌خورده و سازگار در کتابخانه پیدا نشد؛ برچسب وعدهٔ غذاها را بازبینی کنید.") % {
@@ -979,48 +1267,54 @@ class NutritionAutoPlanService:
                 else:
                     roles = [NutritionFoodItem.PlanRole.CARBOHYDRATE, NutritionFoodItem.PlanRole.FAT,
                              NutritionFoodItem.PlanRole.VEGETABLE, NutritionFoodItem.PlanRole.PROTEIN]
-                for role in roles:
-                    for row in meal_rows:
-                        current_kcal = sum(float(item["calories_kcal"]) for item in meal_rows)
-                        needed = calorie_target - current_kcal
-                        day_totals = cls._macro_totals(rows)
-                        if needed <= 0 or day_totals["calories_kcal"] >= targets["calories_kcal"]:
-                            break
-                        if row["food"].plan_role != role:
-                            continue
-                        nutrient = cls._nutrients_per_100g(row["food"])
-                        kcal_density = nutrient["calories_kcal"] / 100
-                        if kcal_density <= 0:
-                            continue
-                        serving = float(row["food"].serving_grams or 100)
-                        current = float(row["grams"])
-                        headroom = max(0, serving * cls.MAX_SERVING_MULTIPLIER - current)
-                        calorie_headroom = max(0, float(targets["calories_kcal"]) - day_totals["calories_kcal"])
-                        headroom = min(headroom, calorie_headroom / kcal_density)
-                        protein_density = nutrient["protein_g"] / 100
-                        if protein_density > 0:
-                            protein_headroom = max(0, protein_ceiling - day_totals["protein_g"])
-                            headroom = min(headroom, protein_headroom / protein_density)
-                        if pattern == NutritionPreferenceProfile.Pattern.KETOGENIC:
-                            carbs_density = max(0, nutrient["net_carbs_g"] or 0) / 100
-                            if carbs_density > 0:
-                                keto_headroom = max(0, float(targets.get("carbs_g", 50)) - sum(
-                                    max(0, float(item["carbs_g"]) - float(item["fiber_g"]) - float(item["sugar_alcohols_g"] or 0))
-                                    for item in rows
-                                ))
-                                headroom = min(headroom, keto_headroom / carbs_density)
-                        if headroom <= 0:
-                            continue
-                        old_kcal = float(row["calories_kcal"])
-                        cls._set_row_grams(row, current + min(headroom, needed / kcal_density))
-                        if float(row["calories_kcal"]) <= old_kcal:
-                            continue
+                cls._increase_meal_calories(
+                    rows, meal, meal_rows, calorie_target, roles, targets, protein_ceiling, pattern
+                )
 
         totals = cls._macro_totals(rows)
         if totals["protein_g"] < protein_floor - 0.1:
             raise ValidationError({"foods": _("کتابخانهٔ غذا برای رساندن پروتئین روزانه به هدف کافی نیست.")})
         if totals["protein_g"] > protein_ceiling + 0.1:
             raise ValidationError({"foods": _("افزایش کالری وعده‌ها، پروتئین را از سقف ۳٫۳ گرم به‌ازای هر کیلوگرم بالاتر می‌برد.")})
+
+    @classmethod
+    def _increase_meal_calories(cls, rows, meal, meal_rows, calorie_target, roles, targets, protein_ceiling, pattern):
+        for role in roles:
+            for row in meal_rows:
+                current_kcal = sum(float(item["calories_kcal"]) for item in meal_rows)
+                needed = calorie_target - current_kcal
+                day_totals = cls._macro_totals(rows)
+                if needed <= 0 or day_totals["calories_kcal"] >= targets["calories_kcal"]:
+                    break
+                if row["food"].plan_role != role:
+                    continue
+                nutrient = cls._nutrients_per_100g(row["food"])
+                kcal_density = nutrient["calories_kcal"] / 100
+                if kcal_density <= 0:
+                    continue
+                serving = float(row["food"].serving_grams or 100)
+                current = float(row["grams"])
+                headroom = max(0, serving * cls.MAX_SERVING_MULTIPLIER - current)
+                calorie_headroom = max(0, float(targets["calories_kcal"]) - day_totals["calories_kcal"])
+                headroom = min(headroom, calorie_headroom / kcal_density)
+                protein_density = nutrient["protein_g"] / 100
+                if protein_density > 0:
+                    protein_headroom = max(0, protein_ceiling - day_totals["protein_g"])
+                    headroom = min(headroom, protein_headroom / protein_density)
+                if pattern == NutritionPreferenceProfile.Pattern.KETOGENIC:
+                    carbs_density = max(0, nutrient["net_carbs_g"] or 0) / 100
+                    if carbs_density > 0:
+                        keto_headroom = max(0, float(targets.get("carbs_g", 50)) - sum(
+                            max(0, float(item["carbs_g"]) - float(item["fiber_g"]) - float(item["sugar_alcohols_g"] or 0))
+                            for item in rows
+                        ))
+                        headroom = min(headroom, keto_headroom / carbs_density)
+                if headroom <= 0:
+                    continue
+                old_kcal = float(row["calories_kcal"])
+                cls._set_row_grams(row, current + min(headroom, needed / kcal_density))
+                if float(row["calories_kcal"]) <= old_kcal:
+                    continue
 
     @classmethod
     def _set_row_grams(cls, row, grams, *, minimum_grams=None):

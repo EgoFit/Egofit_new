@@ -59,10 +59,10 @@ class NutritionAutoPlanScenarioTests(TestCase):
         patterns = ["omnivore", "vegetarian", "vegan", "pescatarian", "ketogenic", "mediterranean"]
         specs = [
             ("protein", "توفو برنامه‌ریز", "protein_main", 145, 17, 3, 8, 100, patterns, ["soy"]),
-            ("protein", "عدس برنامه‌ریز", "protein_main", 116, 9, 20, 0.4, 100, ["omnivore", "vegetarian", "vegan", "mediterranean"], ["legumes"]),
-            ("protein", "مرغ برنامه‌ریز", "protein_main", 165, 31, 0, 3.6, 100, ["omnivore", "ketogenic", "mediterranean"], []),
-            ("protein", "ماهی برنامه‌ریز", "protein_main", 208, 20, 0, 13, 100, ["omnivore", "pescatarian", "ketogenic", "mediterranean"], []),
-            ("protein", "تخم‌مرغ برنامه‌ریز", "protein_main", 155, 13, 1.1, 11, 100, ["omnivore", "vegetarian", "ketogenic", "mediterranean"], []),
+            ("protein", "عدس برنامه‌ریز", "protein_main", 116, 9, 20, 0.4, 100, ["omnivore", "vegetarian", "vegan", "mediterranean", "high_protein"], ["legumes"]),
+            ("protein", "مرغ برنامه‌ریز", "protein_main", 165, 31, 0, 3.6, 100, ["omnivore", "ketogenic", "mediterranean", "high_protein"], []),
+            ("protein", "ماهی برنامه‌ریز", "protein_main", 208, 20, 0, 13, 100, ["omnivore", "pescatarian", "ketogenic", "mediterranean", "high_protein"], []),
+            ("protein", "تخم‌مرغ برنامه‌ریز", "protein_main", 155, 13, 1.1, 11, 100, ["omnivore", "vegetarian", "ketogenic", "mediterranean", "high_protein"], []),
             ("carbohydrate", "برنج برنامه‌ریز", "carb_main", 130, 2.7, 28, 0.3, 100, patterns, []),
             ("carbohydrate", "جو برنامه‌ریز", "carb_main", 150, 5, 27, 2.5, 100, ["omnivore", "vegetarian", "vegan", "pescatarian", "mediterranean"], ["gluten"]),
             ("vegetable", "سبزی برنامه‌ریز", "vegetable", 25, 2, 4.5, 0.2, 100, patterns, []),
@@ -426,6 +426,129 @@ class NutritionAutoPlanScenarioTests(TestCase):
                     plan.safety_acknowledged_at = timezone.now()
                     plan.save(update_fields=["safety_acknowledged_by", "safety_acknowledged_at"])
                     NutritionPlanService.publish(plan=plan, actor=self.admin)
+
+    def test_high_protein_pattern_uses_high_protein_target_and_roles(self):
+        self._reset_athlete_and_preferences()
+        plan = self._generate({
+            "days_count": 7,
+            "dietary_pattern": "high_protein",
+            "energy_goal": "loss",
+            "calorie_adjustment": "minus_500",
+            "meals_per_day": 3,
+            "snacks_per_day": 1,
+        })
+        self._assert_generated_plan(plan, {
+            "days_count": 7, "meals_per_day": 3, "snacks_per_day": 1, "training_time": "none",
+        })
+        targets = plan.targets_snapshot
+        self.assertEqual(targets["protein_basis"], "high_protein_pattern")
+        self.assertGreaterEqual(targets["protein_rate_g_per_kg"], 2.2)
+        self.assertTrue(any("کلیوی" in warning for warning in plan.generation_warnings))
+        for day in range(1, 8):
+            meals = set(plan.items.filter(day_number=day).values_list("meal", flat=True))
+            self.assertTrue({"breakfast", "lunch", "dinner"}.issubset(meals))
+
+    def test_paleo_pattern_excludes_dairy_legumes_and_grains(self):
+        self._reset_athlete_and_preferences()
+        plan = self._generate({
+            "days_count": 7,
+            "dietary_pattern": "paleo",
+            "energy_goal": "maintain",
+            "calorie_adjustment": "none",
+            "meals_per_day": 3,
+            "snacks_per_day": 1,
+        })
+        self._assert_generated_plan(plan, {
+            "days_count": 7, "meals_per_day": 3, "snacks_per_day": 1, "training_time": "none",
+        })
+        forbidden = {"dairy", "grains", "legumes", "soy", "added_sugar"}
+        for item in plan.items.select_related("food"):
+            self.assertFalse(forbidden.intersection(item.food.exclusion_tags or []))
+            self.assertNotIn(item.food.category, {
+                NutritionFoodItem.Category.DAIRY,
+                NutritionFoodItem.Category.LEGUME,
+            })
+        self.assertTrue(any("پالئو" in warning for warning in plan.generation_warnings))
+
+    def test_plant_based_pattern_requires_a_variant_and_accepts_vegan(self):
+        self._reset_athlete_and_preferences()
+        with self.assertRaises(ValidationError):
+            self._generate({
+                "days_count": 7,
+                "dietary_pattern": "plant_based",
+                "energy_goal": "maintain",
+                "calorie_adjustment": "none",
+                "meals_per_day": 3,
+                "snacks_per_day": 1,
+            })
+        plan = self._generate({
+            "days_count": 7,
+            "dietary_pattern": "plant_based",
+            "plant_based_variant": "vegan",
+            "energy_goal": "maintain",
+            "calorie_adjustment": "none",
+            "meals_per_day": 3,
+            "snacks_per_day": 1,
+        })
+        self._assert_generated_plan(plan, {
+            "days_count": 7, "meals_per_day": 3, "snacks_per_day": 1, "training_time": "none",
+        })
+        self.assertEqual(plan.targets_snapshot["dietary_pattern"], "vegan")
+        for item in plan.items.select_related("food"):
+            self.assertIn("vegan", item.food.dietary_patterns or [])
+
+    def test_fasting_filter_drops_high_carb_low_fiber_snacks(self):
+        self._reset_athlete_and_preferences()
+        sugary_snack = NutritionFoodItem.objects.create(
+            name="نوشابه شیرین فستینگ",
+            category=NutritionFoodItem.Category.BEVERAGE,
+            plan_role=NutritionFoodItem.PlanRole.SNACK,
+            cost_tier=NutritionFoodItem.CostTier.LOW,
+            auto_plan_status=NutritionFoodItem.AutoPlanStatus.APPROVED,
+            nutrition_basis=NutritionFoodItem.NutritionBasis.PER_100_G,
+            serving_description="قوطی",
+            serving_grams=Decimal("100"),
+            calories_kcal=Decimal("150"),
+            protein_g=Decimal("0"),
+            carbs_g=Decimal("40"),
+            fat_g=Decimal("0"),
+            fiber_g=Decimal("0"),
+            dietary_patterns=["omnivore", "vegetarian", "vegan", "pescatarian", "mediterranean"],
+            exclusion_tags=["added_sugar"],
+            is_active=True,
+            is_reviewed=True,
+            evidence_sources="synthetic test fixture",
+        )
+        plan = self._generate({
+            "days_count": 7,
+            "dietary_pattern": "fasting",
+            "fasting_protocol": "16:8",
+            "fasting_base_pattern": "omnivore",
+            "eating_window_start": "08:00",
+            "energy_goal": "maintain",
+            "calorie_adjustment": "none",
+            "meals_per_day": 2,
+            "snacks_per_day": 1,
+        })
+        self.assertFalse(plan.items.filter(food_id=sugary_snack.pk).exists())
+        self.assertTrue(any("فستینگ" in warning for warning in plan.generation_warnings))
+
+    def test_preflight_reports_missing_roles_for_a_pattern(self):
+        self._reset_athlete_and_preferences()
+        with self.assertRaises(ValidationError) as error:
+            self._generate({
+                "days_count": 7,
+                "dietary_pattern": "high_protein",
+                "energy_goal": "maintain",
+                "calorie_adjustment": "none",
+                "meals_per_day": 3,
+                "snacks_per_day": 1,
+                "disliked_food_ids": [
+                    food.pk for food in self.foods.values()
+                    if food.plan_role == NutritionFoodItem.PlanRole.FAT
+                ],
+            })
+        self.assertIn("کتابخانه", " ".join(error.exception.messages))
 
     def test_publication_rechecks_automatic_plan_after_manual_calorie_edit(self):
         plan = self._generate({
