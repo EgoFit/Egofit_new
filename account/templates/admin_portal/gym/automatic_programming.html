@@ -225,6 +225,13 @@
                             <small>{% trans 'پیش از ادامه، وضعیت ورزشکار را بررسی کنید. می‌توانید برای او راهنمایی مشخص بفرستید.' %}</small>
                         </div>
                     </div>
+                    <label class="automatic-adherence-alert__override">
+                        <input type="checkbox" name="ignore_low_adherence" value="1" data-adherence-override>
+                        <span>
+                            <strong>{% trans 'تأیید می‌کنم و برنامهٔ کامل را تولید کنید' %}</strong>
+                            <small>{% trans 'با انتخاب این گزینه، تعداد جلسه‌های درخواستی بدون تعدیل پایبندی تولید می‌شود؛ هشدار پایبندی و نیاز به بازبینی مربی همچنان ثبت می‌ماند.' %}</small>
+                        </span>
+                    </label>
                     {% if adherence_notification_sent %}
                         <p class="automatic-adherence-alert__sent" role="status">{% trans 'اعلان برای کاربر ایجاد شد.' %}</p>
                     {% else %}
@@ -243,6 +250,9 @@
             {% endif %}
             {% if preview.metadata.adherence.available and preview.metadata.adherence.percent >= adherence_warning_threshold %}
                 <aside class="automatic-profile-context" role="status">{% trans 'پایبندی ۳۰روزه' %}: {{ preview.metadata.adherence.percent }}٪ · {% trans 'تعداد جلسهٔ درخواستی/اجرایی' %}: {{ preview.metadata.adherence.requested_sessions }}/{{ preview.metadata.adherence.effective_sessions }}</aside>
+            {% endif %}
+            {% if preview.metadata.adherence.override_confirmed %}
+                <aside class="automatic-profile-context" role="status">{% trans 'تأیید مربی یا ادمین ثبت شد: تعداد جلسه‌های درخواستی کامل تولید شده است؛ هشدار پایبندی و بازبینی برنامه همچنان لازم است.' %}</aside>
             {% endif %}
             {% if preview.metadata.muscle_fatigue %}
                 <details class="automatic-profile-context"><summary>{% trans 'نقشه بازیابی عضلات بر اساس تمرین‌های ۱۴ روز اخیر' %}</summary><ul>{% for muscle in preview.metadata.muscle_fatigue %}<li>{{ muscle.name }} · {% trans 'بازیابی برآوردی' %}: {{ muscle.recovery }}٪</li>{% endfor %}</ul></details>
@@ -518,6 +528,7 @@
 
 {% block extra_js %}
 {{ block.super }}
+<script src="{% static 'js/automatic-program-supplements.js' %}"></script>
 <script>
 (function () {
     "use strict";
@@ -575,6 +586,7 @@
     const dayPagination = document.getElementById("automatic-day-pagination");
     const activeDayPageInput = document.getElementById("automatic-active-day-page");
     const adherenceAlert = document.querySelector("[data-adherence-alert]");
+    const adherenceOverrideInput = adherenceAlert && adherenceAlert.querySelector("[data-adherence-override]");
     const correctiveRoot = document.getElementById("automatic-correctives-editor");
     const daysInput = document.getElementById("id_days_json");
     const correctivesInput = document.getElementById("id_correctives_json");
@@ -591,7 +603,7 @@
     const previewToggleButton = document.querySelector("[data-preview-toggle]");
     const jalaliToday = "{{ jalali_today|escapejs }}";
     let dismissedAdherenceAthleteId = "";
-    let selectedSupplements = Array.isArray(preview.selected_supplements) ? preview.selected_supplements.map(function (item) {
+    const selectedSupplements = Array.isArray(preview.selected_supplements) ? preview.selected_supplements.map(function (item) {
         const catalogEntry = supplementCatalog.find(function (candidate) {
             return (item.rule_id && Number(candidate.rule_id) === Number(item.rule_id)) || Number(candidate.supplement_id) === Number(item.supplement_id);
         });
@@ -700,6 +712,28 @@
         supplementSafetyIncomplete: "{% trans 'اطلاعات ایمنی این مکمل کامل نیست؛ یادداشت بازبینی را پر کنید.' %}",
         supplementSourceAuto: "{% trans 'پیشنهاد خودکار' %}",
         supplementSourceManual: "{% trans 'افزوده‌شده از کتابخانه' %}",
+        supplementChoose: "{% trans 'انتخاب مکمل' %}",
+        supplementEmpty: "{% trans 'مکملی به پیش‌نویس اضافه نشده است.' %}",
+        supplementGoalUnspecified: "{% trans 'هدف مشخص‌نشده' %}",
+        supplementGoalNavigation: "{% trans 'دسته‌بندی مکمل‌ها بر اساس هدف' %}",
+        supplementPageNavigation: "{% trans 'صفحه‌بندی مکمل‌ها' %}",
+        supplementPage: "{% trans 'صفحه' %}",
+        supplementPrevious: "{% trans 'مکمل قبلی' %}",
+        supplementNext: "{% trans 'مکمل بعدی' %}",
+        supplementDetails: "{% trans 'توضیحات و نکات ایمنی' %}",
+        supplementReviewRequired: "{% trans 'نیازمند بازبینی انسانی' %}",
+        supplementReviewNote: "{% trans 'یادداشت بازبینی انسانی' %}",
+        supplementDuplicate: "{% trans 'این مکمل از قبل در برنامه وجود دارد.' %}",
+        supplementInvalidFields: "{% trans 'مقدار و دفعات مصرف همهٔ مکمل‌ها را کامل کنید.' %}",
+        supplementDose: "{% trans 'مقدار' %}",
+        supplementDoseUnit: "{% trans 'واحد' %}",
+        supplementFrequency: "{% trans 'دفعات مصرف' %}",
+        supplementTiming: "{% trans 'زمان مصرف' %}",
+        supplementContraindications: "{% trans 'موارد منع مصرف' %}",
+        supplementInteractions: "{% trans 'تداخل دارویی' %}",
+        supplementDuration: "{% trans 'مدت مصرف یا زمان بازبینی' %}",
+        supplementMonitoring: "{% trans 'پایش' %}",
+        supplementRationale: "{% trans 'دلیل پیشنهاد' %}",
         expandAll: "{% trans 'باز کردن همه روزها' %}",
         collapseAll: "{% trans 'جمع کردن همه روزها' %}",
         previousDay: "{% trans 'روز قبل' %}",
@@ -1913,85 +1947,17 @@
                 : '<p class="automatic-correctives-editor__empty">' + esc(text.noCorrectives) + '</p>');
     }
 
-    function renderSupplementEditor() {
-        if (!supplementsRoot) return;
-        if (supplementRuleSelect) {
-            supplementRuleSelect.innerHTML = '<option value="">' + esc("{% trans 'انتخاب مکمل' %}") + '</option>' +
-                supplementCatalog.map(function (item) {
-                    return '<option value="' + esc(item.supplement_id) + '">' + esc(item.name) + ' · ' + esc(item.ais_group_label || "") + (item.goal_label ? ' · ' + esc(item.goal_label) : '') + '</option>';
-                }).join("");
-        }
-        supplementsRoot.innerHTML = selectedSupplements.map(function (item, index) {
-            const min = item.dose_min || "0.001";
-            const max = item.dose_max || "999999";
-            const reviewReasons = Array.isArray(item.review_reasons) ? item.review_reasons : [];
-            return '<article class="automatic-supplement-card" data-supplement-row="' + index + '">' +
-                '<header><div><strong>' + esc(item.name) + '</strong><small>' + esc(item.active_ingredient || item.category_label || "") + ' · ' + esc(item.use_family_label || "") + ' · ' + esc(item.ais_group_label || "") + ' · ' + esc(item.goal_label || "") + '</small></div>' +
-                '<button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-supplement-remove>' + esc("{% trans 'حذف' %}") + '</button></header>' +
-                '<p class="automatic-supplement-card__source">' + esc(item.source === "auto" ? text.supplementSourceAuto : text.supplementSourceManual) + '</p>' +
-                (item.rationale ? '<p>' + esc(item.rationale) + '</p>' : '') +
-                (item.safety_notes ? '<p class="supplement-safety-note">' + esc(item.safety_notes) + '</p>' : '') +
-                (item.contraindications ? '<p><strong>' + esc("{% trans 'موارد منع مصرف' %}") + ':</strong> ' + esc(item.contraindications) + '</p>' : '') +
-                (item.drug_interactions ? '<p><strong>' + esc("{% trans 'تداخل دارویی' %}") + ':</strong> ' + esc(item.drug_interactions) + '</p>' : '') +
-                (reviewReasons.length ? '<ul class="supplement-review-needed">' + reviewReasons.map(function (reason) { return '<li>' + esc(reason) + '</li>'; }).join("") + '</ul>' : '') +
-                (item.duration ? '<p><strong>' + esc("{% trans 'مدت مصرف یا زمان بازبینی' %}") + ':</strong> ' + esc(item.duration) + '</p>' : '') +
-                (item.monitoring_notes ? '<p><strong>' + esc("{% trans 'پایش' %}") + ':</strong> ' + esc(item.monitoring_notes) + '</p>' : '') +
-                '<div class="supplement-fields-grid">' +
-                '<label><span>' + esc("{% trans 'مقدار' %}") + '</span><input class="admin-input" type="number" min="' + esc(min) + '" max="' + esc(max) + '" step="0.001" value="' + esc(item.dose || "") + '" data-supp-key="dose" required></label>' +
-                (item.rule_id
-                    ? '<label><span>' + esc("{% trans 'واحد' %}") + '</span><input class="admin-input" value="' + esc(item.dose_unit_label || item.dose_unit || "") + '" readonly></label>'
-                    : '<label><span>' + esc("{% trans 'واحد' %}") + '</span><select class="admin-input" data-supp-key="dose_unit">' + (item.dose_unit_options || []).map(function (option) { return '<option value="' + esc(option[0]) + '"' + (String(item.dose_unit || "") === String(option[0]) ? ' selected' : '') + '>' + esc(option[1]) + '</option>'; }).join("") + '</select></label>') +
-                '<label><span>' + esc("{% trans 'دفعات مصرف' %}") + '</span><input class="admin-input" maxlength="120" value="' + esc(item.frequency || "") + '" data-supp-key="frequency" required></label>' +
-                '<label><span>' + esc("{% trans 'زمان مصرف' %}") + '</span><input class="admin-input" maxlength="120" value="' + esc(item.timing || "") + '" data-supp-key="timing"></label>' +
-                '</div>' +
-                (item.review_required ? '<label class="field-group"><span>' + esc("{% trans 'یادداشت بازبینی انسانی' %}") + '</span><textarea class="admin-input" rows="2" data-supp-key="review_note" required>' + esc(item.review_note || "") + '</textarea></label>' : '') +
-                '<label class="automatic-supplement-confirm"><input type="checkbox" data-supp-key="confirmed"' + (item.confirmed === true ? " checked" : "") + '><span>' + esc(text.supplementConfirm) + '</span></label>' +
-                '</article>';
-        }).join("") || '<p class="automatic-supplement-empty">' + esc("{% trans 'مکملی به پیش‌نویس اضافه نشده است.' %}") + '</p>';
-    }
-
-    function collectSupplements() {
-        if (!supplementsRoot || !supplementsInput) return;
-        selectedSupplements = Array.from(supplementsRoot.querySelectorAll("[data-supplement-row]")).map(function (row) {
-            const index = Number(row.dataset.supplementRow);
-            const value = Object.assign({}, selectedSupplements[index] || {});
-            row.querySelectorAll("[data-supp-key]").forEach(function (input) {
-                value[input.dataset.suppKey] = input.type === "checkbox" ? input.checked : input.value;
-            });
-            return value;
-        });
-        supplementsInput.value = JSON.stringify(selectedSupplements);
-    }
-
-    if (supplementsRoot) {
-        supplementsRoot.addEventListener("click", function (event) {
-            const remove = event.target.closest("[data-supplement-remove]");
-            if (!remove) return;
-            const row = remove.closest("[data-supplement-row]");
-            const index = Number(row && row.dataset.supplementRow);
-            if (Number.isInteger(index)) selectedSupplements.splice(index, 1);
-            renderSupplementEditor();
-            collectSupplements();
-        });
-        supplementsRoot.addEventListener("input", collectSupplements);
-        supplementsRoot.addEventListener("change", collectSupplements);
-    }
-    if (supplementAddButton && supplementRuleSelect) {
-        supplementAddButton.addEventListener("click", function () {
-            const item = supplementCatalog.find(function (candidate) { return String(candidate.supplement_id) === String(supplementRuleSelect.value); });
-            if (!item) return;
-            if (selectedSupplements.some(function (selected) { return Number(selected.supplement_id) === Number(item.supplement_id); })) {
-                setFormStatus("{% trans 'این مکمل از قبل در برنامه وجود دارد.' %}");
-                return;
-            }
-            selectedSupplements.push(Object.assign({}, item, {source: "manual", review_note: "", confirmed: false}));
-            renderSupplementEditor();
-            collectSupplements();
-            supplementRuleSelect.value = "";
-        });
-    }
-    renderSupplementEditor();
-    collectSupplements();
+    const supplementEditor = window.AutomaticProgramSupplementEditor.initialize({
+        root: supplementsRoot,
+        input: supplementsInput,
+        select: supplementRuleSelect,
+        addButton: supplementAddButton,
+        catalog: supplementCatalog,
+        items: selectedSupplements,
+        text: text,
+        setStatus: setFormStatus
+    });
+    const collectSupplements = supplementEditor.collect;
 
     function collectPreview() {
         if (!daysRoot || !daysInput) return;
@@ -2197,17 +2163,31 @@
         }
 
         collectSupplements();
-        const unconfirmedSupplement = (selectedSupplements || []).find(function (item) {
+        const unconfirmedSupplementIndex = selectedSupplements.findIndex(function (item) {
             return item.confirmed !== true;
         });
-        if (unconfirmedSupplement) {
+        if (unconfirmedSupplementIndex !== -1) {
             setFormStatus(text.supplementUnconfirmed);
-            const firstUnconfirmed = supplementsRoot && supplementsRoot.querySelector('[data-supp-key="confirmed"]:not(:checked)');
-            if (firstUnconfirmed) {
-                firstUnconfirmed.classList.add("is-invalid");
-                firstUnconfirmed.setAttribute("aria-invalid", "true");
-                firstUnconfirmed.focus();
-            }
+            supplementEditor.focusField(unconfirmedSupplementIndex, "confirmed");
+            return false;
+        }
+
+        const invalidSupplementIndex = selectedSupplements.findIndex(function (item) {
+            const dose = Number(item.dose);
+            const minimum = Number(item.dose_min || "0.001");
+            const maximum = Number(item.dose_max || "999999");
+            return !Number.isFinite(dose) || dose < minimum || dose > maximum ||
+                !String(item.frequency || "").trim() ||
+                (item.review_required && !String(item.review_note || "").trim());
+        });
+        if (invalidSupplementIndex !== -1) {
+            const item = selectedSupplements[invalidSupplementIndex];
+            const dose = Number(item.dose);
+            const doseValid = Number.isFinite(dose) && dose >= Number(item.dose_min || "0.001") && dose <= Number(item.dose_max || "999999");
+            const frequencyValid = Boolean(String(item.frequency || "").trim());
+            const field = !doseValid ? "dose" : !frequencyValid ? "frequency" : "review_note";
+            setFormStatus(field === "review_note" ? text.supplementSafetyIncomplete : text.supplementInvalidFields);
+            supplementEditor.focusField(invalidSupplementIndex, field);
             return false;
         }
 
@@ -2374,6 +2354,9 @@
             syncDifficultyHint();
             if (adherenceAlert) {
                 const selectedAthleteId = stringId(athleteSelect.value);
+                if (adherenceOverrideInput && selectedAthleteId !== stringId(adherenceAlert.dataset.athleteId)) {
+                    adherenceOverrideInput.checked = false;
+                }
                 adherenceAlert.hidden = selectedAthleteId !== stringId(adherenceAlert.dataset.athleteId)
                     || selectedAthleteId === dismissedAdherenceAthleteId;
             }

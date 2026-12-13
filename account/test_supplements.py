@@ -508,6 +508,7 @@ class SupplementLibraryViewTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "automatic-supplement-editor")
+        self.assertContains(response, "automatic-program-supplements.js")
         self.assertContains(response, "supplements_json")
 
     def test_admin_analysis_page_shows_all_scores_and_verbatim_exclusion(self):

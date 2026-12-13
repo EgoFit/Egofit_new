@@ -3045,10 +3045,66 @@ class GymProgramPortalTests(TestCase):
         self.assertEqual(len(preview["days"]), 1)
         self.assertEqual(preview["metadata"]["adherence"]["effective_sessions"], 1)
 
+        override_preview = self.generate_program(
+            difficulty=self.exercise_one.difficulty_level,
+            gender=None,
+            abnormalities=[],
+            sessions=3,
+            movements=5,
+            goal="general",
+            session_muscle_targets=_pattern_sessions({section.pk: 1}, sessions=3),
+            athlete=self.client_user,
+            ignore_low_adherence=True,
+        )
+        self.assertEqual(len(override_preview["days"]), 3)
+        self.assertEqual(override_preview["metadata"]["adherence"]["effective_sessions"], 3)
+        self.assertTrue(override_preview["metadata"]["adherence"]["low"])
+        self.assertTrue(override_preview["metadata"]["adherence"]["override_confirmed"])
+        self.assertTrue(override_preview["metadata"]["human_review_required"])
+        self.assertTrue(any("پایبندی ۳۰روزه" in warning for warning in override_preview["warnings"]))
+
+        self.client.force_login(self.admin)
+        generation_payload = {
+            "user": self.client_user.pk,
+            "equipment_selection_present": "1",
+            "equipment_selection": [self.exercise_one.equipment_type_id],
+            "difficulty": self.exercise_one.difficulty_level.pk,
+            "sessions_per_week": "3",
+            "movements_per_session": "8",
+            "goal": "general",
+            "target_muscles": [self.exercise_one.primary_muscle_id],
+            "muscle_counts_json": json.dumps({str(self.exercise_one.primary_muscle_id): 1}),
+            "session_muscle_targets_json": "[]",
+            "title": "برنامه با تأیید پایبندی",
+            "action": "generate",
+            "ignore_low_adherence": "1",
+        }
+        response = self.client.post(
+            reverse("register:admin_automatic_programming"),
+            generation_payload,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "پایبندی ۳۰روزه کمتر از ۵۰٪ است")
+        self.assertEqual(len(response.context["preview"]["days"]), 3)
+        self.assertTrue(response.context["preview"]["metadata"]["adherence"]["override_confirmed"])
+        self.assertContains(response, "تأیید مربی یا ادمین ثبت شد")
+
         coach = User.objects.create_user(
             phone="09129990009", fullname="enabled_coach", password="StrongPass123",
             is_coach=True, can_use_automatic_programming=True,
         )
+        self.client_user.coach = coach
+        self.client_user.save(update_fields=["coach"])
+        self.client.force_login(coach)
+        coach_response = self.client.post(
+            reverse("register:coach_automatic_programming"),
+            generation_payload,
+        )
+        self.assertEqual(coach_response.status_code, 200)
+        self.assertContains(coach_response, "ignore_low_adherence")
+        self.assertContains(coach_response, "پایبندی ۳۰روزه کمتر از ۵۰٪ است")
+        self.assertEqual(len(coach_response.context["preview"]["days"]), 3)
+        self.assertTrue(coach_response.context["preview"]["metadata"]["adherence"]["override_confirmed"])
         template = ProgramTemplate.objects.create(
             owner=self.admin,
             title="قالب عمومی",

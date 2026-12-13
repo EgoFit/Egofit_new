@@ -1495,6 +1495,7 @@ class AutomaticProgrammingView(StaffPageMixin, View):
                         seed=form.cleaned_data.get("seed"),
                         template=form.cleaned_data.get("template"),
                         equipment_ids=selected_equipment_ids,
+                        ignore_low_adherence=request.POST.get("ignore_low_adherence") == "1",
                     )
                     supplement_result = SupplementRecommendationService.suggestions_for_athlete(
                         athlete=form.cleaned_data["user"],

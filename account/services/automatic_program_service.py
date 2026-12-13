@@ -1349,6 +1349,7 @@ class AutomaticProgramService:
         seed: str | int | None = None,
         template: ProgramTemplate | None = None,
         equipment_ids: Iterable[int] | None = None,
+        ignore_low_adherence: bool = False,
     ) -> dict[str, Any]:
         """Generate editable daily exercise and corrective-item payloads.
 
@@ -1428,7 +1429,16 @@ class AutomaticProgramService:
         readiness = self._readiness_snapshot(athlete_id)
         adherence = TrainingAdherenceService.snapshot(athlete) if athlete_id else {"available": False, "percent": None, "low": False}
         requested_sessions = sessions
-        sessions = TrainingAdherenceService.effective_sessions(sessions, adherence)
+        adherence_override_confirmed = bool(ignore_low_adherence and adherence.get("low"))
+        generation_adherence = {
+            **adherence,
+            "low": False,
+        } if adherence_override_confirmed else adherence
+        sessions = (
+            sessions
+            if adherence_override_confirmed
+            else TrainingAdherenceService.effective_sessions(sessions, adherence)
+        )
         priority_warnings = []
         if priority_body_part and priority_sessions > sessions:
             priority_warnings.append(_("به‌دلیل کاهش تعداد جلسات اجرایی، تعداد جلسه‌های Priority System نیز کاهش یافت."))
@@ -1486,7 +1496,12 @@ class AutomaticProgramService:
                 rng=rng,
                 seed_value=seed_value,
                 readiness=readiness,
-                adherence={**adherence, "requested_sessions": requested_sessions, "effective_sessions": sessions},
+                adherence={
+                    **adherence,
+                    "requested_sessions": requested_sessions,
+                    "effective_sessions": sessions,
+                    "override_confirmed": adherence_override_confirmed,
+                },
                 training_goal=selected_training_goal,
                 training_goal_source=training_goal_source,
                 age=getattr(athlete, "age", None),
@@ -1804,7 +1819,7 @@ class AutomaticProgramService:
                     experience_band=effective_experience_band,
                 ),
                 readiness=readiness,
-                adherence=adherence,
+                adherence=generation_adherence,
                 fatigue=fatigue,
             )
             for root_id, root in body_part_roots.items()
@@ -2599,7 +2614,7 @@ class AutomaticProgramService:
             cycle_weeks=cycle_weeks,
             allow_ramp=not bool(
                 readiness.get("low")
-                or adherence.get("low")
+                or generation_adherence.get("low")
                 or any(float(item.get("fatigue", 0) or 0) >= 75 for item in fatigue.values())
             ),
         )
@@ -2648,11 +2663,17 @@ class AutomaticProgramService:
                     }
                 )
         if adherence.get("low"):
-            profile_warnings.append(_("پایبندی ۳۰روزه %(percent)s٪ است؛ تعداد جلسه‌ها از %(requested)s به %(effective)s کاهش یافت تا برنامه قابل اجرا بماند.") % {
-                "percent": adherence["percent"],
-                "requested": requested_sessions,
-                "effective": sessions,
-            })
+            if adherence_override_confirmed:
+                profile_warnings.append(_("پایبندی ۳۰روزه %(percent)s٪ است؛ با تأیید مربی یا ادمین، هر %(requested)s جلسهٔ درخواستی تولید شد. بازبینی برنامه لازم است.") % {
+                    "percent": adherence["percent"],
+                    "requested": requested_sessions,
+                })
+            else:
+                profile_warnings.append(_("پایبندی ۳۰روزه %(percent)s٪ است؛ تعداد جلسه‌ها از %(requested)s به %(effective)s کاهش یافت تا برنامه قابل اجرا بماند.") % {
+                    "percent": adherence["percent"],
+                    "requested": requested_sessions,
+                    "effective": sessions,
+                })
         if readiness.get("low"):
             profile_warnings.append(_("امتیاز ترکیبی آمادگی، خواب، خستگی و کوفتگی در حداقل دو ثبت هفتهٔ اخیر پایین بوده؛ حجم و شدت هدف محافظه‌کارانه تعدیل شد و بازبینی مربی لازم است."))
         elif readiness.get("samples") == 1:
@@ -2813,6 +2834,7 @@ class AutomaticProgramService:
                 **adherence,
                 "requested_sessions": requested_sessions,
                 "effective_sessions": sessions,
+                "override_confirmed": adherence_override_confirmed,
             },
             "muscle_fatigue": [
                 {"muscle_id": muscle_id, **values}
@@ -3077,10 +3099,16 @@ class AutomaticProgramService:
         if readiness.get("low"):
             warnings.append(_("آمادگی و خواب هفتهٔ اخیر پایین است؛ مدت هوازی ۱۰٪ کم شد و مربی باید آن را بازبینی کند."))
         if adherence.get("low"):
-            warnings.append(_("پایبندی ۳۰روزه %(percent)s٪ است و تعداد جلسه‌های هوازی برای اجراپذیری به %(effective)s کاهش یافت.") % {
-                "percent": adherence.get("percent"),
-                "effective": adherence.get("effective_sessions", sessions),
-            })
+            if adherence.get("override_confirmed"):
+                warnings.append(_("پایبندی ۳۰روزه %(percent)s٪ است؛ با تأیید مربی یا ادمین، هر %(effective)s جلسهٔ درخواستی هوازی تولید شد. بازبینی برنامه لازم است.") % {
+                    "percent": adherence.get("percent"),
+                    "effective": adherence.get("effective_sessions", sessions),
+                })
+            else:
+                warnings.append(_("پایبندی ۳۰روزه %(percent)s٪ است و تعداد جلسه‌های هوازی برای اجراپذیری به %(effective)s کاهش یافت.") % {
+                    "percent": adherence.get("percent"),
+                    "effective": adherence.get("effective_sessions", sessions),
+                })
         cardio_library_payload = [
             (
                 item.pk,
@@ -3121,7 +3149,11 @@ class AutomaticProgramService:
                 "equipment_ids": sorted(equipment_ids),
                 "eligible_exercise_count": len(cardio_exercises),
                 "library_fingerprint": cardio_library_fingerprint,
-                "human_review_required": not bool(profile and equipment_ids) or bool(readiness.get("low")),
+                "human_review_required": (
+                    not bool(profile and equipment_ids)
+                    or bool(readiness.get("low"))
+                    or bool(adherence.get("low"))
+                ),
             },
         }
 
