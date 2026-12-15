@@ -33,6 +33,8 @@ urlpatterns = [
         views.ProfileCoachApplicationView.as_view(),
         name="profile_coach_application",
     ),
+    path("coach/subscription/checkout/", views.CoachSubscriptionCheckoutView.as_view(), name="coach_subscription_checkout"),
+    path("coach/subscription/verify/", views.CoachSubscriptionVerifyView.as_view(), name="coach_subscription_verify"),
     path("profile_financial/", views.ProfileFinancialView.as_view(), name="profile_financial"),
     path("profile_comments/", views.ProfileCommentsView.as_view(), name="profile_comments"),
     path("profile_notifications/", views.ProfileNotificationsView.as_view(), name="profile_notifications"),

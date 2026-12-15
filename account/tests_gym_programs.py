@@ -31,6 +31,7 @@ from account.models import (
     ExerciseSetType,
     ExerciseTrainingMethod,
     ExerciseStrengthEstimate,
+    SupplementCatalogItem,
     Muscle,
     User,
     WorkoutBestRecord,
@@ -39,10 +40,13 @@ from account.models import (
     WorkoutProgramDay,
     WorkoutProgramDayProgress,
     WorkoutProgramExercise,
+    WorkoutProgramMovementPrescription,
     WorkoutPerformanceRecord,
     WorkoutProgramFeedback,
     WorkoutSetResult,
     Notification,
+    CoachSubscription,
+    CoachSubscriptionPlan,
     TrainingAdjustmentRecommendation,
     WorkoutSession,
     WorkoutSetResult,
@@ -233,14 +237,14 @@ class GymProgramPortalTests(TestCase):
         other_recommendation = self._make_training_recommendation(user=other_user, exercise=self.exercise_two)
         self.client.force_login(coach)
 
-        response = self.client.get(reverse("register:admin_training_recommendations"), {"tab": "pending"})
+        response = self.client.get(reverse("register:coach_training_recommendations"), {"tab": "pending"})
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["recommendation_page"].paginator.count, 1)
         self.assertEqual(response.context["selected_recommendation"].pk, own_recommendation.pk)
         self.assertEqual(
             self.client.post(
-                reverse("register:training_recommendation_queue_review", args=[other_recommendation.pk]),
+                reverse("register:coach_training_recommendation_review", args=[other_recommendation.pk]),
                 {"status": "rejected"},
             ).status_code,
             404,
@@ -3079,6 +3083,15 @@ class GymProgramPortalTests(TestCase):
             "action": "generate",
             "ignore_low_adherence": "1",
         }
+        generation_payload["action"] = "apply"
+        apply_response = self.client.post(
+            reverse("register:admin_automatic_programming"),
+            generation_payload,
+        )
+        self.assertEqual(apply_response.status_code, 200)
+        self.assertContains(apply_response, "data-adherence-override checked")
+
+        generation_payload["action"] = "generate"
         response = self.client.post(
             reverse("register:admin_automatic_programming"),
             generation_payload,
@@ -3092,6 +3105,23 @@ class GymProgramPortalTests(TestCase):
         coach = User.objects.create_user(
             phone="09129990009", fullname="enabled_coach", password="StrongPass123",
             is_coach=True, can_use_automatic_programming=True,
+        )
+        coach_plan = CoachSubscriptionPlan.objects.create(
+            name="Automatic programming test plan",
+            description="Test access",
+            price_toman=10_000,
+            duration_months=12,
+            includes_auto_workout=True,
+        )
+        coach_subscription_start = timezone.now()
+        CoachSubscription.objects.create(
+            user=coach,
+            plan=coach_plan,
+            source=CoachSubscription.Source.LEGACY_GRACE,
+            duration_months=12,
+            features_snapshot=coach_plan.feature_snapshot(),
+            starts_at=coach_subscription_start,
+            expires_at=coach_subscription_start + timedelta(days=370),
         )
         self.client_user.coach = coach
         self.client_user.save(update_fields=["coach"])
@@ -3137,3 +3167,135 @@ class GymProgramPortalTests(TestCase):
             },
         )
         self.assertFalse(TrainingPeriodizationService.current_week(one_week_program)["is_deload"])
+
+    def test_manual_program_saves_each_movement_method_intensity_and_group_method(self):
+        program_form = type(
+            "ProgramFormStub",
+            (),
+            {"save": lambda _self, commit=False: WorkoutProgram(
+                title="نسخهٔ مستقل حرکت‌ها",
+                start_date=date(2026, 12, 15),
+                is_published=True,
+            )},
+        )()
+        service = GymProgramService()
+        program = service.save_program(
+            program_form=program_form,
+            target_user=self.client_user,
+            prescribed_by=self.admin,
+            days_payload=[{
+                "name": "روز اول",
+                "items": [{
+                    "exercise": self.exercise_one.pk,
+                    "superset_exercise": self.exercise_two.pk,
+                    "group_method": ExerciseTrainingMethod.SUPER_SET,
+                    "goal": "",
+                    "sets": "۳",
+                    "reps": "۸ تا ۱۲",
+                    "rest": "۶۰ ثانیه",
+                    "superset_sets": "۲",
+                    "superset_reps": "۱۰",
+                    "superset_rest": "۳۰ ثانیه",
+                    "note": "دامنهٔ حرکت کنترل شود",
+                    "movement_prescriptions": {
+                        "main": {
+                            "training_method": ExerciseTrainingMethod.NEGATIVE,
+                            "target_load_kg": "42.50",
+                            "target_rpe": 8,
+                        },
+                        "superset": {
+                            "training_method": ExerciseTrainingMethod.SUPER_SLOW,
+                            "target_load_percent_1rm": "55",
+                            "target_rir": 2,
+                        },
+                    },
+                }],
+            }],
+        )
+
+        item = WorkoutProgramExercise.objects.get(day__program=program)
+        prescriptions = {entry.slot: entry for entry in item.movement_prescriptions.all()}
+        self.assertEqual(item.group_method, ExerciseTrainingMethod.SUPER_SET)
+        self.assertEqual(item.training_method, ExerciseTrainingMethod.NEGATIVE)
+        self.assertEqual(item.note, "دامنهٔ حرکت کنترل شود")
+        self.assertEqual(prescriptions["main"].training_method, ExerciseTrainingMethod.NEGATIVE)
+        self.assertEqual(prescriptions["main"].target_load_kg, Decimal("42.50"))
+        self.assertEqual(prescriptions["main"].target_rpe, 8)
+        self.assertIn("بخش مثبت حرکت", prescriptions["main"].instruction_snapshot)
+        self.assertEqual(prescriptions["superset"].training_method, ExerciseTrainingMethod.SUPER_SLOW)
+        self.assertEqual(prescriptions["superset"].target_load_percent_1rm, Decimal("55"))
+        self.assertEqual(prescriptions["superset"].target_rir, 2)
+
+        payload = service.serialize_program(service.get_program_queryset().get(pk=program.pk))
+        serialized_item = payload["days"][0]["items"][0]
+        self.assertEqual(serialized_item["movement_prescriptions"]["main"]["training_method"], ExerciseTrainingMethod.NEGATIVE)
+        self.assertEqual(serialized_item["movement_prescriptions"]["superset"]["target_rir"], 2)
+        self.assertEqual(serialized_item["group_method"], ExerciseTrainingMethod.SUPER_SET)
+
+        self.client.force_login(self.client_user)
+        athlete_page = self.client.get(reverse("register:profile_workout_programs"))
+        self.assertEqual(athlete_page.status_code, 200)
+        self.assertContains(athlete_page, "شدت هدف")
+        self.assertContains(athlete_page, "بخش مثبت حرکت")
+        self.assertContains(athlete_page, "روش گروهی")
+
+    def test_legacy_flat_method_and_prescription_still_save_as_main_slot(self):
+        program_form = type(
+            "ProgramFormStub",
+            (),
+            {"save": lambda _self, commit=False: WorkoutProgram(
+                title="فرمت قدیمی",
+                start_date=date(2026, 12, 15),
+            )},
+        )()
+        program = GymProgramService().save_program(
+            program_form=program_form,
+            target_user=self.client_user,
+            prescribed_by=self.admin,
+            days_payload=[{
+                "name": "روز اول",
+                "items": [{
+                    "exercise": self.exercise_one.pk,
+                    "training_method": ExerciseTrainingMethod.NEGATIVE,
+                    "sets": "۳",
+                    "reps": "۸ تا ۱۲",
+                    "rest": "۶۰ ثانیه",
+                    "target_load_kg": "37.5",
+                    "target_rpe": "7",
+                }],
+            }],
+        )
+        item = WorkoutProgramExercise.objects.get(day__program=program)
+        main = item.movement_prescriptions.get(slot=WorkoutProgramMovementPrescription.Slot.MAIN)
+        self.assertEqual(item.training_method, ExerciseTrainingMethod.NEGATIVE)
+        self.assertEqual(main.target_load_kg, Decimal("37.50"))
+        self.assertEqual(main.target_rpe, 7)
+
+    def test_manual_builder_exposes_method_intensity_and_supplement_controls(self):
+        self.client_user.age = 25
+        self.client_user.save(update_fields=["age"])
+        SupplementCatalogItem.objects.create(
+            name="کراتین قابل انتخاب",
+            ais_group=SupplementCatalogItem.AISGroup.A,
+            is_active=True,
+            is_reviewed=True,
+        )
+        SupplementCatalogItem.objects.create(
+            name="مکمل ممنوع",
+            ais_group=SupplementCatalogItem.AISGroup.D,
+            is_active=True,
+            is_reviewed=True,
+        )
+        self.client.force_login(self.admin)
+        response = self.client.get(reverse("register:admin_program_add", args=[self.client_user.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "id_supplements_json")
+        self.assertContains(response, "method-options")
+        self.assertContains(response, "program-target-load")
+        self.assertContains(response, "program-target-percent")
+        self.assertContains(response, "program-group-method")
+        available_supplements = {item["name"] for item in response.context["supplement_catalog"]}
+        self.assertIn("کراتین قابل انتخاب", available_supplements)
+        self.assertNotIn("مکمل ممنوع", available_supplements)
+        self.assertNotContains(response, "مکمل ممنوع")

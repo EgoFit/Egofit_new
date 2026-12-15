@@ -14,7 +14,7 @@ def get_post_login_redirect_url(user) -> str:
     if getattr(user, "is_coach", False):
         # Coaches land on their own dashboard rather than the public site.
         return reverse("register:coach_dashboard")
-    return reverse("home:home")
+    return reverse("register:profile")
 
 
 class AdminRequiredMixin(LoginRequiredMixin):

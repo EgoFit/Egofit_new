@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import tempfile
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
@@ -17,6 +17,8 @@ from account.models import (
     CaliperMeasurement,
     CardioExercise,
     CoachRequest,
+    CoachSubscription,
+    CoachSubscriptionPlan,
     Notification,
     NotificationDismissal,
     User,
@@ -31,6 +33,26 @@ def _png_upload(name: str = "cover.png") -> SimpleUploadedFile:
     buffer = io.BytesIO()
     Image.new("RGB", (8, 8), (21, 94, 82)).save(buffer, format="PNG")
     return SimpleUploadedFile(name, buffer.getvalue(), content_type="image/png")
+
+
+def _grant_coach_features(user: User, **features) -> None:
+    plan = CoachSubscriptionPlan.objects.create(
+        name=f"API feature test plan {user.pk}",
+        description="Test access",
+        price_toman=10_000,
+        duration_months=12,
+        **features,
+    )
+    starts_at = timezone.now()
+    CoachSubscription.objects.create(
+        user=user,
+        plan=plan,
+        source=CoachSubscription.Source.LEGACY_GRACE,
+        duration_months=12,
+        features_snapshot=plan.feature_snapshot(),
+        starts_at=starts_at,
+        expires_at=starts_at + timedelta(days=370),
+    )
 
 
 class ManagementApiTests(ApiTestCase):
@@ -229,6 +251,7 @@ class ManagementApiTests(ApiTestCase):
 
         coach.can_use_automatic_programming = True
         coach.save(update_fields=["can_use_automatic_programming"])
+        _grant_coach_features(coach, includes_auto_workout=True)
         allowed_for_roster = self.client.post(
             reverse("api:admin_automatic_program"),
             data=payload,
@@ -252,6 +275,7 @@ class ManagementApiTests(ApiTestCase):
         coach = self.create_user(
             "مربی قالب API", "09120000591", is_coach=True, can_use_automatic_programming=True
         )
+        _grant_coach_features(coach, includes_auto_workout=True)
         private_owner = self.create_user("مالک خصوصی", "09120000592", is_admin=True, is_superuser=True)
         shared = ProgramTemplate.objects.create(
             owner=private_owner,
@@ -502,6 +526,23 @@ class ManagementApiTests(ApiTestCase):
     def test_coach_blog_submission_requires_admin_approval(self):
         """A coach drafts a post; it only becomes public after admin approval."""
         coach = self.create_user("مربی وبلاگ", "09120000561", is_coach=True)
+        plan = CoachSubscriptionPlan.objects.create(
+            name="API blog test plan",
+            description="Test access",
+            price_toman=10_000,
+            duration_months=12,
+            includes_blog=True,
+        )
+        now = timezone.now()
+        CoachSubscription.objects.create(
+            user=coach,
+            plan=plan,
+            source=CoachSubscription.Source.LEGACY_GRACE,
+            duration_months=12,
+            features_snapshot=plan.feature_snapshot(),
+            starts_at=now,
+            expires_at=now + timedelta(days=370),
+        )
         admin = self.create_user("مدیر وبلاگ", "09120000562", is_admin=True, is_superuser=True)
 
         created = self.client.post(
@@ -657,3 +698,88 @@ class ManagementApiTests(ApiTestCase):
         removed = self.client.delete(reverse("api:cart_delete", kwargs={"pk": course.pk}), **self.headers)
         self.assertEqual(removed.status_code, 200)
         self.assertEqual(removed.json()["data"]["items"], [])
+
+    def test_admin_program_api_keeps_legacy_prescription_and_adds_slot_prescriptions(self):
+        admin = self.create_user(
+            "program-api-admin",
+            "09120000420",
+            is_admin=True,
+            is_superuser=True,
+        )
+        cardio = CardioExercise.objects.create(
+            name="دوچرخه ثابت",
+            performance_type="continuous",
+        )
+        headers = self.headers_for(admin)
+        endpoint = reverse("api:admin_user_programs", kwargs={"user_id": self.other_user.pk})
+
+        legacy_response = self.post_json(
+            "api:admin_user_programs",
+            {
+                "title": "برنامه با قالب سازگار",
+                "start_date": "2026-12-15",
+                "days": [{
+                    "name": "روز اول",
+                    "items": [{
+                        "exercise": cardio.pk,
+                        "exercise_type": "cardio",
+                        "training_method": "negative",
+                        "sets": "۱",
+                        "reps": "۲۰ دقیقه",
+                        "rest": "بدون استراحت",
+                        "target_rpe": 6,
+                    }],
+                }],
+            },
+            {"user_id": self.other_user.pk},
+            **headers,
+        )
+        self.assertEqual(legacy_response.status_code, 201, legacy_response.content)
+
+        new_response = self.post_json(
+            "api:admin_user_programs",
+            {
+                "title": "برنامه با نسخهٔ هر حرکت",
+                "start_date": "2026-12-15",
+                "days": [{
+                    "name": "روز اول",
+                    "items": [{
+                        "exercise": cardio.pk,
+                        "exercise_type": "cardio",
+                        "training_method": "normal",
+                        "sets": "۱",
+                        "reps": "۲۵ دقیقه",
+                        "rest": "بدون استراحت",
+                        "movement_prescriptions": {
+                            "main": {
+                                "training_method": "super_slow",
+                                "target_load_kg": "12.5",
+                                "target_rpe": 7,
+                            },
+                        },
+                    }],
+                }],
+            },
+            {"user_id": self.other_user.pk},
+            **headers,
+        )
+        self.assertEqual(new_response.status_code, 201)
+
+        listing = self.client.get(endpoint, **headers)
+        self.assertEqual(listing.status_code, 200)
+        programs = listing.json()["data"]["items"]
+        legacy_item = next(
+            program["days"][0]["exercises"][0]
+            for program in programs
+            if program["title"] == "برنامه با قالب سازگار"
+        )
+        new_item = next(
+            program["days"][0]["exercises"][0]
+            for program in programs
+            if program["title"] == "برنامه با نسخهٔ هر حرکت"
+        )
+        self.assertEqual(legacy_item["training_method"], "negative")
+        self.assertEqual(legacy_item["prescription"]["rpe"], 6)
+        self.assertEqual(legacy_item["movement_prescriptions"]["main"]["training_method"], "negative")
+        self.assertEqual(new_item["training_method"], "super_slow")
+        self.assertEqual(new_item["movement_prescriptions"]["main"]["target_load_kg"], "12.50")

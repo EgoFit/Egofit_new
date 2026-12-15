@@ -11,7 +11,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="clientdocument",
             constraint=models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(requires_payment=False, price=0)
                     | models.Q(requires_payment=True, price__gt=0)
                 ),

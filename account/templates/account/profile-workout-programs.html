@@ -97,11 +97,10 @@
             {% if program.periodization_plan and program.training_cycle %}
                 <aside class="workout-program-card__notes">
                     {% if program.training_cycle.is_deload %}
-                        {% blocktrans with week=program.training_cycle.week cycle_week=program.training_cycle.cycle_week %}هفتهٔ {{ week }} برنامه (هفتهٔ سبک {{ cycle_week }} چرخه): تعداد ست‌های کاری کاهش یافته است تا فرصت ریکاوری فراهم شود.{% endblocktrans %}
+                        {% blocktrans with cycle_week=program.training_cycle.cycle_week %}هفتهٔ سبک {{ cycle_week }}: تعداد ست‌ها کمتر شده تا بدن فرصت ریکاوری داشته باشد.{% endblocktrans %}
                     {% else %}
-                        {% blocktrans with week=program.training_cycle.week cycle_week=program.training_cycle.cycle_week %}هفتهٔ {{ week }} برنامه (هفتهٔ {{ cycle_week }} چرخهٔ تمرین).{% endblocktrans %}
+                        {% blocktrans with cycle_week=program.training_cycle.cycle_week %}هفتهٔ {{ cycle_week }}: طبق برنامهٔ تمرینی خود ادامه دهید.{% endblocktrans %}
                     {% endif %}
-                    {% if program.periodization_plan.description %} {{ program.periodization_plan.description }}{% endif %}
                 </aside>
             {% endif %}
 
@@ -123,20 +122,18 @@
                 {% endif %}
 
             {% for day in program.days.all %}
-                <form method="post" action="{% url 'register:profile_workout_program_performance' program.pk %}" class="workout-performance-form">
+                <form method="post" action="{% url 'register:profile_workout_program_performance' program.pk %}" class="workout-performance-form" data-workout-readiness-form data-readiness-url="{% url 'register:profile_workout_program_readiness' program.pk day.pk %}" data-program-id="{{ program.pk }}" data-readiness-timezone="{{ workout_readiness_timezone }}">
                     {% csrf_token %}
                     <input type="hidden" name="day_id" value="{{ day.pk }}">
+                    <input type="hidden" name="readiness_adjustment_date" value="{{ workout_readiness_date }}">
                     <input type="hidden" name="workout_session_idempotency_key" value="">
-                    <details class="workout-day" {% if day.completed_count >= day.completion_weeks %}data-workout-day-complete{% endif %}>
+                    <details class="workout-day" data-workout-day-id="{{ day.pk }}" data-readiness-date="{{ workout_readiness_date }}" {% if day.completed_count >= day.completion_weeks %}data-workout-day-complete{% endif %}>
                         <summary class="workout-day__summary">
                             <div class="workout-day__heading">
                                 <div class="workout-day__title">
                                     <span class="account-eyebrow workout-day__eyebrow">{% trans 'جلسه تمرین' %} {{ forloop.counter }}</span>
-                                    <h3>{{ day.name }}</h3>
-                                    {% if day.scheduled_weekday %}<span>{{ day.get_scheduled_weekday_display }}</span>{% endif %}
-                                    {% if day.estimated_duration_minutes %}<span>{{ day.estimated_duration_minutes }} {% trans 'دقیقه برآورد' %}</span>{% endif %}
                                 </div>
-                                {% if day.notes %}<p>{{ day.notes }}</p>{% endif %}
+                                <p>{{ day.workout_summary }}</p>
                             </div>
                             <span class="workout-day__chevron" aria-hidden="true">⌄</span>
                             <div class="workout-day-completions" aria-label="{% trans 'دفعات انجام برنامه' %}">
@@ -158,6 +155,25 @@
                             </div>
                         </summary>
                         <div class="workout-day__content">
+                        {% if day.readiness_decision.decision == 'accepted' %}
+                            <p class="workout-readiness-confirmation" role="status">{% trans 'امروز با انتخاب شما، تعداد ست‌ها برای این جلسه کمتر شده است؛ هر حرکت دست‌کم یک ست دارد.' %}</p>
+                        {% endif %}
+                        {% if day.readiness_prompt_available %}
+                            <aside class="workout-readiness-prompt" data-workout-readiness-prompt role="status" aria-live="polite" aria-label="{% trans 'پیشنهاد سبک‌تر کردن تمرین' %}" hidden>
+                                <p>{% trans 'وضعیت روحی شما مناسب نیست. اجازه می دهید برنامه را امروز سبک تر کنم؟' %}</p>
+                                <div class="workout-readiness-prompt__actions">
+                                    <button type="button" data-workout-readiness-choice="accepted">{% trans 'بله، امروز سبک‌تر تمرین کنم' %}</button>
+                                    <button type="button" data-workout-readiness-choice="declined">{% trans 'خیر، با برنامهٔ اصلی ادامه می‌دهم' %}</button>
+                                </div>
+                                <p class="workout-readiness-prompt__feedback" data-workout-readiness-feedback hidden></p>
+                            </aside>
+                        {% endif %}
+                        {% if day.notes %}
+                            <aside class="workout-session-coach-note">
+                                <strong>{% trans 'توضیحات مربی برای این جلسه' %}</strong>
+                                <p>{{ day.notes|linebreaksbr }}</p>
+                            </aside>
+                        {% endif %}
                         {% if day.latest_session.notes %}
                             <aside class="workout-session-previous-note">
                                 <strong>{% trans 'یادداشت جلسهٔ قبلی' %}</strong>
@@ -212,6 +228,17 @@
                                                         {% for segment in note_segments %}<span{% if segment.warning %} class="workout-note-warning"{% endif %}>{{ segment.text }}</span>{% if not forloop.last %} {% endif %}{% endfor %}
                                                     {% else %}—{% endif %}
                                                 {% endwith %}
+                                                {% if row.training_method_label %}<span class="workout-prescription-detail"><strong>{% trans 'روش تمرین' %}:</strong> {{ row.training_method_label }}</span>{% endif %}
+                                                {% if row.method_instruction %}<span class="workout-prescription-detail">{{ row.method_instruction }}</span>{% endif %}
+                                                {% if row.group_method_label %}<span class="workout-prescription-detail"><strong>{% trans 'روش گروهی' %}:</strong> {{ row.group_method_label }}{% if row.group_method_instruction %} — {{ row.group_method_instruction }}{% endif %}</span>{% endif %}
+                                                {% if row.target_load_kg != None or row.target_load_percent_1rm != None or row.target_rpe != None or row.target_rir != None %}
+                                                    <span class="workout-prescription-detail"><strong>{% trans 'شدت هدف' %}:</strong>
+                                                        {% if row.target_load_kg != None %}{{ row.target_load_kg|floatformat:2 }} {% trans 'کیلوگرم' %}{% endif %}
+                                                        {% if row.target_load_percent_1rm != None %}{% if row.target_load_kg != None %} · {% endif %}{{ row.target_load_percent_1rm|floatformat:1 }}٪ {% trans 'از 1RM' %}{% endif %}
+                                                        {% if row.target_rpe != None %}{% if row.target_load_kg != None or row.target_load_percent_1rm != None %} · {% endif %}RPE {{ row.target_rpe }}{% endif %}
+                                                        {% if row.target_rir != None %}{% if row.target_load_kg != None or row.target_load_percent_1rm != None or row.target_rpe != None %} · {% endif %}RIR {{ row.target_rir }}{% endif %}
+                                                    </span>
+                                                {% endif %}
                                             </td>
                                             <td role="cell" data-label="{% trans 'نتیجه واقعی هر ست' %}" class="workout-table__performance">
                                                 <details class="workout-row-entry">
@@ -383,6 +410,7 @@
 {% block extra_js %}
     {{ block.super }}
     <script src="{% static 'js/workout-program-offline.js' %}"></script>
+    <script src="{% static 'js/workout-readiness-adjustment.js' %}"></script>
     <script>
         document.addEventListener("DOMContentLoaded", function () {
             (function () {
@@ -447,6 +475,19 @@
                 var initialPk = pkFromHash() || (queryMatch ? queryMatch[1] : null);
                 if (!initialPk || !showDetail(initialPk)) {
                     showList();
+                } else {
+                    var queryParams = new URLSearchParams(window.location.search);
+                    var openDayId = queryParams.get("open_day");
+                    if (/^\d+$/.test(openDayId || "")) {
+                        var selectedProgram = document.getElementById("workout-program-" + initialPk);
+                        if (selectedProgram) {
+                            selectedProgram.querySelectorAll("[data-workout-day-id]").forEach(function (session) {
+                                if (session.dataset.workoutDayId === openDayId) {
+                                    session.open = true;
+                                }
+                            });
+                        }
+                    }
                 }
             })();
 

@@ -1698,7 +1698,7 @@ class ProfileAnalysisService:
         *,
         body_fat_formula: str | None = None,
     ) -> dict[str, Any]:
-        """Return the user's body-composition trend and same-gender site average."""
+        """Return the user's body-composition trend and same-gender site averages."""
         from django.db.models import OuterRef, Q, Subquery
 
         from account.models import BodyCircumferenceMeasurement, CaliperMeasurement, User
@@ -1715,6 +1715,10 @@ class ProfileAnalysisService:
         labels = [row["date"] for row in observations]
         body_fat_values = [row["body_fat"] for row in observations]
         lean_mass_values = [row["lean_mass"] for row in observations]
+        muscle_percent_values = [
+            round(100 - value, 1) if value is not None else None
+            for value in body_fat_values
+        ]
 
         peer_values: list[float] = []
         user_age = self._resolve_age(user)
@@ -1782,10 +1786,23 @@ class ProfileAnalysisService:
 
         latest_body_fat = body_fat_values[-1] if body_fat_values else None
         comparison_available = latest_body_fat is not None and bool(peer_values)
-        comparison_values = (
-            [latest_body_fat, round(sum(peer_values) / len(peer_values), 1)]
+        average_body_fat = (
+            round(sum(peer_values) / len(peer_values), 1)
             if comparison_available
-            else []
+            else None
+        )
+        latest_muscle_percent = (
+            round(100 - latest_body_fat, 1)
+            if latest_body_fat is not None
+            else None
+        )
+        average_muscle_percent = (
+            round(100 - average_body_fat, 1)
+            if average_body_fat is not None
+            else None
+        )
+        comparison_values = (
+            [latest_body_fat, average_body_fat] if comparison_available else []
         )
         return {
             "comparison": {
@@ -1794,14 +1811,34 @@ class ProfileAnalysisService:
                 if comparison_available
                 else [],
                 "values": comparison_values,
+                "body_fat": {
+                    "user": latest_body_fat,
+                    "average": average_body_fat,
+                    "delta": (
+                        round(latest_body_fat - average_body_fat, 1)
+                        if comparison_available
+                        else None
+                    ),
+                },
+                "muscle": {
+                    "user": latest_muscle_percent,
+                    "average": average_muscle_percent,
+                    "delta": (
+                        round(latest_muscle_percent - average_muscle_percent, 1)
+                        if comparison_available
+                        else None
+                    ),
+                },
                 "users_count": len(peer_values),
                 "latest_body_fat": latest_body_fat,
+                "latest_muscle_percent": latest_muscle_percent,
             },
             "progress": {
                 "available": bool(body_fat_values),
                 "labels": labels,
                 "body_fat": body_fat_values,
                 "lean_mass": lean_mass_values,
+                "muscle_percent": muscle_percent_values,
             },
         }
 

@@ -118,20 +118,8 @@
         </ul>
     </details>
     {% if not is_coach_only %}
-    <a href="{% url 'register:admin_gym_library' %}" class="admin-bottom-nav__item {% if active_section == 'library' %}is-active{% endif %}">
-        <span class="admin-bottom-nav__icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M6 4.5V19.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M18 4.5V19.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6 9H18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M6 15H18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        </span>
-        <span class="admin-bottom-nav__label">{% trans 'کتابخانه' %}</span>
-    </a>
-    <a href="{% url 'register:admin_automatic_programming' %}" class="admin-bottom-nav__item {% if active_section == 'automatic' %}is-active{% endif %}">
-        <span class="admin-bottom-nav__icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5L13.7 9.3L19.5 11L13.7 12.7L12 18.5L10.3 12.7L4.5 11L10.3 9.3L12 3.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-        </span>
-        <span class="admin-bottom-nav__label">{% trans 'خودکار' %}</span>
-    </a>
     <details class="admin-bottom-nav__group">
-        <summary class="admin-bottom-nav__item admin-bottom-nav__group-toggle {% if active_section == 'notifications' or active_section == 'analytics' or active_section == 'coach_applications' or active_section == 'exercise_suggestions' or active_section == 'settings' or active_section == 'recommendations' %}is-active{% endif %}" aria-controls="admin-more-nav-menu">
+        <summary class="admin-bottom-nav__item admin-bottom-nav__group-toggle {% if active_section == 'library' or active_section == 'automatic' or active_section == 'nutrition_planner' or active_section == 'access' or active_section == 'notifications' or active_section == 'analytics' or active_section == 'coach_applications' or active_section == 'exercise_suggestions' or active_section == 'settings' or active_section == 'recommendations' %}is-active{% endif %}" aria-controls="admin-more-nav-menu">
             <span class="admin-bottom-nav__icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none"><circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/></svg>
             </span>
@@ -139,20 +127,20 @@
             <span class="admin-bottom-nav__chevron" aria-hidden="true">⌄</span>
         </summary>
         <ul class="admin-bottom-nav__submenu" id="admin-more-nav-menu">
+            <li><a href="{% url 'register:admin_gym_library' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'library' %}is-active{% endif %}"><span>{% trans 'کتابخانه' %}</span></a></li>
+            <li><a href="{% url 'register:admin_automatic_programming' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'automatic' %}is-active{% endif %}"><span>{% trans 'برنامه بدنسازی خودکار' %}</span></a></li>
+            <li><a href="{% url 'register:admin_nutrition_planner' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'nutrition_planner' %}is-active{% endif %}"><span>{% trans 'برنامه‌ریزی غذایی خودکار' %}</span></a></li>
             <li><a href="{% url 'register:admin_training_recommendations' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'recommendations' %}is-active{% endif %}"><span>{% trans 'بازبینی پیشرفت تمرین' %}</span></a></li>
             <li><a href="{% url 'register:admin_notifications' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'notifications' %}is-active{% endif %}"><span>{% trans 'اعلانات' %}</span></a></li>
             <li><a href="{% url 'register:admin_analytics' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'analytics' %}is-active{% endif %}"><span>{% trans 'آنالیز کل سایت' %}</span></a></li>
             <li><a href="{% url 'register:admin_coach_applications' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'coach_applications' %}is-active{% endif %}"><span>{% trans 'درخواست مربی شدن' %}</span></a></li>
             <li><a href="{% url 'register:admin_exercise_suggestions' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'exercise_suggestions' %}is-active{% endif %}"><span>{% trans 'پیشنهادهای حرکتی' %}</span></a></li>
             <li><a href="{% url 'register:admin_password_change' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'settings' %}is-active{% endif %}"><span>{% trans 'تغییر رمز عبور' %}</span></a></li>
+            {% if request.user.is_superuser %}
+            <li><a href="{% url 'register:admin_access_groups' %}" class="admin-bottom-nav__submenu-item {% if active_section == 'access' %}is-active{% endif %}"><span>{% trans 'دسترسی‌ها' %}</span></a></li>
+            {% endif %}
         </ul>
     </details>
-    {% endif %}
-    {% if request.user.is_superuser %}
-    <a href="{% url 'register:admin_access_groups' %}" class="admin-bottom-nav__item {% if active_section == 'access' %}is-active{% endif %}">
-        <span class="admin-bottom-nav__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3.5L19 6.5V11.5C19 15.5 16.2 18.8 12 20.5C7.8 18.8 5 15.5 5 11.5V6.5L12 3.5Z" stroke="currentColor" stroke-width="1.8"/><path d="M9 12L11 14L15.5 9.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        <span class="admin-bottom-nav__label">{% trans 'دسترسی‌ها' %}</span>
-    </a>
     {% endif %}
     <a href="{% url 'register:logout' %}" class="admin-bottom-nav__item">
         <span class="admin-bottom-nav__icon" aria-hidden="true">

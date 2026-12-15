@@ -646,6 +646,7 @@ class SupplementRecommendationService:
                 "source": item.source,
                 "human_reviewed": item.human_reviewed,
                 "review_note": item.review_note,
+                "confirmed": True,
             }
             for item in program.supplement_items.all()
         ]

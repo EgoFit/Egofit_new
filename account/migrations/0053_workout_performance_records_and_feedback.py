@@ -182,7 +182,7 @@ class Migration(migrations.Migration):
                         name="unique_workout_performance_record",
                     ),
                     models.CheckConstraint(
-                        check=models.Q(value__gt=0),
+                        condition=models.Q(value__gt=0),
                         name="workout_performance_value_positive",
                     ),
                 ],

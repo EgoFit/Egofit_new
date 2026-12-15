@@ -10,7 +10,7 @@ charset-normalizer==3.3.2
 colorama==0.4.6  
 cryptography==47.0.0  # pywebpush 2.5.0 requires cryptography>=47
 decorator==4.4.2  
-Django==4.2.15  
+Django==5.2.20
 whitenoise==6.7.0  
 django-admin-persian-fonts==0.2  
 django-cleanup==9.0.0

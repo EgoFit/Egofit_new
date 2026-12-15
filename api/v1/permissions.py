@@ -56,3 +56,18 @@ def api_coach_capability_required(codename):
         return wrapped
 
     return decorator
+
+
+def api_coach_feature_required(feature):
+    """Require a current subscription entitlement for a coach-only feature."""
+    def decorator(view):
+        @wraps(view)
+        def wrapped(request, *args, **kwargs):
+            user = getattr(request, "user", None)
+            if not getattr(user, "has_coach_feature", lambda _feature: False)(feature):
+                return error("subscription_required", "The current coach subscription does not include this feature.", status=403)
+            return view(request, *args, **kwargs)
+
+        return wrapped
+
+    return decorator

@@ -15,7 +15,7 @@ EgoFit is a Django-based fitness and coaching platform for managing user profile
 ## Tech Stack
 
 - Python 3
-- Django 4.2
+- Django 5.2 LTS
 - SQLite for local development or MySQL in production
 - WhiteNoise for static file serving
 - Django ModelTranslation for localized content

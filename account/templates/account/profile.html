@@ -140,9 +140,13 @@
 
     <section class="profile-composition" aria-labelledby="profile-composition-title">
         <header class="profile-composition__header">
-            <div>
-                <span class="profile-composition__eyebrow">{% trans 'گزارش بدن' %}</span>
-                <h2 id="profile-composition-title">{% trans 'ترکیب بدنی و روند پیشرفت' %}</h2>
+            <div class="profile-composition__intro">
+                <span class="profile-composition__eyebrow">
+                    <span class="profile-composition__eyebrow-dot" aria-hidden="true"></span>
+                    {% trans 'تحلیل ترکیب بدنی' %}
+                </span>
+                <h2 id="profile-composition-title">{% trans 'تعادل چربی و عضله' %}</h2>
+                <p class="profile-composition__subtitle">{% trans 'جایگاه شما در برابر کاربران هم‌جنس و مسیر تغییرات بدنتان' %}</p>
             </div>
             <div class="profile-composition__actions">
                 <a class="profile-composition__all-link" href="{% url 'register:profile_analysis' %}">{% trans 'جزئیات آنالیز' %}<span aria-hidden="true">←</span></a>
@@ -151,22 +155,89 @@
         </header>
 
         <div class="profile-composition__grid">
-            <article class="profile-composition-card">
+            <article class="profile-composition-card profile-composition-card--compare">
                 <div class="profile-composition-card__heading">
-                    <span class="profile-composition-card__icon profile-composition-card__icon--compare" aria-hidden="true">◉</span>
-                    <div>
-                        <h3>{% trans 'درصد چربی بدن' %}</h3>
-                        <p>{% trans 'مقایسه با میانگین کاربران هم‌جنس دارای آنالیز' %}</p>
+                    <span class="profile-composition-card__icon profile-composition-card__icon--compare" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M4 19V9m8 10V5m8 14v-7"></path>
+                            <path d="M2.5 19.5h19"></path>
+                        </svg>
+                    </span>
+                    <div class="profile-composition-card__heading-copy">
+                        <div class="profile-composition-card__title-row">
+                            <h3>{% trans 'مقایسه با کاربران هم‌جنس' %}</h3>
+                            {% if profile_body_composition.comparison.available %}
+                                <span class="profile-composition-card__badge">{% trans 'دادهٔ دیتابیس' %}</span>
+                            {% endif %}
+                        </div>
+                        <p>{% trans 'درصد چربی و عضلهٔ برآوردی شما در برابر میانگین کاربران' %}</p>
                     </div>
                 </div>
                 {% if profile_body_composition.comparison.available %}
-                    <div class="profile-composition-card__chart profile-composition-card__chart--compare">
-                        <canvas data-profile-comparison-chart aria-label="{% trans 'نمودار مقایسه درصد چربی بدن' %}" role="img"></canvas>
+                    <div class="profile-composition-summary" aria-label="{% trans 'خلاصهٔ مقایسهٔ ترکیب بدنی' %}">
+                        <div class="profile-composition-stat profile-composition-stat--fat">
+                            <div class="profile-composition-stat__top">
+                                <span class="profile-composition-stat__label"><span class="profile-composition-stat__dot" aria-hidden="true"></span>{% trans 'چربی بدن' %}</span>
+                                <span class="profile-composition-stat__delta {% if profile_body_composition.comparison.body_fat.delta > 0 %}is-up{% elif profile_body_composition.comparison.body_fat.delta < 0 %}is-down{% else %}is-even{% endif %}">
+                                    {% if profile_body_composition.comparison.body_fat.delta > 0 %}+{% elif profile_body_composition.comparison.body_fat.delta < 0 %}−{% endif %}{{ profile_body_composition.comparison.body_fat.delta|floatformat:1|cut:"-"|persian_number }}٪
+                                </span>
+                            </div>
+                            <div class="profile-composition-stat__value-row">
+                                <strong>{{ profile_body_composition.comparison.body_fat.user|floatformat:1|persian_number }}<small>٪</small></strong>
+                                <span>{% trans 'میانگین' %} {{ profile_body_composition.comparison.body_fat.average|floatformat:1|persian_number }}٪</span>
+                            </div>
+                            <span class="profile-composition-stat__track" aria-hidden="true" style="--metric-value: {{ profile_body_composition.comparison.body_fat.user|floatformat:1 }}%;"><span></span></span>
+                        </div>
+                        <div class="profile-composition-stat profile-composition-stat--muscle">
+                            <div class="profile-composition-stat__top">
+                                <span class="profile-composition-stat__label"><span class="profile-composition-stat__dot" aria-hidden="true"></span>{% trans 'عضلهٔ برآوردی' %}</span>
+                                <span class="profile-composition-stat__delta {% if profile_body_composition.comparison.muscle.delta > 0 %}is-up{% elif profile_body_composition.comparison.muscle.delta < 0 %}is-down{% else %}is-even{% endif %}">
+                                    {% if profile_body_composition.comparison.muscle.delta > 0 %}+{% elif profile_body_composition.comparison.muscle.delta < 0 %}−{% endif %}{{ profile_body_composition.comparison.muscle.delta|floatformat:1|cut:"-"|persian_number }}٪
+                                </span>
+                            </div>
+                            <div class="profile-composition-stat__value-row">
+                                <strong>{{ profile_body_composition.comparison.muscle.user|floatformat:1|persian_number }}<small>٪</small></strong>
+                                <span>{% trans 'میانگین' %} {{ profile_body_composition.comparison.muscle.average|floatformat:1|persian_number }}٪</span>
+                            </div>
+                            <span class="profile-composition-stat__track" aria-hidden="true" style="--metric-value: {{ profile_body_composition.comparison.muscle.user|floatformat:1 }}%;"><span></span></span>
+                        </div>
                     </div>
-                    <p class="profile-composition-card__caption">{% blocktrans with count=profile_body_composition.comparison.users_count %}مقایسه بر پایهٔ دادهٔ {{ count }} کاربر دارای آنالیز انجام شده است.{% endblocktrans %}</p>
+                    <div class="profile-composition-chart-shell">
+                        <div class="profile-composition-chart-shell__head">
+                            <div class="profile-composition-legend" aria-hidden="true">
+                                <span class="profile-composition-legend__item"><span class="profile-composition-legend__dot profile-composition-legend__dot--fat"></span>{% trans 'چربی' %}</span>
+                                <span class="profile-composition-legend__item"><span class="profile-composition-legend__dot profile-composition-legend__dot--muscle"></span>{% trans 'عضلهٔ برآوردی' %}</span>
+                            </div>
+                            <span class="profile-composition-chart-shell__note">{% trans 'هر ردیف ۱۰۰٪ ترکیب بدن' %}</span>
+                        </div>
+                        <div class="profile-composition-card__chart profile-composition-card__chart--compare">
+                            <canvas data-profile-comparison-chart aria-label="{% trans 'نمودار مقایسهٔ درصد چربی و عضلهٔ برآوردی شما با میانگین کاربران هم‌جنس' %}" role="img"></canvas>
+                        </div>
+                    </div>
+                    <div class="profile-composition-card__footer">
+                        <span class="profile-composition-card__source">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                                <circle cx="9" cy="7" r="4"></circle>
+                                <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"></path>
+                            </svg>
+                            {% trans 'میانگین' %} <strong>{{ profile_body_composition.comparison.users_count|persian_digits }}</strong> {% trans 'کاربر هم‌جنس دارای آنالیز' %}
+                        </span>
+                        <a class="profile-composition-card__footer-link" href="{% url 'register:profile_analysis' %}">{% trans 'مشاهدهٔ آنالیز کامل' %}<span aria-hidden="true">←</span></a>
+                    </div>
+                    <p class="profile-composition-card__caption">{% trans 'عضله از روی تودهٔ بدون چربی برآورد می‌شود و شامل آب، استخوان و اندام‌ها نیز هست.' %}</p>
                 {% else %}
                     <div class="profile-composition-empty">
-                        <p>{% trans 'برای مقایسهٔ دقیق، برنامهٔ EgoFit را دریافت کنید و برای ثبت تست ترکیب بدن به مربیان ما مراجعه کنید.' %}</p>
+                        <span class="profile-composition-empty__icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M4 19V9m8 10V5m8 14v-7"></path>
+                                <path d="M2.5 19.5h19"></path>
+                            </svg>
+                        </span>
+                        <div>
+                            <strong>{% trans 'هنوز مقایسه‌ای آماده نیست' %}</strong>
+                            <p>{% trans 'برای مقایسهٔ دقیق، برنامهٔ EgoFit را دریافت کنید و برای ثبت تست ترکیب بدن به مربیان ما مراجعه کنید.' %}</p>
+                        </div>
                         {% if request.user.is_coach %}
                             <a class="profile-composition-empty__action" href="{% url 'register:coach_profile' %}">{% trans 'پروفایل مربی' %}<span aria-hidden="true">←</span></a>
                         {% else %}
@@ -176,22 +247,53 @@
                 {% endif %}
             </article>
 
-            <article class="profile-composition-card">
+            <article class="profile-composition-card profile-composition-card--trend">
                 <div class="profile-composition-card__heading">
-                    <span class="profile-composition-card__icon profile-composition-card__icon--progress" aria-hidden="true">↗</span>
-                    <div>
-                        <h3>{% trans 'روند چربی و تودهٔ عضلانی' %}</h3>
-                        <p>{% trans 'تغییرات ثبت‌شده در تست‌های شما' %}</p>
+                    <span class="profile-composition-card__icon profile-composition-card__icon--progress" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M3 17l5-5 4 3 7-8"></path>
+                            <path d="M14 7h5v5"></path>
+                        </svg>
+                    </span>
+                    <div class="profile-composition-card__heading-copy">
+                        <div class="profile-composition-card__title-row">
+                            <h3>{% trans 'روند چربی و عضله' %}</h3>
+                            {% if profile_body_composition.progress.available %}
+                                <span class="profile-composition-card__badge profile-composition-card__badge--trend">{% trans 'روند شخصی' %}</span>
+                            {% endif %}
+                        </div>
+                        <p>{% trans 'تغییر درصد چربی و عضلهٔ برآوردی در تست‌های ثبت‌شده' %}</p>
                     </div>
                 </div>
                 {% if profile_body_composition.progress.available %}
-                    <div class="profile-composition-card__chart">
-                        <canvas data-profile-progress-chart aria-label="{% trans 'نمودار روند تغییرات چربی و تودهٔ عضلانی' %}" role="img"></canvas>
+                    <div class="profile-composition-chart-shell profile-composition-chart-shell--trend">
+                        <div class="profile-composition-chart-shell__head">
+                            <div class="profile-composition-legend" aria-hidden="true">
+                                <span class="profile-composition-legend__item"><span class="profile-composition-legend__dot profile-composition-legend__dot--fat"></span>{% trans 'درصد چربی' %}</span>
+                                <span class="profile-composition-legend__item"><span class="profile-composition-legend__dot profile-composition-legend__dot--muscle"></span>{% trans 'درصد عضلهٔ برآوردی' %}</span>
+                            </div>
+                            <span class="profile-composition-chart-shell__note">{% trans 'آخرین ثبت' %} <strong>{{ profile_body_composition.progress.labels|last|persian_digits }}</strong></span>
+                        </div>
+                        <div class="profile-composition-card__chart">
+                            <canvas data-profile-progress-chart aria-label="{% trans 'نمودار روند درصد چربی و عضلهٔ برآوردی' %}" role="img"></canvas>
+                        </div>
                     </div>
-                    <p class="profile-composition-card__caption">{% trans 'تودهٔ عضلانی به‌صورت تودهٔ بدون چربی برآورد شده است.' %}</p>
+                    <div class="profile-composition-card__footer">
+                        <span class="profile-composition-card__caption">{% trans 'درصد عضله از روی تودهٔ بدون چربی برآورد شده است.' %}</span>
+                        <a class="profile-composition-card__footer-link" href="{% url 'register:profile_analysis' %}">{% trans 'مشاهدهٔ جزئیات' %}<span aria-hidden="true">←</span></a>
+                    </div>
                 {% else %}
                     <div class="profile-composition-empty">
-                        <p>{% trans 'برای دیدن روند تغییر چربی و عضله، برنامهٔ EgoFit را دریافت کنید و برای انجام تست به مربیان ما مراجعه کنید.' %}</p>
+                        <span class="profile-composition-empty__icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M3 17l5-5 4 3 7-8"></path>
+                                <path d="M14 7h5v5"></path>
+                            </svg>
+                        </span>
+                        <div>
+                            <strong>{% trans 'روند شما هنوز شروع نشده است' %}</strong>
+                            <p>{% trans 'برای دیدن روند تغییر چربی و عضله، برنامهٔ EgoFit را دریافت کنید و برای انجام تست به مربیان ما مراجعه کنید.' %}</p>
+                        </div>
                         {% if request.user.is_coach %}
                             <a class="profile-composition-empty__action" href="{% url 'register:coach_profile' %}">{% trans 'پروفایل مربی' %}<span aria-hidden="true">←</span></a>
                         {% else %}

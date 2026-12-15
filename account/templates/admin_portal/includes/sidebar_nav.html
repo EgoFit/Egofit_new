@@ -191,6 +191,12 @@
             </a>
         </li>
         <li>
+            <a href="{% url 'register:admin_coach_subscription_plans' %}" class="admin-sidebar-nav__item {% if active_section == 'coach_subscription_plans' %}is-active{% endif %}">
+                <span class="admin-sidebar-nav__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="4.5" y="5.5" width="15" height="13" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 9H16M8 12H16M8 15H12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+                <span>{% trans 'بسته‌های پنل مربی' %}</span>
+            </a>
+        </li>
+        <li>
             <a href="{% url 'register:admin_exercise_suggestions' %}" class="admin-sidebar-nav__item {% if active_section == 'exercise_suggestions' %}is-active{% endif %}">
                 <span class="admin-sidebar-nav__icon" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none"><path d="M6 12H18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M12 6V18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.4" opacity=".5"/></svg>

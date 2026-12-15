@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, time
+from datetime import date, time, timedelta
 from decimal import Decimal
 
 from django.contrib import admin
 from django.core.exceptions import ValidationError
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from account.admin import (
     NutritionCuisinePreferenceFilter,
@@ -20,6 +21,8 @@ from account.models import (
     NutritionFoodItem,
     NutritionPreferenceProfile,
     NutritionRecommendationPlan,
+    CoachSubscription,
+    CoachSubscriptionPlan,
     SomatotypeAssessment,
     User,
 )
@@ -220,7 +223,7 @@ class NutritionGuidanceFilteringTests(TestCase):
         exclusion_request = RequestFactory().get("/admin/", {"structured_exclusion": "dairy"})
         exclusion_filter = NutritionStructuredExclusionFilter(
             exclusion_request,
-            dict(exclusion_request.GET.items()),
+            exclusion_request.GET.copy(),
             NutritionPreferenceProfile,
             model_admin,
         )
@@ -229,7 +232,7 @@ class NutritionGuidanceFilteringTests(TestCase):
         cuisine_request = RequestFactory().get("/admin/", {"cuisine_preference": "persian"})
         cuisine_filter = NutritionCuisinePreferenceFilter(
             cuisine_request,
-            dict(cuisine_request.GET.items()),
+            cuisine_request.GET.copy(),
             NutritionPreferenceProfile,
             model_admin,
         )
@@ -702,6 +705,23 @@ class NutritionPlanWebTests(TestCase):
             phone="09125550202",
             password="StrongPass123",
             is_coach=True,
+        )
+        plan = CoachSubscriptionPlan.objects.create(
+            name="Nutrition web test plan",
+            description="Test access",
+            price_toman=10_000,
+            duration_months=12,
+            includes_auto_nutrition=True,
+        )
+        now = timezone.now()
+        CoachSubscription.objects.create(
+            user=self.coach,
+            plan=plan,
+            source=CoachSubscription.Source.LEGACY_GRACE,
+            duration_months=12,
+            features_snapshot=plan.feature_snapshot(),
+            starts_at=now,
+            expires_at=now + timedelta(days=370),
         )
         self.athlete = User.objects.create_user(
             fullname="web-nutrition-athlete",

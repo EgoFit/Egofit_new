@@ -216,19 +216,19 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='bodycircumferencemeasurement',
-            constraint=models.CheckConstraint(check=models.Q(('trial_number__gte', 1)), name='circumference_trial_positive'),
+            constraint=models.CheckConstraint(condition=models.Q(('trial_number__gte', 1)), name='circumference_trial_positive'),
         ),
         migrations.AddConstraint(
             model_name='calipermeasurement',
-            constraint=models.CheckConstraint(check=models.Q(('trial_number__gte', 1)), name='caliper_trial_positive'),
+            constraint=models.CheckConstraint(condition=models.Q(('trial_number__gte', 1)), name='caliper_trial_positive'),
         ),
         migrations.AddConstraint(
             model_name='userhealthrecord',
-            constraint=models.CheckConstraint(check=models.Q(('severity__isnull', True), ('severity__lte', 10), _connector='OR'), name='user_health_severity_max_10'),
+            constraint=models.CheckConstraint(condition=models.Q(('severity__isnull', True), ('severity__lte', 10), _connector='OR'), name='user_health_severity_max_10'),
         ),
         migrations.AddConstraint(
             model_name='userhealthrecord',
-            constraint=models.CheckConstraint(check=models.Q(('resolved_date__isnull', True), ('onset_date__isnull', True), ('resolved_date__gte', models.F('onset_date')), _connector='OR'), name='user_health_resolution_after_onset'),
+            constraint=models.CheckConstraint(condition=models.Q(('resolved_date__isnull', True), ('onset_date__isnull', True), ('resolved_date__gte', models.F('onset_date')), _connector='OR'), name='user_health_resolution_after_onset'),
         ),
         migrations.AddField(
             model_name='workoutsetresult',
@@ -281,27 +281,27 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(models.Q(('cardio_exercise__isnull', True), ('exercise__isnull', False)), models.Q(('cardio_exercise__isnull', False), ('exercise__isnull', True)), _connector='OR'), name='workout_set_one_movement'),
+            constraint=models.CheckConstraint(condition=models.Q(models.Q(('cardio_exercise__isnull', True), ('exercise__isnull', False)), models.Q(('cardio_exercise__isnull', False), ('exercise__isnull', True)), _connector='OR'), name='workout_set_one_movement'),
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('set_number__gte', 1)), name='workout_set_number_positive'),
+            constraint=models.CheckConstraint(condition=models.Q(('set_number__gte', 1)), name='workout_set_number_positive'),
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('rpe__isnull', True), ('rpe__lte', 10), _connector='OR'), name='workout_set_rpe_max_10'),
+            constraint=models.CheckConstraint(condition=models.Q(('rpe__isnull', True), ('rpe__lte', 10), _connector='OR'), name='workout_set_rpe_max_10'),
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('rir__isnull', True), ('rir__lte', 10), _connector='OR'), name='workout_set_rir_max_10'),
+            constraint=models.CheckConstraint(condition=models.Q(('rir__isnull', True), ('rir__lte', 10), _connector='OR'), name='workout_set_rir_max_10'),
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('actual_load_kg__isnull', True), ('actual_load_kg__gte', 0), _connector='OR'), name='workout_set_load_nonnegative'),
+            constraint=models.CheckConstraint(condition=models.Q(('actual_load_kg__isnull', True), ('actual_load_kg__gte', 0), _connector='OR'), name='workout_set_load_nonnegative'),
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('distance_m__isnull', True), ('distance_m__gt', 0), _connector='OR'), name='workout_set_distance_positive'),
+            constraint=models.CheckConstraint(condition=models.Q(('distance_m__isnull', True), ('distance_m__gt', 0), _connector='OR'), name='workout_set_distance_positive'),
         ),
         migrations.AddIndex(
             model_name='workoutsession',
@@ -313,14 +313,14 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='workoutsession',
-            constraint=models.CheckConstraint(check=models.Q(('difficulty__isnull', True), ('difficulty__lte', 10), _connector='OR'), name='workout_session_difficulty_max_10'),
+            constraint=models.CheckConstraint(condition=models.Q(('difficulty__isnull', True), ('difficulty__lte', 10), _connector='OR'), name='workout_session_difficulty_max_10'),
         ),
         migrations.AddConstraint(
             model_name='workoutsession',
-            constraint=models.CheckConstraint(check=models.Q(('completed_at__isnull', True), ('completed_at__gte', models.F('started_at')), _connector='OR'), name='workout_session_end_after_start'),
+            constraint=models.CheckConstraint(condition=models.Q(('completed_at__isnull', True), ('completed_at__gte', models.F('started_at')), _connector='OR'), name='workout_session_end_after_start'),
         ),
         migrations.AddConstraint(
             model_name='athletetrainingprofile',
-            constraint=models.CheckConstraint(check=models.Q(('sessions_per_week__isnull', True), models.Q(('sessions_per_week__gte', 1), ('sessions_per_week__lte', 7)), _connector='OR'), name='athlete_sessions_per_week_range'),
+            constraint=models.CheckConstraint(condition=models.Q(('sessions_per_week__isnull', True), models.Q(('sessions_per_week__gte', 1), ('sessions_per_week__lte', 7)), _connector='OR'), name='athlete_sessions_per_week_range'),
         ),
     ]

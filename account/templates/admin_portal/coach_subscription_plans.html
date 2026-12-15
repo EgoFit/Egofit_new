@@ -1,0 +1,32 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n humanize %}
+
+{% block title %}{% trans 'بسته‌های پنل مربی' %}{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen">
+    <header class="admin-screen__header admin-screen__header--split">
+        <h1 class="admin-screen__title">{% trans 'بسته‌های پنل مربی' %}</h1>
+        <a href="{% url 'register:admin_coach_subscription_plan_add' %}" class="admin-primary-btn">{% trans 'افزودن بسته' %}</a>
+    </header>
+    <p class="admin-screen__lead">{% trans 'قیمت، مدت شمسی، توضیحات و امکانات هر بسته برای خریدهای جدید از این صفحه مدیریت می‌شود.' %}</p>
+    <section class="admin-result-list">
+        {% for plan in plans %}
+            <article class="admin-result-card admin-result-card--wide">
+                <div class="admin-result-card__meta">
+                    <div><strong>{{ plan.name }}</strong><span>{{ plan.duration_months }} {% trans 'ماه' %} · {{ plan.price_toman|intcomma }} {% trans 'تومان' %}</span></div>
+                    <span class="admin-badge {% if plan.is_active %}admin-badge--approved{% else %}admin-badge--rejected{% endif %}">{% if plan.is_active %}{% trans 'فعال' %}{% else %}{% trans 'غیرفعال' %}{% endif %}</span>
+                </div>
+                <p>{{ plan.description }}</p>
+                <ul class="coach-plan-admin-features">
+                    {% if plan.includes_blog %}<li>{% trans 'بلاگ من' %}</li>{% endif %}
+                    {% if plan.includes_movement_suggestions %}<li>{% trans 'پیشنهاد حرکت' %}</li>{% endif %}
+                    {% if plan.includes_auto_workout %}<li>{% trans 'برنامه‌ریز خودکار تمرین' %}</li>{% endif %}
+                    {% if plan.includes_auto_nutrition %}<li>{% trans 'برنامه‌ریز خودکار غذایی' %}</li>{% endif %}
+                </ul>
+                <a href="{% url 'register:admin_coach_subscription_plan_edit' plan.pk %}" class="admin-secondary-btn">{% trans 'ویرایش بسته' %}</a>
+            </article>
+        {% empty %}<p class="admin-empty">{% trans 'بسته‌ای تعریف نشده است.' %}</p>{% endfor %}
+    </section>
+</section>
+{% endblock %}

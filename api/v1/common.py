@@ -178,6 +178,34 @@ def _serialize_program(request, program):
         active_sets = TrainingPeriodizationService.active_sets(program, item.sets, item=item)
         sets_min, sets_max = GymProgramService._range_from_text(active_sets)
         in_deload = training_week["is_deload"]
+        saved_prescriptions = {entry.slot: entry for entry in item.movement_prescriptions.all()}
+        movement_prescriptions = {}
+        for slot in ("main", "superset", "third"):
+            entry = saved_prescriptions.get(slot)
+            if entry is not None:
+                method = entry.training_method
+                instruction = entry.instruction_snapshot
+                load_kg = entry.target_load_kg
+                percent = entry.target_load_percent_1rm
+                rpe = entry.target_rpe
+                rir = entry.target_rir
+            elif slot == "main":
+                method = item.training_method
+                instruction = ""
+                load_kg = item.target_load_kg
+                percent = item.target_load_percent_1rm
+                rpe = item.target_rpe
+                rir = item.target_rir
+            else:
+                method, instruction, load_kg, percent, rpe, rir = "normal", "", None, None, None, None
+            movement_prescriptions[slot] = {
+                "training_method": method,
+                "instruction": instruction,
+                "target_load_kg": json_value(load_kg),
+                "target_load_percent_1rm": json_value(percent),
+                "target_rpe": rpe,
+                "target_rir": rir,
+            }
         return {
             "id": item.pk,
             "exercise": serialize_movement(item.movement, cardio=bool(item.cardio_exercise_id)),
@@ -194,6 +222,10 @@ def _serialize_program(request, program):
             "third_reps": item.third_reps,
             "third_rest": item.third_rest,
             "note": item.note,
+            "training_method": item.training_method,
+            "group_method": item.group_method,
+            "group_method_instruction": item.group_method_instruction,
+            "movement_prescriptions": movement_prescriptions,
             "order": item.order,
             "selection_reason": item.selection_reason,
             "selection_score": item.selection_score,

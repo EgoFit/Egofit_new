@@ -7,12 +7,20 @@ delegated to the corresponding portal handler where the behavior is identical.
 
 from urllib.parse import urlsplit
 
+from django.contrib import messages
+from django.contrib.auth.mixins import LoginRequiredMixin
 from django.shortcuts import redirect
 from django.urls import resolve, reverse
+from django.utils.translation import gettext_lazy as _
+from django.views import View
+from django.shortcuts import render
 
 from account import portal_mixins
 from account.admin_portal import gym_views, views as admin_views
 from account.profile import views as profile_views
+from account.services.coach_subscription_service import CoachSubscriptionService
+
+coach_subscription_service = CoachSubscriptionService()
 
 
 class CoachPortalPageMixin:
@@ -25,6 +33,11 @@ class CoachPortalPageMixin:
             if request.user.is_admin:
                 return redirect("register:admin_search")
             return redirect("register:profile")
+
+        feature = getattr(self, "subscription_feature_required", None)
+        if feature and not coach_subscription_service.has_feature(request.user, feature):
+            messages.warning(request, _("دسترسی این بخش با بسته فعلی شما فعال نیست. برای تمدید یا ارتقای پنل اقدام کنید."))
+            return redirect("register:coach_subscription_renewal")
 
         request.portal_access_mode = "coach"
         response = super().dispatch(request, *args, **kwargs)
@@ -51,9 +64,35 @@ class CoachPortalPageMixin:
         response["Location"] = f"{new_path}{'?' + parsed.query if parsed.query else ''}"
         return response
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["coach_subscription"] = coach_subscription_service.get_active_subscription(self.request.user)
+        context["coach_active_subscription"] = context["coach_subscription"] is not None
+        context["coach_feature_flags"] = {
+            feature: coach_subscription_service.has_feature(self.request.user, feature)
+            for feature in coach_subscription_service.FEATURE_KEYS
+        }
+        return context
+
 
 class CoachDashboardView(CoachPortalPageMixin, admin_views.CoachDashboardView):
     template_name = "coach_portal/dashboard.html"
+
+
+class CoachSubscriptionRenewalView(LoginRequiredMixin, CoachPortalPageMixin, View):
+    def get(self, request, *args, **kwargs):
+        current_subscription = coach_subscription_service.get_active_subscription(request.user)
+        return render(
+            request,
+            "coach_portal/subscription.html",
+            {
+                "active_section": "subscription",
+                "portal_role": "coach",
+                "coach_subscription": current_subscription,
+                "displayed_subscription": current_subscription or request.user.coach_subscriptions.first(),
+                "plans": list(coach_subscription_service.active_plans()),
+            },
+        )
 
 
 class CoachAthleteCreateView(CoachPortalPageMixin, admin_views.CoachAthleteCreateView):
@@ -70,10 +109,12 @@ class CoachProfileView(CoachPortalPageMixin, admin_views.CoachProfileView):
 
 class CoachExerciseSuggestionsView(CoachPortalPageMixin, admin_views.CoachExerciseSuggestionsView):
     template_name = "coach_portal/exercise_suggestions.html"
+    subscription_feature_required = "movement_suggestions"
 
 
 class CoachBlogPostsView(CoachPortalPageMixin, admin_views.CoachBlogPostsView):
     template_name = "coach_portal/blog.html"
+    subscription_feature_required = "blog"
 
 
 class CoachPasswordChangeView(CoachPortalPageMixin, admin_views.AdminPasswordChangeView):
@@ -156,14 +197,16 @@ class CoachAthleteAnalysisView(CoachPortalPageMixin, admin_views.AdminUserAnalys
 
 class CoachAthleteNutritionView(CoachPortalPageMixin, admin_views.AdminNutritionPlanView):
     template_name = "coach_portal/nutrition_planner.html"
+    subscription_feature_required = "auto_nutrition"
 
 
 class CoachNutritionPlannerSearchView(CoachPortalPageMixin, admin_views.NutritionPlannerSearchView):
     template_name = "coach_portal/nutrition_planner_search.html"
+    subscription_feature_required = "auto_nutrition"
 
 
 class CoachNutritionPlannerUserSearchView(CoachPortalPageMixin, admin_views.NutritionPlannerUserSearchView):
-    pass
+    subscription_feature_required = "auto_nutrition"
 
 
 class CoachAthleteSomatotypeView(CoachPortalPageMixin, admin_views.AdminSomatotypeAssessmentView):
@@ -207,16 +250,19 @@ class CoachTrainingRecommendationReviewView(CoachPortalPageMixin, admin_views.Tr
 class CoachAutomaticProgrammingView(CoachPortalPageMixin, gym_views.AutomaticProgrammingView):
     template_name = "coach_portal/gym/automatic_programming.html"
     allow_coach_fallback = False
+    subscription_feature_required = "auto_workout"
 
 
 class CoachProgramTemplateListView(CoachPortalPageMixin, gym_views.ProgramTemplateListView):
     template_name = "coach_portal/gym/program_templates.html"
     allow_coach_fallback = False
+    subscription_feature_required = "auto_workout"
 
 
 class CoachProgramTemplateFormView(CoachPortalPageMixin, gym_views.ProgramTemplateFormView):
     template_name = "coach_portal/gym/program_template_form.html"
     allow_coach_fallback = False
+    subscription_feature_required = "auto_workout"
 
 
 class CoachAthleteProgramListView(CoachPortalPageMixin, gym_views.AdminProgramListView):

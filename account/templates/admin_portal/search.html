@@ -170,6 +170,11 @@
                             <option value="coach" {% if user.role == 'coach' %}selected{% endif %}>{% trans 'مربی' %}</option>
                             <option value="admin" {% if user.role == 'admin' %}selected{% endif %}>{% trans 'ادمین' %}</option>
                         </select>
+                        <select name="subscription_plan" class="form-input enterprise-input h-9 !ring-0 !ring-offset-0 bg-secondary border-border focus:border-border rounded-xl text-xs text-foreground px-3" aria-label="{% trans 'بسته رایگان مربی' %}">
+                            <option value="">{% trans 'مدت هدیه مربی' %}</option>
+                            {% for plan in coach_subscription_plans %}<option value="{{ plan.pk }}">{{ plan.duration_months }} {% trans 'ماه' %} — {{ plan.name }}</option>{% endfor %}
+                        </select>
+                        <input type="text" name="grant_reason" maxlength="300" class="form-input enterprise-input h-9 !ring-0 !ring-offset-0 bg-secondary border-border focus:border-border rounded-xl text-xs text-foreground px-3" placeholder="{% trans 'دلیل هدیه (اختیاری)' %}">
                         <button type="submit" class="admin-primary-btn admin-primary-btn--small">{% trans 'ثبت نقش' %}</button>
                     </form>
                     {% endif %}

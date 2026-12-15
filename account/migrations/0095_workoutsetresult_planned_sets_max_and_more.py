@@ -166,6 +166,6 @@ class Migration(migrations.Migration):
         migrations.RunPython(backfill_result_snapshots, migrations.RunPython.noop),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('planned_sets_min__isnull', True), ('planned_sets_max__isnull', True), ('planned_sets_max__gte', models.F('planned_sets_min')), _connector='OR'), name='workout_set_planned_sets_range_valid'),
+            constraint=models.CheckConstraint(condition=models.Q(('planned_sets_min__isnull', True), ('planned_sets_max__isnull', True), ('planned_sets_max__gte', models.F('planned_sets_min')), _connector='OR'), name='workout_set_planned_sets_range_valid'),
         ),
     ]

@@ -310,27 +310,27 @@ class Migration(migrations.Migration):
         migrations.RunPython(backfill_prescription_fields, migrations.RunPython.noop),
         migrations.AddConstraint(
             model_name='workoutprogramexercise',
-            constraint=models.CheckConstraint(check=models.Q(('sets_min__isnull', True), ('sets_max__isnull', True), ('sets_max__gte', models.F('sets_min')), _connector='OR'), name='workout_program_sets_range_valid'),
+            constraint=models.CheckConstraint(condition=models.Q(('sets_min__isnull', True), ('sets_max__isnull', True), ('sets_max__gte', models.F('sets_min')), _connector='OR'), name='workout_program_sets_range_valid'),
         ),
         migrations.AddConstraint(
             model_name='workoutprogramexercise',
-            constraint=models.CheckConstraint(check=models.Q(('reps_min__isnull', True), ('reps_max__isnull', True), ('reps_max__gte', models.F('reps_min')), _connector='OR'), name='workout_program_reps_range_valid'),
+            constraint=models.CheckConstraint(condition=models.Q(('reps_min__isnull', True), ('reps_max__isnull', True), ('reps_max__gte', models.F('reps_min')), _connector='OR'), name='workout_program_reps_range_valid'),
         ),
         migrations.AddConstraint(
             model_name='workoutprogramexercise',
-            constraint=models.CheckConstraint(check=models.Q(('rest_seconds_min__isnull', True), ('rest_seconds_max__isnull', True), ('rest_seconds_max__gte', models.F('rest_seconds_min')), _connector='OR'), name='workout_program_rest_range_valid'),
+            constraint=models.CheckConstraint(condition=models.Q(('rest_seconds_min__isnull', True), ('rest_seconds_max__isnull', True), ('rest_seconds_max__gte', models.F('rest_seconds_min')), _connector='OR'), name='workout_program_rest_range_valid'),
         ),
         migrations.AddConstraint(
             model_name='workoutprogramexercise',
-            constraint=models.CheckConstraint(check=models.Q(('target_load_kg__isnull', True), ('target_load_kg__gte', 0), _connector='OR'), name='workout_program_load_nonnegative'),
+            constraint=models.CheckConstraint(condition=models.Q(('target_load_kg__isnull', True), ('target_load_kg__gte', 0), _connector='OR'), name='workout_program_load_nonnegative'),
         ),
         migrations.AddConstraint(
             model_name='workoutprogramexercise',
-            constraint=models.CheckConstraint(check=models.Q(('target_load_percent_1rm__isnull', True), ('target_load_percent_1rm__lte', 150), _connector='OR'), name='workout_program_intensity_percent_max_150'),
+            constraint=models.CheckConstraint(condition=models.Q(('target_load_percent_1rm__isnull', True), ('target_load_percent_1rm__lte', 150), _connector='OR'), name='workout_program_intensity_percent_max_150'),
         ),
         migrations.AddConstraint(
             model_name='workoutprogramexercise',
-            constraint=models.CheckConstraint(check=models.Q(('target_heart_rate_min__isnull', True), ('target_heart_rate_max__isnull', True), ('target_heart_rate_max__gte', models.F('target_heart_rate_min')), _connector='OR'), name='workout_program_hr_range_valid'),
+            constraint=models.CheckConstraint(condition=models.Q(('target_heart_rate_min__isnull', True), ('target_heart_rate_max__isnull', True), ('target_heart_rate_max__gte', models.F('target_heart_rate_min')), _connector='OR'), name='workout_program_hr_range_valid'),
         ),
         migrations.AddConstraint(
             model_name='workoutsession',
@@ -342,11 +342,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('planned_reps_min__isnull', True), ('planned_reps_max__isnull', True), ('planned_reps_max__gte', models.F('planned_reps_min')), _connector='OR'), name='workout_set_planned_reps_range_valid'),
+            constraint=models.CheckConstraint(condition=models.Q(('planned_reps_min__isnull', True), ('planned_reps_max__isnull', True), ('planned_reps_max__gte', models.F('planned_reps_min')), _connector='OR'), name='workout_set_planned_reps_range_valid'),
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('target_heart_rate_min__isnull', True), ('target_heart_rate_max__isnull', True), ('target_heart_rate_max__gte', models.F('target_heart_rate_min')), _connector='OR'), name='workout_set_planned_hr_range_valid'),
+            constraint=models.CheckConstraint(condition=models.Q(('target_heart_rate_min__isnull', True), ('target_heart_rate_max__isnull', True), ('target_heart_rate_max__gte', models.F('target_heart_rate_min')), _connector='OR'), name='workout_set_planned_hr_range_valid'),
         ),
         migrations.AddField(
             model_name='trainingadjustmentrecommendation',
@@ -388,14 +388,14 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='trainingadjustmentrecommendation',
-            constraint=models.CheckConstraint(check=models.Q(('baseline_load_kg__isnull', True), ('baseline_load_kg__gte', 0), _connector='OR'), name='training_recommendation_baseline_nonnegative'),
+            constraint=models.CheckConstraint(condition=models.Q(('baseline_load_kg__isnull', True), ('baseline_load_kg__gte', 0), _connector='OR'), name='training_recommendation_baseline_nonnegative'),
         ),
         migrations.AddConstraint(
             model_name='trainingadjustmentrecommendation',
-            constraint=models.CheckConstraint(check=models.Q(('suggested_load_kg__isnull', True), ('suggested_load_kg__gte', 0), _connector='OR'), name='training_recommendation_suggested_nonnegative'),
+            constraint=models.CheckConstraint(condition=models.Q(('suggested_load_kg__isnull', True), ('suggested_load_kg__gte', 0), _connector='OR'), name='training_recommendation_suggested_nonnegative'),
         ),
         migrations.AddConstraint(
             model_name='trainingadjustmentrecommendation',
-            constraint=models.CheckConstraint(check=models.Q(('reviewed_load_kg__isnull', True), ('reviewed_load_kg__gte', 0), _connector='OR'), name='training_recommendation_reviewed_nonnegative'),
+            constraint=models.CheckConstraint(condition=models.Q(('reviewed_load_kg__isnull', True), ('reviewed_load_kg__gte', 0), _connector='OR'), name='training_recommendation_reviewed_nonnegative'),
         ),
     ]

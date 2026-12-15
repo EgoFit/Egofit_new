@@ -1,5 +1,5 @@
 {% extends 'account/_shell.html' %}
-{% load i18n %}
+{% load i18n my_tags humanize %}
 
 {% block title %}{% blocktrans %}درخواست مربی شدن | ایگوفیت{% endblocktrans %}{% endblock %}
 
@@ -25,7 +25,7 @@
                     <strong class="coach-application-status__value">{{ application.get_status_display }}</strong>
                 </div>
                 {% if application.reviewed_at %}
-                    <p class="coach-application-status__date">{% trans 'آخرین به‌روزرسانی:' %} {{ application.reviewed_at|date:"Y-m-d H:i" }}</p>
+                    <p class="coach-application-status__date">{% trans 'آخرین به‌روزرسانی:' %} {{ application.reviewed_at|to_jalali }}</p>
                 {% endif %}
                 {% if application.status == 'rejected' and application.rejection_reason %}
                     <div class="coach-application-status__note">
@@ -33,12 +33,48 @@
                         <p>{{ application.rejection_reason }}</p>
                     </div>
                 {% elif application.status == 'approved' %}
-                    <p class="coach-application-status__note">{% trans 'درخواست شما تایید شده است. با ورود مجدد، پنل مربی برای شما فعال می‌شود.' %}</p>
+                    <p class="coach-application-status__note">{% trans 'درخواست شما تایید شد. پنل مربی پس از پرداخت یکی از بسته‌ها فعال می‌شود.' %}</p>
                 {% endif %}
             </div>
         </article>
     {% endif %}
 
+    {% if application.status == 'approved' and not request.user.is_coach %}
+        <section class="coach-plan-section coach-plan-section--glass" aria-labelledby="coach-plans-title">
+            <header class="coach-plan-section__header">
+                <span class="coach-application-eyebrow">{% trans 'فعال‌سازی پنل مربی' %}</span>
+                <h3 id="coach-plans-title">{% trans 'بسته مناسب خود را انتخاب کنید' %}</h3>
+                <p>{% trans 'با پرداخت موفق، دسترسی‌های بسته برای مدت انتخاب‌شده فعال می‌شود.' %}</p>
+            </header>
+            <div class="coach-plan-grid">
+                {% for plan in plans %}
+                    <article class="coach-plan-card{% if forloop.counter == 2 %} coach-plan-card--spotlight{% endif %}">
+                        <span class="coach-plan-card__duration">{{ plan.duration_months }} {% trans 'ماه شمسی' %}</span>
+                        <h4>{{ plan.name }}</h4>
+                        <p class="coach-plan-card__description">{{ plan.description }}</p>
+                        <div class="coach-plan-card__price-block">
+                            <span>{% trans 'هزینه اشتراک' %}</span>
+                            <strong class="coach-plan-card__price">{{ plan.price_toman|intcomma }} <small>{% trans 'تومان' %}</small></strong>
+                        </div>
+                        <ul class="coach-plan-card__features">
+                            <li>{% trans 'دسترسی پایه پنل مربی' %}</li>
+                            {% if plan.includes_blog %}<li>{% trans 'بلاگ من' %}</li>{% endif %}
+                            {% if plan.includes_movement_suggestions %}<li>{% trans 'پیشنهاد حرکت' %}</li>{% endif %}
+                            {% if plan.includes_auto_workout %}<li>{% trans 'برنامه‌ریز خودکار تمرین' %}</li>{% endif %}
+                            {% if plan.includes_auto_nutrition %}<li>{% trans 'برنامه‌ریز خودکار غذایی' %}</li>{% endif %}
+                        </ul>
+                        <form method="post" action="{% url 'register:coach_subscription_checkout' %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="plan_id" value="{{ plan.pk }}">
+                            <button type="submit" class="coach-plan-card__submit{% if forloop.counter == 2 %} coach-plan-card__submit--spotlight{% endif %}">{% trans 'پرداخت و فعال‌سازی' %}</button>
+                        </form>
+                    </article>
+                {% empty %}
+                    <p class="coach-plan-empty">{% trans 'در حال حاضر بسته فعالی برای خرید وجود ندارد. لطفاً بعداً دوباره بررسی کنید.' %}</p>
+                {% endfor %}
+            </div>
+        </section>
+    {% else %}
     <section class="profile-panel-card coach-application-form-card">
         <header class="coach-application-form-card__header">
             <span class="coach-application-form-card__step" aria-hidden="true">۰۱</span>
@@ -102,5 +138,6 @@
             </footer>
         </form>
     </section>
+    {% endif %}
 </section>
 {% endblock %}

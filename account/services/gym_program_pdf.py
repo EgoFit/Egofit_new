@@ -79,6 +79,48 @@ def _movement_video_files(movement):
     ]
 
 
+def _movement_prescription_note(item, slot):
+    prescriptions = getattr(item, "_pdf_movement_prescriptions", None)
+    if prescriptions is None:
+        prescriptions = {entry.slot: entry for entry in item.movement_prescriptions.all()}
+        item._pdf_movement_prescriptions = prescriptions
+    prescription = prescriptions.get(slot)
+    details = []
+    if prescription is not None:
+        if prescription.training_method != "normal":
+            details.append(f"روش: {prescription.get_training_method_display()}")
+        if prescription.instruction_snapshot:
+            details.append(prescription.instruction_snapshot)
+        targets = []
+        if prescription.target_load_kg is not None:
+            targets.append(f"بار هدف: {prescription.target_load_kg} کیلوگرم")
+        if prescription.target_load_percent_1rm is not None:
+            targets.append(f"{prescription.target_load_percent_1rm}% از 1RM")
+        if prescription.target_rpe is not None:
+            targets.append(f"RPE {prescription.target_rpe}")
+        if prescription.target_rir is not None:
+            targets.append(f"RIR {prescription.target_rir}")
+        if targets:
+            details.append("شدت هدف: " + "، ".join(targets))
+    elif slot == "main":
+        if item.training_method and item.training_method != "normal":
+            details.append(f"روش: {item.get_training_method_display()}")
+        if item.target_load_kg is not None:
+            details.append(f"بار هدف: {item.target_load_kg} کیلوگرم")
+        if item.target_load_percent_1rm is not None:
+            details.append(f"{item.target_load_percent_1rm}% از 1RM")
+        if item.target_rpe is not None:
+            details.append(f"RPE {item.target_rpe}")
+        if item.target_rir is not None:
+            details.append(f"RIR {item.target_rir}")
+    if slot == "main" and item.group_method:
+        details.append(f"روش گروهی: {item.get_group_method_display()}")
+        if item.group_method_instruction:
+            details.append(item.group_method_instruction)
+    base_note = str(item.note or "").strip()
+    return " — ".join(value for value in (base_note, *details) if value)
+
+
 def _build_reportlab_pdf(program, *, link_base_url="") -> bytes:
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER
@@ -239,7 +281,7 @@ def _build_sarbarg_day_table(
     movement_rows = []
     if day is not None:
         for item in day.items.all():
-            movement_rows.append((item.movement, item.sets, item.reps, item.rest, item.note))
+            movement_rows.append((item.movement, item.sets, item.reps, item.rest, _movement_prescription_note(item, "main")))
             if item.superset_exercise_id:
                 movement_rows.append(
                     (
@@ -247,7 +289,7 @@ def _build_sarbarg_day_table(
                         item.superset_sets or item.sets,
                         item.superset_reps or item.reps,
                         item.superset_rest or item.rest,
-                        item.note,
+                        _movement_prescription_note(item, "superset"),
                     )
                 )
             if item.third_exercise_id:
@@ -257,7 +299,7 @@ def _build_sarbarg_day_table(
                         item.third_sets or item.sets,
                         item.third_reps or item.reps,
                         item.third_rest or item.rest,
-                        item.note,
+                        _movement_prescription_note(item, "third"),
                     )
                 )
 
@@ -601,7 +643,7 @@ def _fallback_movement_rows(day):
     if day is None:
         return rows
     for item in day.items.all():
-        rows.append((item.movement.name, item.sets, item.reps, item.rest, item.note, item.movement))
+        rows.append((item.movement.name, item.sets, item.reps, item.rest, _movement_prescription_note(item, "main"), item.movement))
         if item.superset_exercise_id:
             rows.append(
                 (
@@ -609,7 +651,7 @@ def _fallback_movement_rows(day):
                     item.superset_sets or item.sets,
                     item.superset_reps or item.reps,
                     item.superset_rest or item.rest,
-                    item.note,
+                    _movement_prescription_note(item, "superset"),
                     item.superset_exercise,
                 )
             )
@@ -620,7 +662,7 @@ def _fallback_movement_rows(day):
                     item.third_sets or item.sets,
                     item.third_reps or item.reps,
                     item.third_rest or item.rest,
-                    item.note,
+                    _movement_prescription_note(item, "third"),
                     item.third_exercise,
                 )
             )

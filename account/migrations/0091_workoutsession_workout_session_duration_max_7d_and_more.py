@@ -12,14 +12,14 @@ class Migration(migrations.Migration):
     operations = [
         migrations.AddConstraint(
             model_name='workoutsession',
-            constraint=models.CheckConstraint(check=models.Q(('duration_seconds__isnull', True), ('duration_seconds__lte', 604800), _connector='OR'), name='workout_session_duration_max_7d'),
+            constraint=models.CheckConstraint(condition=models.Q(('duration_seconds__isnull', True), ('duration_seconds__lte', 604800), _connector='OR'), name='workout_session_duration_max_7d'),
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('actual_reps__isnull', True), ('actual_reps__lte', 1000), _connector='OR'), name='workout_set_reps_max_1000'),
+            constraint=models.CheckConstraint(condition=models.Q(('actual_reps__isnull', True), ('actual_reps__lte', 1000), _connector='OR'), name='workout_set_reps_max_1000'),
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('duration_seconds__isnull', True), ('duration_seconds__lte', 604800), _connector='OR'), name='workout_set_duration_max_7d'),
+            constraint=models.CheckConstraint(condition=models.Q(('duration_seconds__isnull', True), ('duration_seconds__lte', 604800), _connector='OR'), name='workout_set_duration_max_7d'),
         ),
     ]

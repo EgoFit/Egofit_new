@@ -4,7 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 
-from account.models import CoachApplication
+from account.models import CoachApplication, User
 from account.services.notification_service import NotificationService
 
 
@@ -36,7 +36,18 @@ class CoachApplicationService:
     @transaction.atomic
     def submit(self, *, user, form) -> CoachApplication:
         """Create a new request, or refresh the athlete's pending one."""
+        user = User.objects.select_for_update().get(pk=user.pk)
+        if user.is_admin or user.is_coach:
+            raise ValueError("Coach or administrator accounts cannot submit an athlete application.")
+        latest = self.get_latest_for_user(user)
+        if latest and latest.status == CoachApplication.Status.APPROVED:
+            raise ValueError("An approved application must purchase a plan before coach access is activated.")
         instance = form.save(commit=False)
+        if latest and latest.status == CoachApplication.Status.REJECTED:
+            if not instance.resume:
+                instance.resume = latest.resume
+            if not instance.photo:
+                instance.photo = latest.photo
         instance.user = user
         instance.status = CoachApplication.Status.PENDING
         instance.rejection_reason = ""
@@ -69,18 +80,13 @@ class CoachApplicationService:
             update_fields=["status", "rejection_reason", "reviewed_by", "reviewed_at", "updated_at"]
         )
 
-        user = application.user
-        if not user.is_admin:
-            user.is_coach = True
-            user.save(update_fields=["is_coach"])
-
         self.notification_service.notify_athlete_news(
-            user,
+            application.user,
             title=str(_("تایید درخواست مربی شدن")),
             message=str(
                 _(
-                    "درخواست مربی شدن شما تایید شد. از این پس به پنل مربی و "
-                    "شاگردان اختصاصی خود دسترسی دارید."
+                    "درخواست مربیگری شما تایید شد. برای فعال‌سازی پنل مربی، یکی از "
+                    "بسته‌های اشتراک را از صفحه درخواست مربی شدن انتخاب کنید."
                 )
             ),
         )

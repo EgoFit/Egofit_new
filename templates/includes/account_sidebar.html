@@ -40,6 +40,9 @@
         <a href="{% url 'register:profile_workout_programs' %}" class="account-nav__item {% if active_section == 'workout' %}is-active{% endif %}">{% trans 'برنامه بدنسازی' %}</a>
         <a href="{% url 'register:profile_course' %}" class="account-nav__item {% if active_section == 'courses' %}is-active{% endif %}">{% trans 'دوره‌های من' %}</a>
         <a href="{% url 'register:profile_coach' %}" class="account-nav__item {% if active_section == 'coach' %}is-active{% endif %}">{% trans 'مربی شما' %}</a>
+        {% if not request.user.is_coach and not request.user.is_admin %}
+            <a href="{% url 'register:profile_coach_application' %}" class="account-nav__item {% if active_section == 'coach_application' %}is-active{% endif %}">{% trans 'درخواست مربیگری' %}</a>
+        {% endif %}
         <a href="{% url 'register:profile_plans' %}" class="account-nav__item {% if active_section == 'plans' %}is-active{% endif %}">{% trans 'برنامه‌های من' %}</a>
         <a href="{% url 'register:profile_financial' %}" class="account-nav__item {% if active_section == 'financial' %}is-active{% endif %}">{% trans 'مالی و سفارش‌ها' %}</a>
         <a href="{% url 'register:profile_comments' %}" class="account-nav__item {% if active_section == 'comments' %}is-active{% endif %}">{% trans 'دیدگاه‌های من' %}</a>

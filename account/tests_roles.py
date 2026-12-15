@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import io
+from datetime import timedelta
 
 from PIL import Image
 from django.test import TestCase
 from django.urls import reverse
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 
 from account.models import (
     CoachApplication,
     CoachRequest,
+    CoachSubscription,
+    CoachSubscriptionPlan,
     ExerciseSuggestion,
     Notification,
     User,
@@ -19,6 +23,29 @@ from account.models import (
 from home.models import ArticleBlogModel
 from api.auth import issue_token_pair
 from api.tests_shared import ApiTestCase
+
+
+def _grant_all_coach_features(user):
+    plan = CoachSubscriptionPlan.objects.create(
+        name=f"Test package {user.pk}",
+        description="Test-only package",
+        price_toman=10_000,
+        duration_months=12,
+        includes_blog=True,
+        includes_movement_suggestions=True,
+        includes_auto_workout=True,
+        includes_auto_nutrition=True,
+    )
+    now = timezone.now()
+    CoachSubscription.objects.create(
+        user=user,
+        plan=plan,
+        source=CoachSubscription.Source.LEGACY_GRACE,
+        duration_months=12,
+        features_snapshot=plan.feature_snapshot(),
+        starts_at=now,
+        expires_at=now + timedelta(days=370),
+    )
 
 
 def _png_upload(name: str = "coach-post.png") -> SimpleUploadedFile:
@@ -40,6 +67,8 @@ class RolePortalTests(TestCase):
         cls.other_coach = User.objects.create_user(
             fullname="Other Coach", phone="09122000003", password="test-pass-123", is_coach=True
         )
+        _grant_all_coach_features(cls.coach)
+        _grant_all_coach_features(cls.other_coach)
         cls.athlete = User.objects.create_user(
             fullname="Role Athlete", phone="09122000004", password="test-pass-123", coach=cls.coach
         )
@@ -57,7 +86,7 @@ class RolePortalTests(TestCase):
         with self.assertRaises(ValueError):
             self.athlete.set_role("unknown")
 
-    def test_coach_application_approval_promotes_and_notifies(self):
+    def test_coach_application_approval_waits_for_payment_and_notifies(self):
         self.client.force_login(self.athlete)
         response = self.client.post(
             reverse("register:profile_coach_application"),
@@ -80,7 +109,8 @@ class RolePortalTests(TestCase):
         application.refresh_from_db()
         self.athlete.refresh_from_db()
         self.assertEqual(application.status, CoachApplication.Status.APPROVED)
-        self.assertTrue(self.athlete.is_coach)
+        self.assertFalse(self.athlete.is_coach)
+        self.assertFalse(CoachSubscription.objects.filter(user=self.athlete).exists())
         self.assertTrue(Notification.objects.filter(user=self.athlete).exists())
 
     def test_coach_application_rejection_stores_reason_and_notifies(self):
@@ -108,7 +138,12 @@ class RolePortalTests(TestCase):
             with self.subTest(url=name):
                 response = self.client.get(reverse(name))
                 self.assertEqual(response.status_code, 302)
-                self.assertEqual(response.url, reverse("register:admin_search"))
+                expected = (
+                    reverse("register:admin_search")
+                    if name == "register:admin_automatic_programming"
+                    else reverse("register:coach_dashboard")
+                )
+                self.assertEqual(response.url, expected)
 
     def test_coach_gets_coach_pages_and_athlete_is_redirected(self):
         self.client.force_login(self.coach)
@@ -198,14 +233,14 @@ class RolePortalTests(TestCase):
 
         self.client.force_login(self.coach)
         response = self.client.post(
-            reverse("register:admin_coach_request_handled", args=[own_request.pk])
+            reverse("register:coach_request_handled", args=[own_request.pk])
         )
         self.assertEqual(response.status_code, 302)
         own_request.refresh_from_db()
         self.assertEqual(own_request.status, CoachRequest.Status.HANDLED)
 
         response = self.client.post(
-            reverse("register:admin_coach_request_handled", args=[foreign_request.pk])
+            reverse("register:coach_request_handled", args=[foreign_request.pk])
         )
         self.assertEqual(response.status_code, 404)
 
@@ -248,7 +283,7 @@ class RolePortalTests(TestCase):
 
     def test_coach_can_change_own_password(self):
         self.client.force_login(self.coach)
-        url = reverse("register:admin_password_change")
+        url = reverse("register:coach_password_change")
         self.assertEqual(self.client.get(url).status_code, 200)
         response = self.client.post(
             url,
@@ -272,6 +307,7 @@ class RoleApiTests(ApiTestCase):
         self.coach = User.objects.create_user(
             fullname="api-role-coach", phone="09120000402", password="StrongPass123", is_coach=True
         )
+        _grant_all_coach_features(self.coach)
 
     def _headers(self, user):
         tokens = issue_token_pair(user=user, name="role-tests")

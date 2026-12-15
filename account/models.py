@@ -316,9 +316,35 @@ class User(AbstractBaseUser, PermissionsMixin):
             return False
         if self.is_superuser:
             return True
-        if codename == "coach_use_automatic_programming" and self.can_use_automatic_programming:
-            return True
+        if codename == "coach_use_automatic_programming":
+            if not self.has_coach_feature("auto_workout"):
+                return False
+            if self.can_use_automatic_programming:
+                return True
         return self.has_perm(f"account.{codename}")
+
+    def has_coach_feature(self, feature: str) -> bool:
+        from account.services.coach_subscription_service import CoachSubscriptionService
+
+        return CoachSubscriptionService().has_feature(self, feature)
+
+    @property
+    def coach_subscription(self):
+        from account.services.coach_subscription_service import CoachSubscriptionService
+
+        return CoachSubscriptionService().get_active_subscription(self)
+
+    @property
+    def can_access_coach_nutrition_planner(self) -> bool:
+        return self.has_coach_feature("auto_nutrition")
+
+    @property
+    def can_access_coach_blog(self) -> bool:
+        return self.has_coach_feature("blog")
+
+    @property
+    def can_access_coach_movement_suggestions(self) -> bool:
+        return self.has_coach_feature("movement_suggestions")
 
     @property
     def can_access_automatic_programming(self) -> bool:
@@ -420,11 +446,11 @@ class UserHealthRecord(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                check=models.Q(severity__isnull=True) | models.Q(severity__lte=10),
+                condition=models.Q(severity__isnull=True) | models.Q(severity__lte=10),
                 name="user_health_severity_max_10",
             ),
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(resolved_date__isnull=True)
                     | models.Q(onset_date__isnull=True)
                     | models.Q(resolved_date__gte=models.F("onset_date"))
@@ -970,7 +996,7 @@ class BodyCircumferenceMeasurement(models.Model):
         verbose_name_plural = "اندازه‌گیری‌های محیط بدن"
         indexes = [models.Index(fields=["user", "measured_at"])]
         constraints = [
-            models.CheckConstraint(check=models.Q(trial_number__gte=1), name="circumference_trial_positive"),
+            models.CheckConstraint(condition=models.Q(trial_number__gte=1), name="circumference_trial_positive"),
         ]
 
 
@@ -1023,7 +1049,7 @@ class CaliperMeasurement(models.Model):
         verbose_name_plural = "اندازه‌گیری‌های کالیپر"
         indexes = [models.Index(fields=["user", "measured_at"])]
         constraints = [
-            models.CheckConstraint(check=models.Q(trial_number__gte=1), name="caliper_trial_positive"),
+            models.CheckConstraint(condition=models.Q(trial_number__gte=1), name="caliper_trial_positive"),
         ]
 
 
@@ -1056,7 +1082,7 @@ class ClientDocument(models.Model):
         verbose_name_plural = "برنامه‌ها و فایل‌های کاربر"
         constraints = [
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(requires_payment=False, price=0)
                     | models.Q(requires_payment=True, price__gt=0)
                 ),
@@ -1645,7 +1671,7 @@ class Exercise(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                check=models.Q(importance_factor__gte=1, importance_factor__lte=5),
+                condition=models.Q(importance_factor__gte=1, importance_factor__lte=5),
                 name="exercise_importance_factor_1_5",
             ),
         ]
@@ -1812,7 +1838,7 @@ class WorkoutProgram(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(requires_payment=False, price=0)
                     | models.Q(requires_payment=True, price__gt=0)
                 ),
@@ -1954,6 +1980,40 @@ class WorkoutProgramDayProgress(models.Model):
         return f"{self.day} - {self.completed_count}"
 
 
+class WorkoutDayReadinessDecision(models.Model):
+    class Decision(models.TextChoices):
+        ACCEPTED = "accepted", _("پذیرفته شد")
+        DECLINED = "declined", _("رد شد")
+
+    day = models.ForeignKey(
+        WorkoutProgramDay,
+        on_delete=models.CASCADE,
+        related_name="readiness_decisions",
+        verbose_name=_("جلسه برنامه"),
+    )
+    decision_date = models.DateField(verbose_name=_("تاریخ تصمیم"))
+    decision = models.CharField(
+        max_length=8,
+        choices=Decision.choices,
+        verbose_name=_("انتخاب ورزشکار"),
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = _("انتخاب تعدیل شدت تمرین")
+        verbose_name_plural = _("انتخاب‌های تعدیل شدت تمرین")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["day", "decision_date"],
+                name="unique_workout_day_readiness_date",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.day} - {self.decision_date} - {self.decision}"
+
+
 class AthleteTrainingProfile(models.Model):
     """Structured preferences used to explain and personalize training suggestions."""
 
@@ -2008,7 +2068,7 @@ class AthleteTrainingProfile(models.Model):
         verbose_name_plural = _("ترجیحات تمرینی ورزشکاران")
         constraints = [
             models.CheckConstraint(
-                check=models.Q(sessions_per_week__isnull=True)
+                condition=models.Q(sessions_per_week__isnull=True)
                 | models.Q(sessions_per_week__gte=1, sessions_per_week__lte=7),
                 name="athlete_sessions_per_week_range",
             ),
@@ -3529,6 +3589,10 @@ class SomatotypeTrainingRule(models.Model):
 
 
 class WorkoutProgramExercise(models.Model):
+    class GroupMethod(models.TextChoices):
+        SUPER_SET = ExerciseTrainingMethod.SUPER_SET, _("سوپرست")
+        TRISET = ExerciseTrainingMethod.TRISET, _("تری‌ست")
+
     day = models.ForeignKey(
         WorkoutProgramDay,
         on_delete=models.CASCADE,
@@ -3573,6 +3637,17 @@ class WorkoutProgramExercise(models.Model):
         choices=ExerciseTrainingMethod.choices,
         default=ExerciseTrainingMethod.NORMAL,
         verbose_name=_("روش تمرین حرکت"),
+    )
+    group_method = models.CharField(
+        max_length=32,
+        choices=GroupMethod.choices,
+        blank=True,
+        default="",
+        verbose_name=_("روش گروهی حرکت‌ها"),
+    )
+    group_method_instruction = models.TextField(
+        blank=True,
+        verbose_name=_("راهنمای ذخیره‌شدهٔ روش گروهی"),
     )
     sets = models.CharField(max_length=40, verbose_name=_("تعداد ست"))
     reps = models.CharField(max_length=60, blank=True, verbose_name=_("تعداد تکرار"))
@@ -3653,34 +3728,34 @@ class WorkoutProgramExercise(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(exercise__isnull=False, cardio_exercise__isnull=True)
                     | models.Q(exercise__isnull=True, cardio_exercise__isnull=False)
                 ),
                 name="workout_program_exercise_one_movement",
             ),
             models.CheckConstraint(
-                check=models.Q(sets_min__isnull=True) | models.Q(sets_max__isnull=True) | models.Q(sets_max__gte=models.F("sets_min")),
+                condition=models.Q(sets_min__isnull=True) | models.Q(sets_max__isnull=True) | models.Q(sets_max__gte=models.F("sets_min")),
                 name="workout_program_sets_range_valid",
             ),
             models.CheckConstraint(
-                check=models.Q(reps_min__isnull=True) | models.Q(reps_max__isnull=True) | models.Q(reps_max__gte=models.F("reps_min")),
+                condition=models.Q(reps_min__isnull=True) | models.Q(reps_max__isnull=True) | models.Q(reps_max__gte=models.F("reps_min")),
                 name="workout_program_reps_range_valid",
             ),
             models.CheckConstraint(
-                check=models.Q(rest_seconds_min__isnull=True) | models.Q(rest_seconds_max__isnull=True) | models.Q(rest_seconds_max__gte=models.F("rest_seconds_min")),
+                condition=models.Q(rest_seconds_min__isnull=True) | models.Q(rest_seconds_max__isnull=True) | models.Q(rest_seconds_max__gte=models.F("rest_seconds_min")),
                 name="workout_program_rest_range_valid",
             ),
             models.CheckConstraint(
-                check=models.Q(target_load_kg__isnull=True) | models.Q(target_load_kg__gte=0),
+                condition=models.Q(target_load_kg__isnull=True) | models.Q(target_load_kg__gte=0),
                 name="workout_program_load_nonnegative",
             ),
             models.CheckConstraint(
-                check=models.Q(target_load_percent_1rm__isnull=True) | models.Q(target_load_percent_1rm__lte=150),
+                condition=models.Q(target_load_percent_1rm__isnull=True) | models.Q(target_load_percent_1rm__lte=150),
                 name="workout_program_intensity_percent_max_150",
             ),
             models.CheckConstraint(
-                check=models.Q(target_heart_rate_min__isnull=True) | models.Q(target_heart_rate_max__isnull=True) | models.Q(target_heart_rate_max__gte=models.F("target_heart_rate_min")),
+                condition=models.Q(target_heart_rate_min__isnull=True) | models.Q(target_heart_rate_max__isnull=True) | models.Q(target_heart_rate_max__gte=models.F("target_heart_rate_min")),
                 name="workout_program_hr_range_valid",
             ),
         ]
@@ -3718,6 +3793,67 @@ class WorkoutProgramExercise(models.Model):
         if self.third_exercise_id:
             movements.append(self.third_exercise.name)
         return " + ".join(movements)
+
+
+class WorkoutProgramMovementPrescription(models.Model):
+    """Method and intensity details for one movement within a program row."""
+
+    class Slot(models.TextChoices):
+        MAIN = "main", _("حرکت اصلی")
+        SUPERSET = "superset", _("حرکت دوم")
+        THIRD = "third", _("حرکت سوم")
+
+    program_exercise = models.ForeignKey(
+        WorkoutProgramExercise,
+        on_delete=models.CASCADE,
+        related_name="movement_prescriptions",
+        verbose_name=_("ردیف حرکت برنامه"),
+    )
+    slot = models.CharField(max_length=12, choices=Slot.choices, verbose_name=_("جایگاه حرکت"))
+    training_method = models.CharField(
+        max_length=32,
+        choices=ExerciseTrainingMethod.choices,
+        default=ExerciseTrainingMethod.NORMAL,
+        verbose_name=_("روش تمرین"),
+    )
+    instruction_snapshot = models.TextField(blank=True, verbose_name=_("راهنمای روش هنگام ثبت"))
+    target_load_kg = models.DecimalField(
+        max_digits=8, decimal_places=2, null=True, blank=True, verbose_name=_("بار هدف، کیلوگرم")
+    )
+    target_load_percent_1rm = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True, verbose_name=_("درصد بار هدف از یک تکرار بیشینه")
+    )
+    target_rpe = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(10)],
+        verbose_name=_("RPE هدف"),
+    )
+    target_rir = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(10)],
+        verbose_name=_("RIR هدف"),
+    )
+
+    class Meta:
+        ordering = ["slot", "pk"]
+        verbose_name = _("نسخهٔ حرکت برنامه")
+        verbose_name_plural = _("نسخه‌های حرکت برنامه")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("program_exercise", "slot"),
+                name="workout_movement_prescription_slot_unique",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(target_load_kg__isnull=True) | models.Q(target_load_kg__gte=0),
+                name="workout_movement_prescription_load_nonnegative",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(target_load_percent_1rm__isnull=True) | models.Q(target_load_percent_1rm__lte=150),
+                name="workout_movement_prescription_percent_max_150",
+            ),
+        ]
 
 
 class WorkoutProgramCorrective(models.Model):
@@ -3840,15 +3976,15 @@ class WorkoutSession(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["user", "idempotency_key"], name="unique_workout_session_idempotency"),
             models.CheckConstraint(
-                check=models.Q(difficulty__isnull=True) | models.Q(difficulty__lte=10),
+                condition=models.Q(difficulty__isnull=True) | models.Q(difficulty__lte=10),
                 name="workout_session_difficulty_max_10",
             ),
             models.CheckConstraint(
-                check=models.Q(duration_seconds__isnull=True) | models.Q(duration_seconds__lte=604800),
+                condition=models.Q(duration_seconds__isnull=True) | models.Q(duration_seconds__lte=604800),
                 name="workout_session_duration_max_7d",
             ),
             models.CheckConstraint(
-                check=models.Q(completed_at__isnull=True) | models.Q(completed_at__gte=models.F("started_at")),
+                condition=models.Q(completed_at__isnull=True) | models.Q(completed_at__gte=models.F("started_at")),
                 name="workout_session_end_after_start",
             ),
         ]
@@ -3942,53 +4078,53 @@ class WorkoutSetResult(models.Model):
                 name="unique_session_program_slot_set_kind",
             ),
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(exercise__isnull=False, cardio_exercise__isnull=True)
                     | models.Q(exercise__isnull=True, cardio_exercise__isnull=False)
                 ),
                 name="workout_set_one_movement",
             ),
-            models.CheckConstraint(check=models.Q(set_number__gte=1), name="workout_set_number_positive"),
+            models.CheckConstraint(condition=models.Q(set_number__gte=1), name="workout_set_number_positive"),
             models.CheckConstraint(
-                check=models.Q(actual_reps__isnull=True) | models.Q(actual_reps__lte=1000),
+                condition=models.Q(actual_reps__isnull=True) | models.Q(actual_reps__lte=1000),
                 name="workout_set_reps_max_1000",
             ),
             models.CheckConstraint(
-                check=models.Q(duration_seconds__isnull=True) | models.Q(duration_seconds__lte=604800),
+                condition=models.Q(duration_seconds__isnull=True) | models.Q(duration_seconds__lte=604800),
                 name="workout_set_duration_max_7d",
             ),
-            models.CheckConstraint(check=models.Q(rpe__isnull=True) | models.Q(rpe__lte=10), name="workout_set_rpe_max_10"),
-            models.CheckConstraint(check=models.Q(rir__isnull=True) | models.Q(rir__lte=10), name="workout_set_rir_max_10"),
+            models.CheckConstraint(condition=models.Q(rpe__isnull=True) | models.Q(rpe__lte=10), name="workout_set_rpe_max_10"),
+            models.CheckConstraint(condition=models.Q(rir__isnull=True) | models.Q(rir__lte=10), name="workout_set_rir_max_10"),
             models.CheckConstraint(
-                check=models.Q(actual_load_kg__isnull=True) | models.Q(actual_load_kg__gte=0),
+                condition=models.Q(actual_load_kg__isnull=True) | models.Q(actual_load_kg__gte=0),
                 name="workout_set_load_nonnegative",
             ),
             models.CheckConstraint(
-                check=models.Q(planned_sets_min__isnull=True) | models.Q(planned_sets_max__isnull=True) | models.Q(planned_sets_max__gte=models.F("planned_sets_min")),
+                condition=models.Q(planned_sets_min__isnull=True) | models.Q(planned_sets_max__isnull=True) | models.Q(planned_sets_max__gte=models.F("planned_sets_min")),
                 name="workout_set_planned_sets_range_valid",
             ),
             models.CheckConstraint(
-                check=models.Q(planned_reps_min__isnull=True) | models.Q(planned_reps_max__isnull=True) | models.Q(planned_reps_max__gte=models.F("planned_reps_min")),
+                condition=models.Q(planned_reps_min__isnull=True) | models.Q(planned_reps_max__isnull=True) | models.Q(planned_reps_max__gte=models.F("planned_reps_min")),
                 name="workout_set_planned_reps_range_valid",
             ),
             models.CheckConstraint(
-                check=models.Q(target_heart_rate_min__isnull=True) | models.Q(target_heart_rate_max__isnull=True) | models.Q(target_heart_rate_max__gte=models.F("target_heart_rate_min")),
+                condition=models.Q(target_heart_rate_min__isnull=True) | models.Q(target_heart_rate_max__isnull=True) | models.Q(target_heart_rate_max__gte=models.F("target_heart_rate_min")),
                 name="workout_set_planned_hr_range_valid",
             ),
             models.CheckConstraint(
-                check=models.Q(distance_m__isnull=True) | models.Q(distance_m__gt=0),
+                condition=models.Q(distance_m__isnull=True) | models.Q(distance_m__gt=0),
                 name="workout_set_distance_positive",
             ),
             models.CheckConstraint(
-                check=models.Q(average_heart_rate_bpm__isnull=True) | models.Q(average_heart_rate_bpm__gte=30, average_heart_rate_bpm__lte=240),
+                condition=models.Q(average_heart_rate_bpm__isnull=True) | models.Q(average_heart_rate_bpm__gte=30, average_heart_rate_bpm__lte=240),
                 name="workout_set_average_hr_valid",
             ),
             models.CheckConstraint(
-                check=models.Q(peak_heart_rate_bpm__isnull=True) | models.Q(peak_heart_rate_bpm__gte=30, peak_heart_rate_bpm__lte=240),
+                condition=models.Q(peak_heart_rate_bpm__isnull=True) | models.Q(peak_heart_rate_bpm__gte=30, peak_heart_rate_bpm__lte=240),
                 name="workout_set_peak_hr_valid",
             ),
             models.CheckConstraint(
-                check=models.Q(average_heart_rate_bpm__isnull=True) | models.Q(peak_heart_rate_bpm__isnull=True) | models.Q(peak_heart_rate_bpm__gte=models.F("average_heart_rate_bpm")),
+                condition=models.Q(average_heart_rate_bpm__isnull=True) | models.Q(peak_heart_rate_bpm__isnull=True) | models.Q(peak_heart_rate_bpm__gte=models.F("average_heart_rate_bpm")),
                 name="workout_set_peak_hr_after_average",
             ),
         ]
@@ -4082,9 +4218,9 @@ class TrainingAdjustmentRecommendation(models.Model):
                 fields=["source_session", "exercise", "slot", "recommendation_type"],
                 name="unique_session_training_recommendation_type",
             ),
-            models.CheckConstraint(check=models.Q(baseline_load_kg__isnull=True) | models.Q(baseline_load_kg__gte=0), name="training_recommendation_baseline_nonnegative"),
-            models.CheckConstraint(check=models.Q(suggested_load_kg__isnull=True) | models.Q(suggested_load_kg__gte=0), name="training_recommendation_suggested_nonnegative"),
-            models.CheckConstraint(check=models.Q(reviewed_load_kg__isnull=True) | models.Q(reviewed_load_kg__gte=0), name="training_recommendation_reviewed_nonnegative"),
+            models.CheckConstraint(condition=models.Q(baseline_load_kg__isnull=True) | models.Q(baseline_load_kg__gte=0), name="training_recommendation_baseline_nonnegative"),
+            models.CheckConstraint(condition=models.Q(suggested_load_kg__isnull=True) | models.Q(suggested_load_kg__gte=0), name="training_recommendation_suggested_nonnegative"),
+            models.CheckConstraint(condition=models.Q(reviewed_load_kg__isnull=True) | models.Q(reviewed_load_kg__gte=0), name="training_recommendation_reviewed_nonnegative"),
         ]
         indexes = [models.Index(fields=["user", "status", "created_at"])]
 
@@ -4142,8 +4278,8 @@ class MuscleVolumeLandmark(models.Model):
         ordering = ["body_part__name", "training_goal", "experience_band"]
         constraints = [
             models.UniqueConstraint(fields=["body_part", "training_goal", "experience_band"], name="unique_body_part_volume_landmark"),
-            models.CheckConstraint(check=models.Q(mev__lte=models.F("mav")), name="muscle_volume_mev_lte_mav"),
-            models.CheckConstraint(check=models.Q(mav__lte=models.F("mrv")), name="muscle_volume_mav_lte_mrv"),
+            models.CheckConstraint(condition=models.Q(mev__lte=models.F("mav")), name="muscle_volume_mev_lte_mav"),
+            models.CheckConstraint(condition=models.Q(mav__lte=models.F("mrv")), name="muscle_volume_mav_lte_mrv"),
         ]
 
     def __str__(self):
@@ -4274,7 +4410,7 @@ class WorkoutPerformanceRecord(models.Model):
                 name="unique_workout_performance_record",
             ),
             models.CheckConstraint(
-                check=models.Q(value__gte=0),
+                condition=models.Q(value__gte=0),
                 name="workout_performance_value_positive",
             ),
         ]
@@ -4353,7 +4489,7 @@ class WorkoutBestRecord(models.Model):
                 name="unique_workout_best_record",
             ),
             models.CheckConstraint(
-                check=models.Q(value__gt=0),
+                condition=models.Q(value__gt=0),
                 name="workout_best_record_value_positive",
             ),
         ]
@@ -4448,6 +4584,138 @@ class CoachApplication(models.Model):
 
     def __str__(self):
         return f"{self.full_name} - {self.get_status_display()}"
+
+
+class CoachSubscriptionPlan(models.Model):
+    """Editable coach subscription offer and its feature tier."""
+
+    name = models.CharField(max_length=100, verbose_name=_("عنوان بسته"))
+    description = models.TextField(blank=True, verbose_name=_("توضیحات و امکانات"))
+    price_toman = models.PositiveBigIntegerField(verbose_name=_("قیمت (تومان)"))
+    duration_months = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(36)],
+        verbose_name=_("مدت (ماه شمسی)"),
+    )
+    includes_blog = models.BooleanField(default=False, verbose_name=_("دسترسی به بلاگ من"))
+    includes_movement_suggestions = models.BooleanField(default=False, verbose_name=_("دسترسی به پیشنهاد حرکت"))
+    includes_auto_workout = models.BooleanField(default=False, verbose_name=_("برنامه‌ریز خودکار تمرین"))
+    includes_auto_nutrition = models.BooleanField(default=False, verbose_name=_("برنامه‌ریز خودکار غذایی"))
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name=_("فعال"))
+    sort_order = models.PositiveSmallIntegerField(default=0, verbose_name=_("ترتیب نمایش"))
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("sort_order", "duration_months", "pk")
+        verbose_name = _("بسته اشتراک مربی")
+        verbose_name_plural = _("بسته‌های اشتراک مربی")
+
+    def __str__(self):
+        return f"{self.name} ({self.duration_months} ماه)"
+
+    def feature_snapshot(self) -> dict[str, bool]:
+        return {
+            "blog": self.includes_blog,
+            "movement_suggestions": self.includes_movement_suggestions,
+            "auto_workout": self.includes_auto_workout,
+            "auto_nutrition": self.includes_auto_nutrition,
+        }
+
+
+class CoachPlanPayment(models.Model):
+    """Provider payment record with immutable purchased plan terms."""
+
+    class Status(models.TextChoices):
+        INITIATED = "initiated", _("در انتظار پرداخت")
+        PAID = "paid", _("پرداخت‌شده")
+        FAILED = "failed", _("ناموفق")
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="coach_plan_payments")
+    plan = models.ForeignKey(
+        CoachSubscriptionPlan,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="payments",
+    )
+    plan_name_snapshot = models.CharField(max_length=100)
+    duration_months = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(36)])
+    features_snapshot = models.JSONField(default=dict)
+    amount_toman = models.PositiveBigIntegerField()
+    authority = models.CharField(max_length=64, unique=True, null=True, blank=True)
+    ref_id = models.CharField(max_length=100, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.INITIATED, db_index=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [models.Index(fields=("user", "status", "created_at"))]
+        verbose_name = _("پرداخت اشتراک مربی")
+        verbose_name_plural = _("پرداخت‌های اشتراک مربی")
+
+    def __str__(self):
+        return f"{self.user.fullname} - {self.amount_toman} تومان - {self.get_status_display()}"
+
+
+class CoachSubscription(models.Model):
+    """An auditable coach entitlement period, whether paid or granted."""
+
+    class Source(models.TextChoices):
+        PAYMENT = "payment", _("پرداخت")
+        ADMIN_GRANT = "admin_grant", _("اعطای رایگان ادمین")
+        LEGACY_GRACE = "legacy_grace", _("مهلت انتقال مربی قدیمی")
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="coach_subscriptions")
+    plan = models.ForeignKey(
+        CoachSubscriptionPlan,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="subscriptions",
+    )
+    payment = models.OneToOneField(
+        CoachPlanPayment,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="subscription",
+    )
+    source = models.CharField(max_length=16, choices=Source.choices, db_index=True)
+    duration_months = models.PositiveSmallIntegerField(validators=[MinValueValidator(1), MaxValueValidator(36)])
+    features_snapshot = models.JSONField(default=dict)
+    starts_at = models.DateTimeField(db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    granted_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="granted_coach_subscriptions",
+    )
+    grant_reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-starts_at", "-pk")
+        indexes = [models.Index(fields=("user", "starts_at", "expires_at"))]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(expires_at__gt=models.F("starts_at")), name="coach_subscription_positive_period"),
+        ]
+        verbose_name = _("اشتراک مربی")
+        verbose_name_plural = _("اشتراک‌های مربی")
+
+    def __str__(self):
+        return f"{self.user.fullname} - {self.starts_at:%Y-%m-%d} / {self.expires_at:%Y-%m-%d}"
+
+    def is_active_at(self, moment=None) -> bool:
+        moment = moment or timezone.now()
+        return self.revoked_at is None and self.starts_at <= moment < self.expires_at
+
+    def has_feature(self, feature: str) -> bool:
+        return bool(self.features_snapshot.get(feature))
 
 
 class CoachResumeProfile(models.Model):

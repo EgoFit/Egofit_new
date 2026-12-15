@@ -9573,7 +9573,7 @@ html:not(.dark) .account-dashboard .secondary-action{
     .coach-bottom-nav__more { position:relative; }
     .coach-bottom-nav__more summary { list-style:none; }
     .coach-bottom-nav__more summary::-webkit-details-marker { display:none; }
-    .coach-bottom-nav__menu { position:absolute; inset:auto 0 100%; display:grid; min-width:190px; margin-bottom:8px; padding:7px; border:1px solid rgba(15,118,110,.16); border-radius:14px; background:#fff; box-shadow:0 12px 30px rgba(15,75,70,.15); }
+    .coach-bottom-nav__menu { position:absolute; inset:auto 0 100%; display:grid; min-width:190px; margin-bottom:8px; padding:7px; border:1px solid rgba(15,118,110,.16); border-radius:14px; background:#fff; box-shadow:0 12px 30px rgba(15,75,70,.15); margin-right: -110px; }
     .coach-bottom-nav__menu a { padding:9px 10px; border-radius:9px; color:#234340; font-size:.8rem; text-decoration:none; }
     .coach-bottom-nav__menu a:hover { background:#eef8f7; color:#0f766e; }
     .coach-app__content { padding-bottom:78px; }
@@ -9713,3 +9713,13 @@ html:not(.dark) .account-dashboard .secondary-action{
         border-radius: 16px;
     }
 }
+.coach-subscription-screen { display: grid; gap: 18px; }
+.coach-subscription-screen__header { padding: 24px; border: 1px solid rgba(15,118,110,.14); border-radius: 20px; background: rgba(255,255,255,.78); }
+.coach-subscription-screen__header > span { color: #0f766e; font-size: .78rem; font-weight: 850; }
+.coach-subscription-screen__header h1 { margin: 7px 0; font-size: 1.45rem; }
+.coach-subscription-screen__header p { margin: 0; color: #64748b; }
+.coach-nav__subscription-date { display: block; padding: 0 11px 8px; color: #64748b; font-size: .72rem; }
+.coach-subscription-screen .coach-plan-card { border-color: rgba(15,118,110,.16); background: linear-gradient(145deg, rgba(255,255,255,.84), rgba(226,247,244,.62)); }
+.dark .coach-subscription-screen__header { border-color: rgba(94,234,212,.16); background: #111f22; }
+.dark .coach-subscription-screen__header h1 { color: #e2e8f0; }
+.dark .coach-subscription-screen__header p,.dark .coach-nav__subscription-date { color: #c2d8d4; }

@@ -66,6 +66,7 @@ class NutritionAutoPlanService:
         "evening": time(19), "night": time(21), "variable": time(12), "none": None,
     }
     MAX_SERVING_MULTIPLIER = 3.0
+    MIN_SNACK_SERVING_MULTIPLIER = 0.25
     ALLOCATION_POLICY_VERSION = 3
     SNACK_TO_MAIN_CALORIE_RATIO = 0.225
     SNACK_TO_MAIN_CALORIE_MIN = 0.15
@@ -1242,7 +1243,13 @@ class NutritionAutoPlanService:
                             continue
                         current = float(row["grams"])
                         serving = float(row["food"].serving_grams or 100)
-                        min_grams = serving * 0.5 if cls._is_snack_meal(meal) or role == NutritionFoodItem.PlanRole.PROTEIN else 0
+                        min_grams = (
+                            serving * cls.MIN_SNACK_SERVING_MULTIPLIER
+                            if cls._is_snack_meal(meal) else
+                            serving * 0.5
+                            if role == NutritionFoodItem.PlanRole.PROTEIN else
+                            0
+                        )
                         available_reduction = max(0, current - min_grams)
                         protein_density = nutrient["protein_g"] / 100
                         if protein_density > 0:

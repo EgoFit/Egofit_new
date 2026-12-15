@@ -1,0 +1,46 @@
+{% extends 'coach_portal/_shell.html' %}
+{% load i18n humanize my_tags %}
+
+{% block title %}{% trans 'تمدید پنل مربیگری | ایگوفیت' %}{% endblock %}
+
+{% block coach_content %}
+<section class="coach-subscription-screen">
+    <header class="coach-subscription-screen__header">
+        <span>{% trans 'مدیریت اشتراک' %}</span>
+        <h1>{% trans 'تمدید پنل مربیگری' %}</h1>
+        <p>{% trans 'یک بسته را انتخاب کنید تا امکانات پنل مربی شما فعال بماند.' %}</p>
+    </header>
+    {% with current_subscription=coach_subscription %}
+        {% if displayed_subscription %}
+            <section class="coach-subscription-status" aria-live="polite">
+                <strong>{% if current_subscription %}{% trans 'اشتراک شما فعال است' %}{% else %}{% trans 'دوره اشتراک شما به پایان رسیده است' %}{% endif %}</strong>
+                <span>{% trans 'شروع:' %} {{ displayed_subscription.starts_at|to_jalali }}</span>
+                <span>{% trans 'پایان:' %} {{ displayed_subscription.expires_at|to_jalali }}</span>
+            </section>
+        {% endif %}
+    {% endwith %}
+    <div class="coach-plan-grid">
+        {% for plan in plans %}
+            <article class="coach-plan-card">
+                <span class="coach-plan-card__duration">{{ plan.duration_months }} {% trans 'ماه شمسی' %}</span>
+                <h2>{{ plan.name }}</h2>
+                <p class="coach-plan-card__description">{{ plan.description }}</p>
+                <strong class="coach-plan-card__price">{{ plan.price_toman|intcomma }} <small>{% trans 'تومان' %}</small></strong>
+                <ul>
+                    <li>{% trans 'دسترسی پایه پنل مربی' %}</li>
+                    {% if plan.includes_blog %}<li>{% trans 'بلاگ من' %}</li>{% endif %}
+                    {% if plan.includes_movement_suggestions %}<li>{% trans 'پیشنهاد حرکت' %}</li>{% endif %}
+                    {% if plan.includes_auto_workout %}<li>{% trans 'برنامه‌ریز خودکار تمرین' %}</li>{% endif %}
+                    {% if plan.includes_auto_nutrition %}<li>{% trans 'برنامه‌ریز خودکار غذایی' %}</li>{% endif %}
+                </ul>
+                <form method="post" action="{% url 'register:coach_subscription_checkout' %}">
+                    {% csrf_token %}<input type="hidden" name="plan_id" value="{{ plan.pk }}">
+                    <button type="submit" class="admin-primary-btn">{% trans 'پرداخت و تمدید' %}</button>
+                </form>
+            </article>
+        {% empty %}
+            <p class="admin-empty">{% trans 'در حال حاضر بسته فعالی برای خرید وجود ندارد.' %}</p>
+        {% endfor %}
+    </div>
+</section>
+{% endblock %}

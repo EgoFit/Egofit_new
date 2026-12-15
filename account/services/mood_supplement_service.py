@@ -82,5 +82,12 @@ class MoodSupplementService:
             ordered_keys = [key for key in self.SIGNALS if key in overlap]
             entry["concern_keys"] = ordered_keys
             entry["concern_labels"] = [str(self.SIGNALS[key][3]) for key in ordered_keys]
+            entry["form_label"] = str(item.get_form_display())
+            entry["is_reviewed"] = item.is_reviewed
+            if not item.is_reviewed:
+                entry["review_reasons"] = list(entry.get("review_reasons") or []) + [
+                    str(_("بازبینی علمی این مکمل ثبت نشده است."))
+                ]
+                entry["review_required"] = True
             suggestions.append(entry)
         return suggestions

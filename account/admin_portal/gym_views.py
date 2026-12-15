@@ -2011,6 +2011,125 @@ class AdminProgramMixin(StaffUserMixin):
         )
 
 
+class AdminProgramMovementOptionsView(AdminProgramMixin, View):
+    """Return the lookup data needed to hydrate one movement editor panel."""
+
+    def get(self, request, user_id):
+        slot = (request.GET.get("slot") or "").strip()
+        exercise_type = (request.GET.get("exercise_type") or "strength").strip()
+        body_part_filter = (request.GET.get("body_part_id") or "").strip()
+
+        if slot not in {"main", "superset", "third"} or exercise_type not in {"strength", "cardio"}:
+            return JsonResponse({"error": str(_("درخواست بخش حرکت معتبر نیست."))}, status=400)
+        if slot != "main" and exercise_type == "cardio":
+            return JsonResponse({"error": str(_("حرکت دوم و سوم باید از نوع قدرتی باشند."))}, status=400)
+        if body_part_filter == "cardio":
+            if slot != "main":
+                return JsonResponse({"error": str(_("فیلتر هوازی فقط برای حرکت اصلی در دسترس است."))}, status=400)
+            exercise_type = "cardio"
+        elif exercise_type == "cardio" and body_part_filter:
+            return JsonResponse({"error": str(_("فیلتر انتخاب‌شده معتبر نیست."))}, status=400)
+
+        body_parts_queryset = ExerciseBodyPart.objects.select_related("parent").filter(
+            parent__isnull=False
+        ).exclude(name_en="Unclassified").exclude(parent__name_en="Needs Review")
+        body_part_id = None
+        if body_part_filter and body_part_filter != "cardio":
+            try:
+                body_part_id = int(body_part_filter)
+            except (TypeError, ValueError):
+                return JsonResponse({"error": str(_("فیلتر بخش بدن معتبر نیست."))}, status=400)
+            if not body_parts_queryset.filter(pk=body_part_id).exists():
+                return JsonResponse({"error": str(_("فیلتر بخش بدن پیدا نشد."))}, status=400)
+
+        exercise_queryset = Exercise.objects.select_related(
+            "primary_muscle", "body_part", "body_part__parent"
+        )
+        if body_part_id:
+            exercise_queryset = exercise_queryset.filter(body_part_id=body_part_id)
+
+        strength_estimates = {}
+        for estimate in ExerciseStrengthEstimate.objects.filter(user=self.target_user).select_related(
+            "exercise__equipment_type"
+        ).order_by("exercise_id", "-measured_on", "-pk"):
+            strength_estimates.setdefault(
+                estimate.exercise_id,
+                {
+                    "e1rm_kg": str(estimate.e1rm_kg),
+                    "load_increment_kg": (
+                        str(estimate.exercise.equipment_type.load_increment_kg)
+                        if estimate.exercise.equipment_type_id
+                        and estimate.exercise.equipment_type.load_increment_kg
+                        else "0.5"
+                    ),
+                },
+            )
+
+        return JsonResponse(
+            {
+                "slot": slot,
+                "exercise_type": exercise_type,
+                "body_part_id": body_part_filter,
+                "goal_catalog": build_goal_catalog(),
+                "exercise_catalog": [
+                    {
+                        "id": exercise.pk,
+                        "name": exercise.name,
+                        "muscle": exercise.primary_muscle.name,
+                        "body_part_id": exercise.body_part_id,
+                        "body_part": exercise.body_part.name,
+                        "body_part_parent": exercise.body_part.parent.name if exercise.body_part.parent_id else "",
+                    }
+                    for exercise in exercise_queryset.order_by("name", "pk")
+                ] if exercise_type == "strength" else [],
+                "cardio_catalog": [
+                    {
+                        "id": exercise.pk,
+                        "name": exercise.name,
+                        "performance_type": exercise.performance_type,
+                        "performance_type_label": exercise.get_performance_type_display(),
+                    }
+                    for exercise in CardioExercise.objects.only("pk", "name", "performance_type").order_by("name", "pk")
+                ] if exercise_type == "cardio" else [],
+                "body_part_catalog": [
+                    {"id": item.pk, "name": item.name, "parent_id": item.parent_id, "parent": item.parent.name}
+                    for item in body_parts_queryset.order_by("parent__name", "name", "pk")
+                ],
+                "set_catalog": [
+                    {"value": item.set_count, "label": str(item)}
+                    for item in ExerciseSetType.objects.all()
+                ],
+                "repetition_catalog": [
+                    {"value": item.reps, "label": str(item)}
+                    for item in ExerciseRepetitionType.objects.all()
+                ],
+                "rest_catalog": [
+                    {"value": item.rest_time, "label": str(item)}
+                    for item in ExerciseRestType.objects.all()
+                ],
+                "set_goal_catalog": [
+                    {"value": item.set_count, "goal": item.goal, "method": item.method}
+                    for item in ExerciseSetType.objects.all()
+                ],
+                "repetition_goal_catalog": [
+                    {"value": item.reps, "goal": item.goal, "method": item.method}
+                    for item in ExerciseRepetitionType.objects.all()
+                ],
+                "rest_goal_catalog": [
+                    {"value": item.rest_time, "goal": item.goal, "method": item.method}
+                    for item in ExerciseRestType.objects.all()
+                ],
+                "method_options": [
+                    {"value": value, "label": str(label)}
+                    for value, label in ExerciseTrainingMethod.choices
+                    if value not in {ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET}
+                ],
+                "method_notes": AutomaticProgramService.METHOD_NOTES,
+                "strength_estimates": strength_estimates,
+            }
+        )
+
+
 class AdminProgramListView(AdminProgramMixin, TemplateView):
     template_name = "admin_portal/gym/program_list.html"
 
@@ -2101,6 +2220,7 @@ class AdminProgramFormView(AdminProgramMixin, View):
         raw_payload = {
             "days": [],
             "correctives": [],
+            "supplements": [],
         }
         if program is not None and not payload_form.is_bound:
             raw_payload = gym_program_service.serialize_program(program)
@@ -2108,50 +2228,16 @@ class AdminProgramFormView(AdminProgramMixin, View):
             raw_payload = {
                 "days": self._decode_payload(payload_form.data.get("days_json"), []),
                 "correctives": self._decode_payload(payload_form.data.get("correctives_json"), []),
+                "supplements": self._decode_payload(payload_form.data.get("supplements_json"), []),
             }
         return {
             "form": form,
             "payload_form": payload_form,
             "program": program,
             "target_user": self.target_user,
-            "goal_catalog": build_goal_catalog(),
-            "exercise_catalog": [
-                {
-                    "id": exercise.pk,
-                    "name": exercise.name,
-                    "muscle": exercise.primary_muscle.name,
-                    "body_part_id": exercise.body_part_id,
-                    "body_part": exercise.body_part.name,
-                    "body_part_parent": exercise.body_part.parent.name if exercise.body_part.parent_id else "",
-                }
-                for exercise in Exercise.objects.select_related(
-                    "primary_muscle", "body_part", "body_part__parent"
-                ).only(
-                    "pk",
-                    "name",
-                    "primary_muscle_id",
-                    "primary_muscle__name",
-                    "body_part_id",
-                    "body_part__name",
-                    "body_part__parent__name",
-                )
-            ],
-            "cardio_catalog": [
-                {
-                    "id": exercise.pk,
-                    "name": exercise.name,
-                    "performance_type": exercise.performance_type,
-                    "performance_type_label": exercise.get_performance_type_display(),
-                }
-                for exercise in CardioExercise.objects.only("pk", "name", "performance_type")
-            ],
-            "body_part_catalog": [
-                {"id": item.pk, "name": item.name, "parent_id": item.parent_id, "parent": item.parent.name if item.parent_id else ""}
-                for item in ExerciseBodyPart.objects.select_related("parent").filter(
-                    parent__isnull=False
-                ).exclude(name_en="Unclassified").exclude(parent__name_en="Needs Review").only(
-                    "pk", "name", "parent_id", "parent__name"
-                )
+            "corrective_catalog": [
+                {"id": corrective.pk, "name": corrective.name}
+                for corrective in CorrectiveExercise.objects.only("pk", "name")
             ],
             "set_catalog": [
                 {"value": item.set_count, "label": str(item)}
@@ -2161,27 +2247,11 @@ class AdminProgramFormView(AdminProgramMixin, View):
                 {"value": item.reps, "label": str(item)}
                 for item in ExerciseRepetitionType.objects.all()
             ],
-            "rest_catalog": [
-                {"value": item.rest_time, "label": str(item)}
-                for item in ExerciseRestType.objects.all()
-            ],
-            "set_goal_catalog": [
-                {"value": item.set_count, "goal": item.goal}
-                for item in ExerciseSetType.objects.all()
-            ],
-            "repetition_goal_catalog": [
-                {"value": item.reps, "goal": item.goal}
-                for item in ExerciseRepetitionType.objects.all()
-            ],
-            "rest_goal_catalog": [
-                {"value": item.rest_time, "goal": item.goal}
-                for item in ExerciseRestType.objects.all()
-            ],
-            "corrective_catalog": [
-                {"id": corrective.pk, "name": corrective.name}
-                for corrective in CorrectiveExercise.objects.only("pk", "name")
-            ],
             "program_payload": raw_payload,
+            "supplement_catalog": SupplementRecommendationService.manual_catalog_for_athlete(self.target_user),
+            "movement_options_url": reverse(
+                "register:admin_program_movement_options", args=[self.target_user.pk]
+            ),
             "active_section": self.active_section,
             "is_coach_only": getattr(self.request, "portal_access_mode", None) == "coach",
             "page_title": _("ویرایش برنامه بدنسازی") if program else _("افزودن برنامه بدنسازی"),

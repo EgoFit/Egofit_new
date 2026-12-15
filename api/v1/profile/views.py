@@ -107,6 +107,21 @@ def psych_tests(request):
 
 
 @api_endpoint
+@api_methods("GET")
+@api_auth_required
+def mood_supplements(request):
+    """Return mood-based supplement suggestions for the authenticated athlete."""
+    from account.services.mood_supplement_service import MoodSupplementService
+    from django.utils.translation import gettext as _
+
+    service = MoodSupplementService()
+    return ok({
+        "suggestions": service.get_suggestions(request.user),
+        "disclaimer": str(_("این پیشنهادها تشخیص یا تجویز پزشکی نیستند؛ پیش از مصرف با پزشک یا متخصص تغذیه مشورت کنید.")),
+    })
+
+
+@api_endpoint
 @api_methods("POST")
 @api_auth_required
 @rate_limit(name="psych-test-submit", limit=10, window=900)

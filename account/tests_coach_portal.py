@@ -7,10 +7,36 @@ because the portal reuses the admin templates.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
-from account.models import CoachRequest, User
+from account.models import CoachRequest, CoachSubscription, CoachSubscriptionPlan, User
+
+
+def _grant_portal_features(user):
+    plan = CoachSubscriptionPlan.objects.create(
+        name=f"Portal test plan {user.pk}",
+        description="Test-only coach plan",
+        price_toman=10_000,
+        duration_months=12,
+        includes_blog=True,
+        includes_movement_suggestions=True,
+        includes_auto_workout=True,
+        includes_auto_nutrition=True,
+    )
+    now = timezone.now()
+    CoachSubscription.objects.create(
+        user=user,
+        plan=plan,
+        source=CoachSubscription.Source.LEGACY_GRACE,
+        duration_months=12,
+        features_snapshot=plan.feature_snapshot(),
+        starts_at=now,
+        expires_at=now + timedelta(days=370),
+    )
 
 
 class CoachPortalAccessTests(TestCase):
@@ -54,6 +80,8 @@ class CoachPortalAccessTests(TestCase):
             is_coach=True,
             is_superuser=True,
         )
+        for coach in (cls.coach, cls.other_coach, cls.dual_role_coach):
+            _grant_portal_features(coach)
         cls.dual_role_athlete = User.objects.create_user(
             fullname="Dual Role Athlete",
             phone="09121000007",

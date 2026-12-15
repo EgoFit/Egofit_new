@@ -16,6 +16,6 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='workoutperformancerecord',
-            constraint=models.CheckConstraint(check=models.Q(('value__gte', 0)), name='workout_performance_value_positive'),
+            constraint=models.CheckConstraint(condition=models.Q(('value__gte', 0)), name='workout_performance_value_positive'),
         ),
     ]

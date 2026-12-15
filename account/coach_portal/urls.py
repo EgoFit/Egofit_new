@@ -5,6 +5,7 @@ from . import views
 
 urlpatterns = [
     path("coach/", views.CoachDashboardView.as_view(), name="coach_dashboard"),
+    path("coach/subscription/", views.CoachSubscriptionRenewalView.as_view(), name="coach_subscription_renewal"),
     path("coach/athletes/", views.CoachAthleteSearchView.as_view(), name="coach_athlete_search"),
     path("coach/nutrition-planner/", views.CoachNutritionPlannerSearchView.as_view(), name="coach_nutrition_planner"),
     path("coach/nutrition-planner/search/", views.CoachNutritionPlannerUserSearchView.as_view(), name="coach_nutrition_planner_search"),

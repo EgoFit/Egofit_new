@@ -10,12 +10,14 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_date
 from django.utils.translation import gettext_lazy as _
 
 from account.models import (
     WorkoutBestRecord,
     ExerciseTrainingMethod,
     WorkoutPerformanceRecord,
+    WorkoutDayReadinessDecision,
     WorkoutProgram,
     WorkoutProgramDay,
     WorkoutProgramExercise,
@@ -24,7 +26,7 @@ from account.models import (
 )
 from account.services.exercise_pressure_service import ExercisePressureService
 from account.services.gym_program_service import GymProgramService
-from account.services.training_periodization_service import TrainingPeriodizationService
+from account.services.workout_readiness_service import WorkoutReadinessService
 from account.utils import normalize_digits
 
 
@@ -102,14 +104,26 @@ class TrainingDataService:
         return parsed
 
     @staticmethod
-    def _movement_slots(item, *, program=None):
+    def _movement_slots(item, *, program=None, readiness_decision=None, at=None):
         from account.services.gym_program_service import GymProgramService
+        saved_prescriptions = {entry.slot: entry for entry in item.movement_prescriptions.all()}
 
-        def slot(exercise, cardio, reps, sets, rest, *, primary=False):
-            active_sets = TrainingPeriodizationService.active_sets(program, sets, item=item) if program else str(sets or "")
+        def slot(slot_name, exercise, cardio, reps, sets, rest, *, primary=False):
+            active_sets = (
+                WorkoutReadinessService.effective_sets(
+                    program,
+                    item,
+                    slot_name,
+                    decision=readiness_decision,
+                    at=at,
+                )
+                if program
+                else str(sets or "")
+            )
             sets_min, sets_max = GymProgramService._range_from_text(active_sets)
             reps_min, reps_max = GymProgramService._range_from_text(reps)
             time_based = exercise is not None and ExercisePressureService.includes_time(exercise)
+            prescription = saved_prescriptions.get(slot_name)
             if time_based:
                 reps_min = reps_max = None
             rest_min, rest_max = GymProgramService._range_from_text(rest)
@@ -123,10 +137,12 @@ class TrainingDataService:
                 "planned_sets_max": sets_max,
                 "planned_reps_min": None if time_based else (item.reps_min if primary and item.reps_min is not None else reps_min),
                 "planned_reps_max": None if time_based else (item.reps_max if primary and item.reps_max is not None else reps_max),
-                "planned_load_kg": item.target_load_kg if primary else None,
-                "planned_load_percent_1rm": item.target_load_percent_1rm if primary else None,
-                "planned_rpe": item.target_rpe if primary else None,
-                "planned_rir": item.target_rir if primary else None,
+                "training_method": prescription.training_method if prescription else item.training_method if primary else ExerciseTrainingMethod.NORMAL,
+                "method_instruction": prescription.instruction_snapshot if prescription else "",
+                "planned_load_kg": prescription.target_load_kg if prescription else item.target_load_kg if primary else None,
+                "planned_load_percent_1rm": prescription.target_load_percent_1rm if prescription else item.target_load_percent_1rm if primary else None,
+                "planned_rpe": prescription.target_rpe if prescription else item.target_rpe if primary else None,
+                "planned_rir": prescription.target_rir if prescription else item.target_rir if primary else None,
                 "planned_rest_seconds_min": item.rest_seconds_min if primary and item.rest_seconds_min is not None else rest_min,
                 "planned_rest_seconds_max": item.rest_seconds_max if primary and item.rest_seconds_max is not None else rest_max,
                 "planned_duration_seconds": item.cardio_duration_seconds if primary else None,
@@ -138,14 +154,23 @@ class TrainingDataService:
             }
 
         return {
-            "main": slot(item.exercise, item.cardio_exercise, item.reps, item.sets, item.rest, primary=True),
-            "superset": slot(item.superset_exercise, None, item.superset_reps or item.reps, item.superset_sets or item.sets, item.superset_rest or item.rest),
-            "third": slot(item.third_exercise, None, item.third_reps or item.reps, item.third_sets or item.sets, item.third_rest or item.rest),
+            "main": slot("main", item.exercise, item.cardio_exercise, item.reps, item.sets, item.rest, primary=True),
+            "superset": slot("superset", item.superset_exercise, None, item.superset_reps or item.reps, item.superset_sets or item.sets, item.superset_rest or item.rest),
+            "third": slot("third", item.third_exercise, None, item.third_reps or item.reps, item.third_sets or item.sets, item.third_rest or item.rest),
         }
 
     @classmethod
     @transaction.atomic
-    def create_session(cls, *, user, program, day, payload: dict, idempotency_key: str | None = None):
+    def create_session(
+        cls,
+        *,
+        user,
+        program,
+        day,
+        payload: dict,
+        idempotency_key: str | None = None,
+        readiness_adjustment_date=None,
+    ):
         if not isinstance(payload, dict):
             raise ValidationError({"body": _("بدنه درخواست باید یک شیء باشد.")})
         unknown = set(payload) - cls.SESSION_FIELDS
@@ -155,6 +180,16 @@ class TrainingDataService:
             raise ValidationError({"program": _("برنامه برای این کاربر در دسترس نیست.")})
         if day.program_id != program.pk:
             raise ValidationError({"program_day": _("روز انتخاب‌شده متعلق به این برنامه نیست.")})
+
+        if isinstance(readiness_adjustment_date, str):
+            readiness_adjustment_date = parse_date(readiness_adjustment_date)
+        readiness_decision = None
+        if readiness_adjustment_date is not None:
+            readiness_decision = WorkoutDayReadinessDecision.objects.filter(
+                day=day,
+                decision_date=readiness_adjustment_date,
+                decision=WorkoutDayReadinessDecision.Decision.ACCEPTED,
+            ).first()
 
         if idempotency_key is not None:
             idempotency_key = str(idempotency_key).strip()
@@ -184,7 +219,7 @@ class TrainingDataService:
                 "superset_exercise__pressure_type",
                 "third_exercise",
                 "third_exercise__pressure_type",
-            )
+            ).prefetch_related("movement_prescriptions")
         }
         gym_service = GymProgramService()
         normalized_sets = []
@@ -200,7 +235,12 @@ class TrainingDataService:
             if item is None:
                 raise ValidationError({"sets": _("حرکت انتخاب‌شده متعلق به روز این برنامه نیست.")})
             slot = str(row.get("slot") or "main")
-            slots = cls._movement_slots(item, program=program)
+            slots = cls._movement_slots(
+                item,
+                program=program,
+                readiness_decision=readiness_decision,
+                at=readiness_adjustment_date or timezone.localdate(),
+            )
             if slot not in slots:
                 raise ValidationError({"sets": _("جایگاه حرکت معتبر نیست.")})
             movement = slots[slot]
@@ -214,7 +254,7 @@ class TrainingDataService:
                 raise ValidationError({"sets": _("حرکت انتخاب‌شده در این جایگاه تعریف نشده است.")})
             set_number = cls._integer(row.get("set_number"), f"sets.{index}.set_number", minimum=1, maximum=99)
             planned_sets_min, planned_sets_max = GymProgramService._range_from_text(planned_sets)
-            if item.training_method in {
+            if movement["training_method"] in {
                 ExerciseTrainingMethod.HIGH_TO_LOW,
                 ExerciseTrainingMethod.LOW_TO_HIGH,
                 ExerciseTrainingMethod.PYRAMID,

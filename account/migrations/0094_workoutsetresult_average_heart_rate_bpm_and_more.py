@@ -22,14 +22,14 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('average_heart_rate_bpm__isnull', True), models.Q(('average_heart_rate_bpm__gte', 30), ('average_heart_rate_bpm__lte', 240)), _connector='OR'), name='workout_set_average_hr_valid'),
+            constraint=models.CheckConstraint(condition=models.Q(('average_heart_rate_bpm__isnull', True), models.Q(('average_heart_rate_bpm__gte', 30), ('average_heart_rate_bpm__lte', 240)), _connector='OR'), name='workout_set_average_hr_valid'),
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('peak_heart_rate_bpm__isnull', True), models.Q(('peak_heart_rate_bpm__gte', 30), ('peak_heart_rate_bpm__lte', 240)), _connector='OR'), name='workout_set_peak_hr_valid'),
+            constraint=models.CheckConstraint(condition=models.Q(('peak_heart_rate_bpm__isnull', True), models.Q(('peak_heart_rate_bpm__gte', 30), ('peak_heart_rate_bpm__lte', 240)), _connector='OR'), name='workout_set_peak_hr_valid'),
         ),
         migrations.AddConstraint(
             model_name='workoutsetresult',
-            constraint=models.CheckConstraint(check=models.Q(('average_heart_rate_bpm__isnull', True), ('peak_heart_rate_bpm__isnull', True), ('peak_heart_rate_bpm__gte', models.F('average_heart_rate_bpm')), _connector='OR'), name='workout_set_peak_hr_after_average'),
+            constraint=models.CheckConstraint(condition=models.Q(('average_heart_rate_bpm__isnull', True), ('peak_heart_rate_bpm__isnull', True), ('peak_heart_rate_bpm__gte', models.F('average_heart_rate_bpm')), _connector='OR'), name='workout_set_peak_hr_after_average'),
         ),
     ]

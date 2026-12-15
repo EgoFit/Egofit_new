@@ -14,6 +14,7 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.views import View
 from django.views.generic import TemplateView
 from django.views.decorators.http import require_GET
@@ -23,6 +24,7 @@ from account.models import (
     Exercise,
     ExerciseTrainingMethod,
     TrainingAdjustmentRecommendation,
+    WorkoutDayReadinessDecision,
     WorkoutPerformanceRecord,
     WorkoutBestRecord,
     WorkoutProgram,
@@ -41,6 +43,8 @@ from account.services.gym_program_service import GymProgramService
 from account.services.training_data_service import TrainingDataService
 from account.services.training_periodization_service import TrainingPeriodizationService
 from account.services.training_recommendation_review_service import TrainingRecommendationReviewService
+from account.services.workout_readiness_service import WorkoutReadinessService
+from account.domain.exercise_goals import canonical_goal_key
 from account.utils import normalize_digits
 from account.view_mixins import AccountPageMixin
 
@@ -83,6 +87,20 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
     account_title = _("برنامه بدنسازی")
     account_description = _("برنامه تمرینی تجویز‌شده، حرکت‌ها و نکات مربی را آنلاین دنبال کنید.")
 
+    GOAL_LABELS = {
+        "general": _("آمادگی عمومی"),
+        "strength": _("قدرت"),
+        "hypertrophy": _("حجم عضلانی"),
+        "fat_burning": _("چربی‌سوزی"),
+        "endurance": _("استقامت"),
+        "power": _("توان"),
+        "cardio": _("هوازی"),
+    }
+
+    @classmethod
+    def _goal_label(cls, value):
+        return cls.GOAL_LABELS.get(canonical_goal_key(value))
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         programs = list(gym_program_service.get_program_queryset().filter(
@@ -101,6 +119,18 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
         }
         latest_sessions_by_day = {}
         day_ids = [day.pk for program in programs for day in program.days.all()]
+        today = timezone.localdate()
+        decisions_by_day = {
+            decision.day_id: decision
+            for decision in WorkoutDayReadinessDecision.objects.filter(
+                day_id__in=day_ids,
+                decision_date=today,
+            )
+        }
+        mood_eligible = WorkoutReadinessService.is_mood_eligible(
+            self.request.user,
+            on_date=today,
+        )
         for session in WorkoutSession.objects.filter(
             user=self.request.user,
             program_day_id__in=day_ids,
@@ -129,21 +159,45 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                 item for item in corrective_items if item.phase == "cooldown"
             ]
             program.user_feedback = latest_feedback_by_program.get(program.pk)
+            metadata = program.generation_metadata if isinstance(program.generation_metadata, dict) else {}
+            program.workout_goal_label = self._goal_label(metadata.get("program_goal"))
             for day_index, day in enumerate(program.days.all()):
                 day.user_feedback = feedback_by_day.get(day.pk)
                 day.latest_session = latest_sessions_by_day.get(day.pk)
+                day.readiness_decision = decisions_by_day.get(day.pk)
+                day.readiness_prompt_available = mood_eligible and day.readiness_decision is None
                 day.completion_weeks = program.duration_weeks
                 day.completed_count = min(
                     getattr(getattr(day, "progress", None), "completed_count", 0),
                     program.duration_weeks,
                 )
                 day.completion_checks = range(1, program.duration_weeks + 1)
+                goal_labels = []
+                program_goal_label = program.workout_goal_label
+                if program_goal_label:
+                    goal_labels.append(str(program_goal_label))
+                else:
+                    for item in day.items.all():
+                        item_goal_label = self._goal_label(item.goal)
+                        if item_goal_label:
+                            label = str(item_goal_label)
+                            if label not in goal_labels:
+                                goal_labels.append(label)
+                goal_text = "، ".join(goal_labels) if goal_labels else str(_("هدف ثبت نشده"))
+                summary_parts = [str(_("هدف: %(goal)s") % {"goal": goal_text})]
+                if day.estimated_duration_minutes:
+                    summary_parts.append(
+                        str(_("مدت: %(minutes)s دقیقه") % {"minutes": day.estimated_duration_minutes})
+                    )
+                day.workout_summary = " · ".join(summary_parts)
                 if day.user_feedback is None and day_index == 0:
                     day.user_feedback = legacy_feedback_by_program.get(program.pk)
-            self._attach_performance_context(program)
-            self._attach_best_record_context(program)
+            self._attach_performance_context(program, decisions_by_day=decisions_by_day, at=today)
+            self._attach_best_record_context(program, decisions_by_day=decisions_by_day, at=today)
         context["programs"] = programs
         context["workout_offline_user_id"] = self.request.user.pk
+        context["workout_readiness_date"] = today.isoformat()
+        context["workout_readiness_timezone"] = timezone.get_current_timezone_name()
         try:
             requested_program_id = int(self.request.GET.get("open_program", ""))
         except (TypeError, ValueError):
@@ -158,11 +212,15 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
         )
         return context
     @staticmethod
-    def _attach_performance_context(program):
+    def _attach_performance_context(program, *, decisions_by_day=None, at=None):
         days = list(program.days.all())
+        decisions_by_day = decisions_by_day or {}
         groups_by_day = {
             day.pk: ProfileWorkoutProgramsView._build_performance_groups(
-                list(day.items.all()), program=program
+                list(day.items.all()),
+                program=program,
+                decisions_by_day={day.pk: decisions_by_day.get(day.pk)},
+                at=at,
             )
             for day in days
         }
@@ -316,8 +374,9 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                     )
 
     @staticmethod
-    def _attach_best_record_context(program):
+    def _attach_best_record_context(program, *, decisions_by_day=None, at=None):
         days = list(program.days.all())
+        decisions_by_day = decisions_by_day or {}
         exercise_ids = {
             exercise.pk
             for day in days
@@ -367,18 +426,28 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
         for day in days:
             rows = []
             for item in day.items.all():
+                saved_prescriptions = {entry.slot: entry for entry in item.movement_prescriptions.all()}
                 movement_slots = (
                     (
                         "main", item.movement,
-                        TrainingPeriodizationService.active_sets(program, item.sets),
+                        WorkoutReadinessService.effective_sets(
+                            program,
+                            item,
+                            "main",
+                            decision=decisions_by_day.get(day.pk),
+                            at=at,
+                        ),
                         item.reps, item.rest, "",
                     ),
                     (
                         "superset",
                         item.superset_exercise,
-                        TrainingPeriodizationService.active_sets(
+                        WorkoutReadinessService.effective_sets(
                             program,
-                            item.superset_sets if item.superset_sets is not None else item.sets,
+                            item,
+                            "superset",
+                            decision=decisions_by_day.get(day.pk),
+                            at=at,
                         ),
                         item.superset_reps if item.superset_reps is not None else item.reps,
                         item.superset_rest if item.superset_rest is not None else item.rest,
@@ -387,9 +456,12 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                     (
                         "third",
                         item.third_exercise,
-                        TrainingPeriodizationService.active_sets(
+                        WorkoutReadinessService.effective_sets(
                             program,
-                            item.third_sets if item.third_sets is not None else item.sets,
+                            item,
+                            "third",
+                            decision=decisions_by_day.get(day.pk),
+                            at=at,
                         ),
                         item.third_reps if item.third_reps is not None else item.reps,
                         item.third_rest if item.third_rest is not None else item.rest,
@@ -399,6 +471,29 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                 for slot, exercise, sets, reps, rest, label in movement_slots:
                     if exercise is None:
                         continue
+                    slot_prescription = saved_prescriptions.get(slot)
+                    training_method = (
+                        slot_prescription.training_method
+                        if slot_prescription
+                        else item.training_method if slot == "main" else ExerciseTrainingMethod.NORMAL
+                    )
+                    method_instruction = (
+                        slot_prescription.instruction_snapshot
+                        if slot_prescription
+                        else ""
+                    )
+                    target_load_kg = slot_prescription.target_load_kg if slot_prescription else (
+                        item.target_load_kg if slot == "main" else None
+                    )
+                    target_load_percent_1rm = slot_prescription.target_load_percent_1rm if slot_prescription else (
+                        item.target_load_percent_1rm if slot == "main" else None
+                    )
+                    target_rpe = slot_prescription.target_rpe if slot_prescription else (
+                        item.target_rpe if slot == "main" else None
+                    )
+                    target_rir = slot_prescription.target_rir if slot_prescription else (
+                        item.target_rir if slot == "main" else None
+                    )
                     record_context = ProfileWorkoutProgramsView._movement_record_context(
                         program.user,
                         exercise,
@@ -406,7 +501,7 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                         approved_loads=approved_loads,
                         last_records=last_records,
                     )
-                    tracks_each_set = item.training_method in {
+                    tracks_each_set = training_method in {
                         ExerciseTrainingMethod.HIGH_TO_LOW,
                         ExerciseTrainingMethod.LOW_TO_HIGH,
                         ExerciseTrainingMethod.PYRAMID,
@@ -416,7 +511,7 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                     set_reps = ProfileWorkoutProgramsView._set_repetition_targets(
                         reps,
                         set_count,
-                        item.training_method,
+                        training_method,
                     )
                     entry_count = set_count if tracks_each_set else 1
                     set_entries = []
@@ -454,7 +549,20 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
                             "sets": sets,
                             "reps": reps,
                             "rest": rest,
-                            "training_method": item.training_method,
+                            "training_method": training_method,
+                            "training_method_label": (
+                                slot_prescription.get_training_method_display()
+                                if slot_prescription
+                                else dict(ExerciseTrainingMethod.choices).get(training_method, str(training_method))
+                            ),
+                            "method_instruction": method_instruction,
+                            "group_method": item.group_method if slot == "main" else "",
+                            "group_method_label": item.get_group_method_display() if slot == "main" else "",
+                            "group_method_instruction": item.group_method_instruction if slot == "main" else "",
+                            "target_load_kg": target_load_kg,
+                            "target_load_percent_1rm": target_load_percent_1rm,
+                            "target_rpe": target_rpe,
+                            "target_rir": target_rir,
                             "label": label,
                             "record": records.get(exercise.pk) if not (slot == "main" and item.cardio_exercise_id) else None,
                             "input_name": f"best_record_{exercise.pk}" if not (slot == "main" and item.cardio_exercise_id) else "",
@@ -568,29 +676,36 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
         return "-".join(parts)
 
     @staticmethod
-    def _build_performance_groups(items, *, program=None):
+    def _build_performance_groups(items, *, program=None, decisions_by_day=None, at=None):
         groups = {}
+        decisions_by_day = decisions_by_day or {}
         for item in items:
             movement_slots = (
                 ("main", item.exercise, item.sets, item.reps, item.rest),
                 (
                     "superset",
                     item.superset_exercise,
-                    item.superset_sets if item.superset_sets is not None else item.sets,
+                    item.superset_sets or item.sets,
                     item.superset_reps if item.superset_reps is not None else item.reps,
                     item.superset_rest if item.superset_rest is not None else item.rest,
                 ),
                 (
                     "third",
                     item.third_exercise,
-                    item.third_sets if item.third_sets is not None else item.sets,
+                    item.third_sets or item.sets,
                     item.third_reps if item.third_reps is not None else item.reps,
                     item.third_rest if item.third_rest is not None else item.rest,
                 ),
             )
             for slot, exercise, sets, reps, rest in movement_slots:
                 if program:
-                    sets = TrainingPeriodizationService.active_sets(program, sets)
+                    sets = WorkoutReadinessService.effective_sets(
+                        program,
+                        item,
+                        slot,
+                        decision=decisions_by_day.get(item.day_id),
+                        at=at,
+                    )
                 if exercise is None:
                     continue
                 repetitions = str(reps or "").strip()
@@ -624,6 +739,51 @@ class ProfileWorkoutProgramsView(AccountPageMixin, UserPortalRequiredMixin, Temp
         return list(groups.values())
 
 
+class ProfileWorkoutProgramReadinessDecisionView(UserPortalRequiredMixin, View):
+    """Record the athlete's same-day decision about a workout set reduction."""
+
+    def post(self, request, pk, day_id):
+        program = get_object_or_404(
+            gym_program_service.get_program_queryset(),
+            pk=pk,
+            user=request.user,
+            is_published=True,
+        )
+        if not _has_workout_program_access(request.user, program):
+            return JsonResponse({"ok": False, "message": str(_("دسترسی به این برنامه فعال نیست."))}, status=403)
+        day = get_object_or_404(WorkoutProgramDay, pk=day_id, program=program)
+        expected_date = parse_date((request.POST.get("readiness_adjustment_date") or "").strip())
+        today = timezone.localdate()
+        if expected_date != today:
+            return JsonResponse(
+                {"ok": False, "message": str(_("این پیشنهاد فقط برای امروز معتبر است؛ صفحه را تازه کنید."))},
+                status=400,
+            )
+        try:
+            saved = WorkoutReadinessService.record_decision(
+                user=request.user,
+                day=day,
+                decision=(request.POST.get("decision") or "").strip(),
+                on_date=today,
+            )
+        except ValidationError as exc:
+            return JsonResponse(
+                {
+                    "ok": False,
+                    "message": str(exc.messages[0]) if exc.messages else str(_("انتخاب ثبت نشد.")),
+                },
+                status=400,
+            )
+        return JsonResponse(
+            {
+                "ok": True,
+                "decision": saved.decision,
+                "decision_date": saved.decision_date.isoformat(),
+                "message": str(_("انتخاب شما برای همین جلسه و امروز ثبت شد.")),
+            }
+        )
+
+
 class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
     """Save workout set values and optional difficulty feedback for the owner."""
 
@@ -648,12 +808,28 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
             item_queryset = selected_day.items
         else:
             item_queryset = WorkoutProgramExercise.objects.filter(day__program=program)
+        readiness_decision_date = parse_date(
+            (request.POST.get("readiness_adjustment_date") or "").strip()
+        )
+        effective_date = readiness_decision_date or timezone.localdate()
+        readiness_decision = None
+        if selected_day is not None and readiness_decision_date is not None:
+            readiness_decision = WorkoutDayReadinessDecision.objects.filter(
+                day=selected_day,
+                decision_date=readiness_decision_date,
+                decision=WorkoutDayReadinessDecision.Decision.ACCEPTED,
+            ).first()
+        decisions_by_day = (
+            {selected_day.pk: readiness_decision}
+            if selected_day is not None
+            else {}
+        )
         items = list(
             item_queryset.select_related(
                 "exercise",
                 "superset_exercise",
                 "third_exercise",
-            )
+            ).prefetch_related("movement_prescriptions")
         )
         best_record_fields = {
             key: request.POST.getlist(key)
@@ -683,12 +859,7 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
             ("third", "third_exercise", None, "third_reps", "third_sets"),
         )
         for item in items:
-            tracks_each_set = item.training_method in {
-                ExerciseTrainingMethod.HIGH_TO_LOW,
-                ExerciseTrainingMethod.LOW_TO_HIGH,
-                ExerciseTrainingMethod.PYRAMID,
-                ExerciseTrainingMethod.REVERSE_PYRAMID,
-            }
+            saved_prescriptions = {entry.slot: entry for entry in item.movement_prescriptions.all()}
             for slot, exercise_field, cardio_field, reps_field, sets_field in movement_slots:
                 movement = getattr(item, exercise_field) if exercise_field else None
                 cardio = getattr(item, cardio_field) if cardio_field else None
@@ -696,9 +867,27 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
                     movement = None
                 if movement is None and cardio is None:
                     continue
+                slot_prescription = saved_prescriptions.get(slot)
+                training_method = (
+                    slot_prescription.training_method
+                    if slot_prescription
+                    else item.training_method if slot == "main" else ExerciseTrainingMethod.NORMAL
+                )
+                tracks_each_set = training_method in {
+                    ExerciseTrainingMethod.HIGH_TO_LOW,
+                    ExerciseTrainingMethod.LOW_TO_HIGH,
+                    ExerciseTrainingMethod.PYRAMID,
+                    ExerciseTrainingMethod.REVERSE_PYRAMID,
+                }
                 planned_reps = getattr(item, reps_field, None) or item.reps
                 planned_sets = getattr(item, sets_field, None) or item.sets
-                planned_sets = TrainingPeriodizationService.active_sets(program, planned_sets)
+                planned_sets = WorkoutReadinessService.effective_sets(
+                    program,
+                    item,
+                    slot,
+                    decision=readiness_decision,
+                    at=effective_date,
+                )
                 prefix = f"session_{item.pk}_{slot}"
                 result_count = gym_program_service.parse_set_count(planned_sets) if tracks_each_set else 1
                 for set_number in range(1, result_count + 1):
@@ -726,7 +915,12 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
                         "completed": completed,
                     })
 
-        for group in ProfileWorkoutProgramsView._build_performance_groups(items, program=program):
+        for group in ProfileWorkoutProgramsView._build_performance_groups(
+            items,
+            program=program,
+            decisions_by_day=decisions_by_day,
+            at=effective_date,
+        ):
             posted_sources = [
                 (
                     source,
@@ -927,6 +1121,7 @@ class ProfileWorkoutProgramPerformanceView(UserPortalRequiredMixin, View):
                             "notes": request.POST.get("session_notes", ""),
                         },
                         idempotency_key=request.POST.get("workout_session_idempotency_key") or None,
+                        readiness_adjustment_date=readiness_decision_date,
                     )
                     session_was_replay = bool(getattr(saved_session, "_idempotent_replay", False))
                 except ValidationError as exc:

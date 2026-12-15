@@ -31,6 +31,7 @@ from account.models import (
     WorkoutProgramCorrective,
     WorkoutProgramDay,
     WorkoutProgramExercise,
+    WorkoutProgramMovementPrescription,
     WorkoutProgramSupplement,
 )
 from account.services.supplement_service import SupplementRecommendationService
@@ -82,6 +83,12 @@ class GymProgramService:
                 cloned_item.id = None
                 cloned_item.day = cloned_day
                 cloned_item.save()
+                for source_prescription in source_item.movement_prescriptions.all():
+                    cloned_prescription = copy(source_prescription)
+                    cloned_prescription.pk = None
+                    cloned_prescription.id = None
+                    cloned_prescription.program_exercise = cloned_item
+                    cloned_prescription.save()
 
         for source_item in source.corrective_items.all():
             cloned_item = copy(source_item)
@@ -124,7 +131,7 @@ class GymProgramService:
                                 "cardio_exercise",
                                 "superset_exercise__pressure_type",
                                 "third_exercise__pressure_type",
-                            ),
+                            ).prefetch_related("movement_prescriptions"),
                         )
                     ),
                 ),
@@ -175,6 +182,8 @@ class GymProgramService:
                             ),
                             "goal": item.goal,
                             "training_method": item.training_method or ExerciseTrainingMethod.NORMAL,
+                            "group_method": item.group_method or "",
+                            "group_method_instruction": item.group_method_instruction or "",
                             "sets": item.sets,
                             "reps": item.reps,
                             "rest": item.rest,
@@ -208,6 +217,7 @@ class GymProgramService:
                                 "heart_rate_min": item.target_heart_rate_min,
                                 "heart_rate_max": item.target_heart_rate_max,
                             },
+                            "movement_prescriptions": self._serialize_movement_prescriptions(item),
                         }
                         for item in day.items.all()
                     ],
@@ -234,6 +244,49 @@ class GymProgramService:
             "generation_seed": program.generation_seed,
             "generation_metadata": program.generation_metadata,
         }
+
+    @staticmethod
+    def _serialize_movement_prescriptions(item: WorkoutProgramExercise) -> dict[str, dict[str, Any]]:
+        saved = {entry.slot: entry for entry in item.movement_prescriptions.all()}
+        result = {}
+        for slot in WorkoutProgramMovementPrescription.Slot.values:
+            entry = saved.get(slot)
+            if entry is None and slot == WorkoutProgramMovementPrescription.Slot.MAIN:
+                method = item.training_method or ExerciseTrainingMethod.NORMAL
+                target_values = {
+                    "target_load_kg": item.target_load_kg,
+                    "target_load_percent_1rm": item.target_load_percent_1rm,
+                    "target_rpe": item.target_rpe,
+                    "target_rir": item.target_rir,
+                }
+                instruction = AutomaticProgramService.METHOD_NOTES.get(method, "")
+            elif entry is not None:
+                method = entry.training_method
+                instruction = entry.instruction_snapshot
+                target_values = {
+                    "target_load_kg": entry.target_load_kg,
+                    "target_load_percent_1rm": entry.target_load_percent_1rm,
+                    "target_rpe": entry.target_rpe,
+                    "target_rir": entry.target_rir,
+                }
+            else:
+                method = ExerciseTrainingMethod.NORMAL
+                instruction = ""
+                target_values = {
+                    "target_load_kg": None,
+                    "target_load_percent_1rm": None,
+                    "target_rpe": None,
+                    "target_rir": None,
+                }
+            result[slot] = {
+                "training_method": method,
+                "instruction": instruction,
+                "target_load_kg": str(target_values["target_load_kg"]) if target_values["target_load_kg"] is not None else None,
+                "target_load_percent_1rm": str(target_values["target_load_percent_1rm"]) if target_values["target_load_percent_1rm"] is not None else None,
+                "target_rpe": target_values["target_rpe"],
+                "target_rir": target_values["target_rir"],
+            }
+        return result
 
     @staticmethod
     def _apply_automatic_movement_rules(days_payload, exercises, *, athlete=None, generation_metadata=None):
@@ -583,26 +636,25 @@ class GymProgramService:
                     if third_id not in (None, "", 0, "0")
                     else None
                 )
-                if superset_id == exercise_id:
+                if superset_id and superset_id == exercise_id:
                     raise ValidationError(_("حرکت دوم سوپرست باید با حرکت اصلی متفاوت باشد."))
-                if third_id == exercise_id:
+                if third_id and third_id == exercise_id:
                     raise ValidationError(_("حرکت سوم باید با حرکت اصلی متفاوت باشد."))
                 if third_id and third_id == superset_id:
                     raise ValidationError(_("حرکت سوم باید با حرکت دوم متفاوت باشد."))
                 goal = self._normalize_goal(item_data.get("goal"))
-                training_method = str(item_data.get("training_method") or ExerciseTrainingMethod.NORMAL).strip()
-                if training_method not in ExerciseTrainingMethod.values:
+                legacy_method = str(item_data.get("training_method") or ExerciseTrainingMethod.NORMAL).strip()
+                if legacy_method not in ExerciseTrainingMethod.values:
                     raise ValidationError(_("روش تمرین انتخاب‌شده معتبر نیست."))
-                timed_main_movement = (
-                    exercise_id is not None
-                    and ExercisePressureService.includes_time(exercises.get(exercise_id))
-                )
-                method_note = AutomaticProgramService.METHOD_NOTES.get(training_method, "")
-                note_value = self._text(item_data.get("note"), _("نکته"), max_length=5000)
-                if method_note and method_note not in note_value:
-                    note_value = " — ".join(value for value in (note_value, method_note) if value)
-                if training_method in {ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET}:
-                    required_companions = 2 if training_method == ExerciseTrainingMethod.TRISET else 1
+                group_method = str(item_data.get("group_method") or "").strip()
+                if legacy_method in {ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET}:
+                    group_method = group_method or legacy_method
+                if group_method not in {"", ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET}:
+                    raise ValidationError(_("روش گروهی انتخاب‌شده معتبر نیست."))
+                if legacy_method in {ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET}:
+                    legacy_method = ExerciseTrainingMethod.NORMAL
+                if group_method in {ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET}:
+                    required_companions = 2 if group_method == ExerciseTrainingMethod.TRISET else 1
                     if not superset_id or (required_companions == 2 and not third_id):
                         raise ValidationError(_("برای روش سوپرست/تری‌ست، حرکت دوم و در تری‌ست حرکت سوم را انتخاب کنید."))
                     main_exercise = exercises.get(exercise_id)
@@ -614,69 +666,137 @@ class GymProgramService:
                         for companion in companion_exercises[:required_companions]
                     ):
                         raise ValidationError(_("حرکت‌های سوپرست و تری‌ست باید از همان گروه بدنی حرکت اصلی باشند."))
-                if training_method in {
-                    ExerciseTrainingMethod.GVT,
-                    ExerciseTrainingMethod.FST_7,
-                    ExerciseTrainingMethod.EXPRESS_CIRCUITS,
-                    ExerciseTrainingMethod.REST_PAUSE,
-                }:
-                    method_error = validate_fixed_method_prescription(
-                        training_method,
-                        goal,
-                        item_data,
-                        allow_timed_reps=timed_main_movement,
-                    )
-                    if method_error:
+                incoming_slots = item_data.get("movement_prescriptions") or {}
+                if not isinstance(incoming_slots, dict):
+                    raise ValidationError(_("تنظیمات روش و شدت حرکت‌ها معتبر نیست."))
+                legacy_prescription = item_data.get("prescription") or {}
+                if not isinstance(legacy_prescription, dict):
+                    legacy_prescription = {}
+                slot_fields = {
+                    "main": ("", exercise_id or cardio_exercise_id, "sets", "reps", "rest"),
+                    "superset": ("superset_", superset_id, "superset_sets", "superset_reps", "superset_rest"),
+                    "third": ("third_", third_id, "third_sets", "third_reps", "third_rest"),
+                }
+                slot_prescriptions = {}
+                for slot, (prefix, movement_id, sets_key, reps_key, rest_key) in slot_fields.items():
+                    if movement_id is None:
+                        continue
+                    slot_input = incoming_slots.get(slot, {})
+                    if not isinstance(slot_input, dict):
+                        raise ValidationError(_("تنظیمات یکی از حرکت‌ها معتبر نیست."))
+                    fallback_method = legacy_method if slot == "main" else ExerciseTrainingMethod.NORMAL
+                    method = str(
+                        slot_input.get("training_method")
+                        or item_data.get(f"{prefix}training_method")
+                        or fallback_method
+                    ).strip()
+                    if method not in ExerciseTrainingMethod.values or method in {
+                        ExerciseTrainingMethod.SUPER_SET, ExerciseTrainingMethod.TRISET
+                    }:
+                        raise ValidationError(_("روش تمرین هر حرکت را جداگانه و معتبر انتخاب کنید."))
+                    if slot == "main":
+                        raw_sets = item_data.get("sets")
+                        raw_reps = item_data.get("reps")
+                        raw_rest = item_data.get("rest")
+                    else:
+                        raw_sets = item_data.get(sets_key) or item_data.get("sets")
+                        raw_reps = item_data.get(reps_key) or item_data.get("reps")
+                        raw_rest = item_data.get(rest_key) or item_data.get("rest")
+                    timed_movement = slot == "main" and exercise_type == "cardio"
+                    if not timed_movement:
+                        movement = exercises.get(movement_id)
+                        timed_movement = bool(movement and ExercisePressureService.includes_time(movement))
+                    slot_data = {
+                        "sets": raw_sets,
+                        "reps": raw_reps,
+                        "rest": raw_rest,
+                        "target_load_percent_1rm": (
+                            slot_input.get("target_load_percent_1rm")
+                            or (item_data.get("target_load_percent_1rm") if slot == "main" else None)
+                            or (legacy_prescription.get("load_percent_1rm") if slot == "main" else None)
+                        ),
+                    }
+                    fixed_method = method in {
+                        ExerciseTrainingMethod.GVT,
+                        ExerciseTrainingMethod.FST_7,
+                        ExerciseTrainingMethod.EXPRESS_CIRCUITS,
+                        ExerciseTrainingMethod.REST_PAUSE,
+                    }
+                    if fixed_method:
+                        method_error = validate_fixed_method_prescription(
+                            method, goal, slot_data, allow_timed_reps=timed_movement
+                        )
                         if method_error == "gvt_goal":
                             raise ValidationError(_("GVT فقط برای هدف حجم یا قدرت نسخهٔ ثابت دارد."))
-                        raise ValidationError(_("ست، تکرار، استراحت یا درصد بار با قواعد روش انتخاب‌شده سازگار نیست."))
-                fixed_method = training_method in {
-                    ExerciseTrainingMethod.GVT,
-                    ExerciseTrainingMethod.FST_7,
-                    ExerciseTrainingMethod.EXPRESS_CIRCUITS,
-                    ExerciseTrainingMethod.REST_PAUSE,
-                }
-                catalog_key = (goal, training_method)
-                if catalog_key not in method_catalog_cache:
-                    if fixed_method:
-                        method_catalog_cache[catalog_key] = False
-                    else:
-                        try:
-                            AutomaticProgramService._prescription_catalogs(goal, training_method)
-                            method_catalog_cache[catalog_key] = True
-                        except ValidationError:
+                        if method_error:
+                            raise ValidationError(_("ست، تکرار یا استراحت با قواعد روش انتخاب‌شده برای این حرکت سازگار نیست."))
+                    catalog_key = (goal, method)
+                    if catalog_key not in method_catalog_cache:
+                        if fixed_method:
                             method_catalog_cache[catalog_key] = False
-                method_catalog_complete = method_catalog_cache[catalog_key]
-                if training_method in {
-                    ExerciseTrainingMethod.PYRAMID,
-                    ExerciseTrainingMethod.REVERSE_PYRAMID,
-                    ExerciseTrainingMethod.TWENTY_ONE_REPS,
-                    ExerciseTrainingMethod.DROP_SET,
-                    ExerciseTrainingMethod.LOW_TO_HIGH,
-                    ExerciseTrainingMethod.HIGH_TO_LOW,
-                } and not method_catalog_complete and not timed_main_movement:
-                    method_label = dict(ExerciseTrainingMethod.choices).get(training_method, training_method)
-                    raise ValidationError(
-                        _("برای روش «%(method)s» نسخهٔ ست، تکرار و استراحت در کتابخانه کامل نیست؛ روش را اصلاح کنید یا داده‌های کتابخانه را تکمیل کنید.")
-                        % {"method": method_label}
-                    )
-                if method_catalog_complete:
-                    if (
-                        training_method in AutomaticProgramService.SET_MATCHED_REPETITION_METHODS
-                        and not timed_main_movement
-                    ):
-                        compatible_repetitions = AutomaticProgramService._repetitions_compatible_with_sets(
-                            [str(item_data.get("reps") or "")],
-                            str(item_data.get("sets") or ""),
-                            training_method,
+                        else:
+                            try:
+                                AutomaticProgramService._prescription_catalogs(goal, method)
+                                method_catalog_cache[catalog_key] = True
+                            except ValidationError:
+                                method_catalog_cache[catalog_key] = False
+                    catalog_complete = method_catalog_cache[catalog_key]
+                    if method in {
+                        ExerciseTrainingMethod.PYRAMID,
+                        ExerciseTrainingMethod.REVERSE_PYRAMID,
+                        ExerciseTrainingMethod.TWENTY_ONE_REPS,
+                        ExerciseTrainingMethod.DROP_SET,
+                        ExerciseTrainingMethod.LOW_TO_HIGH,
+                        ExerciseTrainingMethod.HIGH_TO_LOW,
+                    } and not catalog_complete and not timed_movement:
+                        method_label = dict(ExerciseTrainingMethod.choices).get(method, method)
+                        raise ValidationError(
+                            _("برای روش «%(method)s» نسخهٔ سازگار در کتابخانه کامل نیست؛ روش را اصلاح کنید یا داده‌های کتابخانه را تکمیل کنید.")
+                            % {"method": method_label}
                         )
-                        if not compatible_repetitions:
-                            raise ValidationError(_("تعداد تکرارهای روش انتخاب‌شده با تعداد ست‌ها سازگار نیست."))
-                if not fixed_method:
-                    self._validate_lookup_value(ExerciseSetType, "set_count", item_data.get("sets"), goal, training_method, method_catalog_complete)
-                    if not timed_main_movement:
-                        self._validate_lookup_value(ExerciseRepetitionType, "reps", item_data.get("reps"), goal, training_method, method_catalog_complete)
-                    self._validate_lookup_value(ExerciseRestType, "rest_time", item_data.get("rest"), goal, training_method, method_catalog_complete)
+                    if catalog_complete:
+                        if method in AutomaticProgramService.SET_MATCHED_REPETITION_METHODS and not timed_movement:
+                            compatible_repetitions = AutomaticProgramService._repetitions_compatible_with_sets(
+                                [str(raw_reps or "")], str(raw_sets or ""), method
+                            )
+                            if not compatible_repetitions:
+                                raise ValidationError(_("تعداد تکرارهای این حرکت با روش انتخاب‌شده سازگار نیست."))
+                    if not fixed_method:
+                        self._validate_lookup_value(ExerciseSetType, "set_count", raw_sets, goal, method, catalog_complete)
+                        if not timed_movement:
+                            self._validate_lookup_value(ExerciseRepetitionType, "reps", raw_reps, goal, method, catalog_complete)
+                        self._validate_lookup_value(ExerciseRestType, "rest_time", raw_rest, goal, method, catalog_complete)
+
+                    def target_value(key, legacy_key=None):
+                        value = slot_input.get(key)
+                        if value in (None, "") and slot == "main":
+                            value = item_data.get(legacy_key or key)
+                            if value in (None, ""):
+                                nested_key = {
+                                    "target_load_kg": "load_kg",
+                                    "target_load_percent_1rm": "load_percent_1rm",
+                                    "target_rpe": "rpe",
+                                    "target_rir": "rir",
+                                }.get(key)
+                                value = legacy_prescription.get(nested_key) if nested_key else None
+                        return value
+
+                    slot_prescriptions[slot] = {
+                        "training_method": method,
+                        "instruction_snapshot": AutomaticProgramService.METHOD_NOTES.get(method, ""),
+                        "target_load_kg": self._optional_decimal(target_value("target_load_kg"), "target_load_kg", Decimal("0.01"), Decimal("999999.99")),
+                        "target_load_percent_1rm": self._optional_decimal(target_value("target_load_percent_1rm"), "target_load_percent_1rm", Decimal("0.01"), Decimal("150")),
+                        "target_rpe": self._optional_bound(target_value("target_rpe"), "target_rpe", 0, 10),
+                        "target_rir": self._optional_bound(target_value("target_rir"), "target_rir", 0, 10),
+                    }
+                training_method = slot_prescriptions.get("main", {}).get("training_method", ExerciseTrainingMethod.NORMAL)
+                note_value = self._text(item_data.get("note"), _("نکته"), max_length=5000)
+                for method_instruction in set(AutomaticProgramService.METHOD_NOTES.values()):
+                    suffix = f" — {method_instruction}"
+                    if note_value == method_instruction:
+                        note_value = ""
+                    elif note_value.endswith(suffix):
+                        note_value = note_value[:-len(suffix)].rstrip()
                 warmup_payload = item_data.get("warmup_sets") or []
                 if not isinstance(warmup_payload, list) or len(warmup_payload) > 3:
                     raise ValidationError(_("حداکثر سه ست گرم‌کردن برای هر حرکت قابل ثبت است."))
@@ -719,6 +839,8 @@ class GymProgramService:
                     third_exercise=exercises.get(third_id) if third_id else None,
                     goal=goal,
                     training_method=training_method,
+                    group_method=group_method,
+                    group_method_instruction=AutomaticProgramService.METHOD_NOTES.get(group_method, ""),
                     sets=self._text(item_data.get("sets"), _("تعداد ست"), required=True, max_length=40),
                     reps=self._text(
                         item_data.get("reps"),
@@ -802,10 +924,10 @@ class GymProgramService:
                     if item_data.get("reps_min") not in (None, "") else self._range_from_text(item_data.get("reps"))[0],
                     reps_max=self._optional_bound(item_data.get("reps_max"), "reps_max", 1, 1000)
                     if item_data.get("reps_max") not in (None, "") else self._range_from_text(item_data.get("reps"))[1],
-                    target_load_kg=self._optional_decimal(item_data.get("target_load_kg"), "target_load_kg", Decimal("0.01"), Decimal("999999.99")),
-                    target_load_percent_1rm=self._optional_decimal(item_data.get("target_load_percent_1rm"), "target_load_percent_1rm", Decimal("0.01"), Decimal("150")),
-                    target_rpe=self._optional_bound(item_data.get("target_rpe"), "target_rpe", 0, 10),
-                    target_rir=self._optional_bound(item_data.get("target_rir"), "target_rir", 0, 10),
+                    target_load_kg=slot_prescriptions.get("main", {}).get("target_load_kg"),
+                    target_load_percent_1rm=slot_prescriptions.get("main", {}).get("target_load_percent_1rm"),
+                    target_rpe=slot_prescriptions.get("main", {}).get("target_rpe"),
+                    target_rir=slot_prescriptions.get("main", {}).get("target_rir"),
                     warmup_sets=warmup_sets,
                     previous_performance_snapshot=previous_performance,
                     weekly_set_targets=weekly_set_targets,
@@ -825,6 +947,12 @@ class GymProgramService:
                 )
                 program_item.full_clean()
                 program_item.save()
+                for slot, values in slot_prescriptions.items():
+                    WorkoutProgramMovementPrescription.objects.create(
+                        program_exercise=program_item,
+                        slot=slot,
+                        **values,
+                    )
 
         removed_day_ids = set(existing_days_by_id) - retained_day_ids
         if removed_day_ids:

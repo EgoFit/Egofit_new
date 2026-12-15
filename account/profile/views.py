@@ -30,11 +30,13 @@ from account.models import (
     AthleteTrainingProfile,
     ClientDocumentPayment,
     CoachApplication,
+    CoachSubscriptionPlan,
     NutritionPreferenceProfile,
     WorkoutProgramPayment,
 )
 from account.portal_mixins import UserPortalRequiredMixin, is_coach_only, user_portal_required
 from account.services.coach_application_service import CoachApplicationService
+from account.services.coach_subscription_service import CoachSubscriptionService
 from account.services.coach_request_service import CoachRequestService
 from account.services.gym_program_service import GymProgramService
 from account.services.profile_service import ProfileService
@@ -44,13 +46,16 @@ from account.services.mood_reminder_service import MoodReminderService
 from account.services.mood_supplement_service import MoodSupplementService
 from account.services.psych_test_service import PsychTestService
 from account.view_mixins import AccountPageMixin
+from cart.exceptions import PaymentProviderException
 from cart.models import Order
+from cart.zarinpal import build_payment_callback_url
 from home.models import SeriesModel
 
 
 profile_service = ProfileService()
 coach_request_service = CoachRequestService()
 coach_application_service = CoachApplicationService()
+coach_subscription_service = CoachSubscriptionService()
 gym_program_service = GymProgramService()
 mood_service = MoodService()
 mood_reminder_service = MoodReminderService()
@@ -642,7 +647,7 @@ class ProfileCoachApplicationView(AccountPageMixin, UserPortalRequiredMixin, Vie
     """Athlete request to become a coach, reviewed by the administrator."""
 
     template_name = "account/profile-coach-application.html"
-    active_section = "coach"
+    active_section = "coach_application"
     account_title = _("درخواست مربی شدن")
     account_description = _(
         "با تکمیل این فرم، درخواست شما برای فعالیت به‌عنوان مربی برای ادمین ارسال می‌شود."
@@ -653,6 +658,9 @@ class ProfileCoachApplicationView(AccountPageMixin, UserPortalRequiredMixin, Vie
         return {
             "form": form or CoachApplicationForm(),
             "application": latest,
+            "plans": list(coach_subscription_service.active_plans())
+            if latest and latest.status == CoachApplication.Status.APPROVED and not self.request.user.is_coach
+            else [],
             "active_section": self.active_section,
             "account_title": self.account_title,
             "account_description": self.account_description,
@@ -664,7 +672,59 @@ class ProfileCoachApplicationView(AccountPageMixin, UserPortalRequiredMixin, Vie
     def post(self, request, *args, **kwargs):
         form = CoachApplicationForm(request.POST, request.FILES)
         if form.is_valid():
-            coach_application_service.submit(user=request.user, form=form)
-            messages.success(request, _("درخواست مربی شدن شما ثبت شد و در انتظار بررسی است."))
-            return redirect("register:profile_coach_application")
+            try:
+                coach_application_service.submit(user=request.user, form=form)
+            except ValueError as exc:
+                messages.error(request, str(exc))
+            else:
+                messages.success(request, _("درخواست مربی شدن شما ثبت شد و در انتظار بررسی است."))
+                return redirect("register:profile_coach_application")
         return render(request, self.template_name, self._context(form=form))
+
+
+class CoachSubscriptionCheckoutView(LoginRequiredMixin, View):
+    """Start a coach plan payment for an approved applicant or an existing coach."""
+
+    login_url = "/accounts/register/"
+
+    def post(self, request, *args, **kwargs):
+        if request.user.is_admin and not request.user.is_coach:
+            return redirect("register:admin_search")
+        plan = get_object_or_404(CoachSubscriptionPlan, pk=request.POST.get("plan_id"), is_active=True)
+        callback_url = build_payment_callback_url(request, url_name="register:coach_subscription_verify")
+        try:
+            result = coach_subscription_service.initiate_payment(
+                user=request.user,
+                plan=plan,
+                callback_url=callback_url,
+            )
+        except ValueError:
+            messages.error(request, _("برای خرید بسته، ابتدا درخواست مربیگری شما باید توسط ادمین تایید شود."))
+            if request.user.is_coach:
+                return redirect("register:coach_subscription_renewal")
+            return redirect("register:profile_coach_application")
+        except PaymentProviderException as exc:
+            messages.error(request, str(exc))
+            if request.user.is_coach:
+                return redirect("register:coach_subscription_renewal")
+            return redirect("register:profile_coach_application")
+        return redirect(result.redirect_url)
+
+
+class CoachSubscriptionVerifyView(View):
+    """Verify the gateway callback and atomically activate the subscription."""
+
+    def get(self, request, *args, **kwargs):
+        authority = (request.GET.get("Authority") or "").strip()
+        status = (request.GET.get("Status") or "").strip().upper()
+        result = coach_subscription_service.verify_payment(authority=authority, status=status)
+        if result.state in {"paid", "already_paid"} and result.payment:
+            if request.user.is_authenticated and request.user.pk == result.payment.user_id:
+                messages.success(request, _("پرداخت موفق بود و پنل مربی شما فعال شد."))
+            return redirect("register:coach_dashboard")
+        if result.payment and request.user.is_authenticated and request.user.pk == result.payment.user_id:
+            messages.error(request, _("پرداخت تایید نشد. می‌توانید دوباره تلاش کنید."))
+            if request.user.is_coach:
+                return redirect("register:coach_subscription_renewal")
+            return redirect("register:profile_coach_application")
+        return redirect("register:register")

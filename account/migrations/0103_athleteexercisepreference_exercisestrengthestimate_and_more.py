@@ -220,11 +220,11 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='musclevolumelandmark',
-            constraint=models.CheckConstraint(check=models.Q(('mev__lte', models.F('mav'))), name='muscle_volume_mev_lte_mav'),
+            constraint=models.CheckConstraint(condition=models.Q(('mev__lte', models.F('mav'))), name='muscle_volume_mev_lte_mav'),
         ),
         migrations.AddConstraint(
             model_name='musclevolumelandmark',
-            constraint=models.CheckConstraint(check=models.Q(('mav__lte', models.F('mrv'))), name='muscle_volume_mav_lte_mrv'),
+            constraint=models.CheckConstraint(condition=models.Q(('mav__lte', models.F('mrv'))), name='muscle_volume_mav_lte_mrv'),
         ),
         migrations.AddIndex(
             model_name='exercisestrengthestimate',

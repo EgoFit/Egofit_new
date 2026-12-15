@@ -226,7 +226,7 @@
                         </div>
                     </div>
                     <label class="automatic-adherence-alert__override">
-                        <input type="checkbox" name="ignore_low_adherence" value="1" data-adherence-override>
+                        <input type="checkbox" name="ignore_low_adherence" value="1" data-adherence-override {% if request.POST.ignore_low_adherence == '1' and request.POST.user == selected_athlete.pk|stringformat:'s' %}checked{% endif %}>
                         <span>
                             <strong>{% trans 'تأیید می‌کنم و برنامهٔ کامل را تولید کنید' %}</strong>
                             <small>{% trans 'با انتخاب این گزینه، تعداد جلسه‌های درخواستی بدون تعدیل پایبندی تولید می‌شود؛ هشدار پایبندی و نیاز به بازبینی مربی همچنان ثبت می‌ماند.' %}</small>

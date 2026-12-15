@@ -1,0 +1,25 @@
+{% extends 'admin_portal/_shell.html' %}
+{% load i18n %}
+
+{% block title %}{% trans 'اعطای رایگان پنل مربی' %}{% endblock %}
+
+{% block admin_content %}
+<section class="admin-screen">
+    <header class="admin-screen__header">
+        <h1 class="admin-screen__title">{% trans 'اعطای رایگان پنل مربی' %}</h1>
+        <p class="admin-screen__lead">{{ target_user.fullname }} · {{ target_user.phone }}</p>
+    </header>
+    <form method="post" class="admin-form-panel">
+        {% csrf_token %}{{ form.non_field_errors }}
+        {% for field in form %}
+            <div class="field-group">
+                <label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}
+            </div>
+        {% endfor %}
+        <div class="admin-form-actions">
+            <button type="submit" class="admin-primary-btn">{% trans 'فعال‌سازی رایگان و زمان‌دار' %}</button>
+            <a href="{% url 'register:admin_user_hub' target_user.pk %}" class="admin-secondary-btn">{% trans 'بازگشت' %}</a>
+        </div>
+    </form>
+</section>
+{% endblock %}

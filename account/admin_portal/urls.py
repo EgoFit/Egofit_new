@@ -85,6 +85,7 @@ urlpatterns = [
     path("admin/program-templates/<int:pk>/edit/", gym_views.ProgramTemplateFormView.as_view(), name="admin_program_template_edit"),
     path("admin/automatic-programming/", gym_views.AutomaticProgrammingView.as_view(), name="admin_automatic_programming"),
     path("admin/users/<int:user_id>/programs/", gym_views.AdminProgramListView.as_view(), name="admin_program_list"),
+    path("admin/users/<int:user_id>/programs/movement-options/", gym_views.AdminProgramMovementOptionsView.as_view(), name="admin_program_movement_options"),
     path("admin/users/<int:user_id>/programs/add/", gym_views.AdminProgramFormView.as_view(), name="admin_program_add"),
     path("admin/users/<int:user_id>/programs/<int:pk>/edit/", gym_views.AdminProgramFormView.as_view(), name="admin_program_edit"),
     path("admin/users/<int:user_id>/programs/<int:pk>/copy/", gym_views.AdminProgramCopyView.as_view(), name="admin_program_copy"),
@@ -122,6 +123,10 @@ urlpatterns = [
     path("admin/clients/<int:user_id>/delete/", views.AdminUserDeleteView.as_view(), name="admin_user_delete"),
     path("admin/users/<int:user_id>/role/set/", views.AdminRoleSetView.as_view(), name="admin_role_set"),
     path("admin/coach-applications/", views.AdminCoachApplicationsView.as_view(), name="admin_coach_applications"),
+    path("admin/coach-plans/", views.AdminCoachSubscriptionPlansView.as_view(), name="admin_coach_subscription_plans"),
+    path("admin/coach-plans/add/", views.AdminCoachSubscriptionPlanEditView.as_view(), name="admin_coach_subscription_plan_add"),
+    path("admin/coach-plans/<int:pk>/edit/", views.AdminCoachSubscriptionPlanEditView.as_view(), name="admin_coach_subscription_plan_edit"),
+    path("admin/users/<int:user_id>/coach-subscription/grant/", views.AdminCoachSubscriptionGrantView.as_view(), name="admin_coach_subscription_grant"),
     path(
         "admin/coach-applications/<int:pk>/review/",
         views.AdminCoachApplicationReviewView.as_view(),

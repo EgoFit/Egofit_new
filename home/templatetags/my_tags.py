@@ -73,6 +73,12 @@ def persian_digits(value):
 
 
 @register.filter
+def persian_number(value):
+    """Render a number with Persian digits and a Persian decimal separator."""
+    return persian_digits(value).replace(".", "٫")
+
+
+@register.filter
 def extract_discount_amount(message):
     parts = (message or "").split()
     if len(parts) >= 2:

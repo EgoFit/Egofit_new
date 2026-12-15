@@ -42,6 +42,7 @@ from account.models import (
     ClientDocument,
     ClientMedia,
     CardioExercise,
+    CoachSubscriptionPlan,
     CorrectiveExercise,
     AthleteTrainingProfile,
     CALIPER_PROTOCOL_VERSION,
@@ -1269,6 +1270,10 @@ class AdminRoleToggleForm(forms.Form):
 
 class AdminCoachRoleToggleForm(forms.Form):
     is_coach = forms.BooleanField(required=False, label=_("نقش مربی"))
+    subscription_plan = forms.ModelChoiceField(
+        queryset=CoachSubscriptionPlan.objects.filter(is_active=True), required=False, label=_("بسته رایگان مربی")
+    )
+    grant_reason = forms.CharField(required=False, label=_("دلیل اعطای رایگان"), max_length=300)
 
 
 class AdminBulkCoachAssignForm(forms.Form):
@@ -1297,6 +1302,59 @@ class AdminRoleSetForm(forms.Form):
         choices=User.Role.choices,
         label=_("نقش کاربر"),
         widget=forms.Select(attrs={"class": INPUT_CLASS}),
+    )
+    subscription_plan = forms.ModelChoiceField(
+        queryset=CoachSubscriptionPlan.objects.filter(is_active=True),
+        required=False,
+        label=_("بسته رایگان مربی (برای اعطای نقش مربی)"),
+        widget=forms.Select(attrs={"class": INPUT_CLASS}),
+    )
+    grant_reason = forms.CharField(
+        required=False,
+        label=_("دلیل اعطای رایگان پنل"),
+        widget=forms.TextInput(attrs={"class": INPUT_CLASS, "maxlength": 300}),
+    )
+
+
+class CoachSubscriptionPlanForm(forms.ModelForm):
+    class Meta:
+        model = CoachSubscriptionPlan
+        fields = (
+            "name",
+            "description",
+            "price_toman",
+            "duration_months",
+            "includes_blog",
+            "includes_movement_suggestions",
+            "includes_auto_workout",
+            "includes_auto_nutrition",
+            "is_active",
+            "sort_order",
+        )
+        widgets = {
+            "name": forms.TextInput(attrs={"class": INPUT_CLASS}),
+            "description": forms.Textarea(attrs={"class": INPUT_CLASS + " h-auto min-h-[100px] py-3", "rows": 3}),
+            "price_toman": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 10000, "step": 1000}),
+            "duration_months": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 1, "max": 36}),
+            "sort_order": forms.NumberInput(attrs={"class": INPUT_CLASS, "min": 0}),
+        }
+
+    def clean_price_toman(self):
+        value = self.cleaned_data["price_toman"]
+        if value < 10000:
+            raise forms.ValidationError(_("قیمت باید حداقل ۱۰٬۰۰۰ تومان باشد."))
+        return value
+
+
+class CoachSubscriptionGrantForm(forms.Form):
+    plan = forms.ModelChoiceField(
+        queryset=CoachSubscriptionPlan.objects.filter(is_active=True),
+        label=_("مدت و سطح دسترسی"),
+        widget=forms.Select(attrs={"class": INPUT_CLASS}),
+    )
+    reason = forms.CharField(
+        label=_("دلیل اعطای رایگان"),
+        widget=forms.Textarea(attrs={"class": INPUT_CLASS + " h-auto min-h-[100px] py-3", "rows": 3}),
     )
 
 

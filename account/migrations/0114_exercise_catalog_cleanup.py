@@ -176,7 +176,7 @@ class Migration(migrations.Migration):
         migrations.DeleteModel(name="ExerciseSecondaryMovementType"),
         migrations.AddConstraint(
             model_name="exercise",
-            constraint=models.CheckConstraint(check=models.Q(("importance_factor__gte", 1), ("importance_factor__lte", 5)), name="exercise_importance_factor_1_5"),
+            constraint=models.CheckConstraint(condition=models.Q(("importance_factor__gte", 1), ("importance_factor__lte", 5)), name="exercise_importance_factor_1_5"),
         ),
         migrations.AlterModelOptions(
             name="exercisedifficultylevel",

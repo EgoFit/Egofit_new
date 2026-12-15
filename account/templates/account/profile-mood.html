@@ -74,32 +74,75 @@
         </section>
     {% endif %}
 
-    {% if mood_supplement_suggestions %}
-        <section class="mood-supplement-card" aria-labelledby="mood-supplement-title">
+    <section class="mood-supplement-card" aria-labelledby="mood-supplement-title">
             <div class="mood-supplement-card__intro">
                 <span aria-hidden="true">✦</span>
                 <div>
                     <h3 id="mood-supplement-title">{% trans 'مکمل‌های پیشنهادی برای وضعیت امروز' %}</h3>
-                    <p>{% trans 'بر اساس آخرین ثبت روحیات شما، این مکمل‌های کتابخانه می‌توانند در بهبود خلق‌وخو، اضطراب، خستگی یا خواب کمک‌کننده باشند. این پیشنهاد جایگزین ارزیابی پزشکی نیست؛ پیش از مصرف هر مکمل، به‌ویژه در صورت مصرف دارو، با پزشک یا متخصص تغذیهٔ ورزشی هماهنگ کنید.' %}</p>
+                    <p>{% trans 'این پیشنهادها بر پایهٔ ارزیابی اخیر شما آماده شده‌اند. برای دیدن مشخصات هر مورد، کارت را انتخاب کنید. پیشنهاد مکمل جایگزین ارزیابی پزشکی نیست.' %}</p>
                 </div>
             </div>
-            <div class="mood-supplement-card__list">
+            {% if mood_supplement_suggestions %}
+            <div class="mood-supplement-carousel" data-mood-supplement-carousel data-from-label="{% trans 'از' %}" role="region" aria-label="{% trans 'مکمل‌های پیشنهادی' %}">
+                <div class="mood-supplement-carousel__controls" data-carousel-controls hidden>
+                    <button type="button" data-carousel-previous aria-label="{% trans 'نمایش مکمل قبلی' %}">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{% if LANGUAGE_BIDI %}m9 18 6-6-6-6{% else %}m15 18-6-6 6-6{% endif %}"/></svg>
+                    </button>
+                    <span data-carousel-status aria-live="polite" aria-atomic="true"></span>
+                    <button type="button" data-carousel-next aria-label="{% trans 'نمایش مکمل بعدی' %}">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="{% if LANGUAGE_BIDI %}m15 18-6-6 6-6{% else %}m9 18 6-6-6-6{% endif %}"/></svg>
+                    </button>
+                </div>
+                <div class="mood-supplement-carousel__stage">
+                <div class="mood-supplement-card__list" data-carousel-track>
                 {% for item in mood_supplement_suggestions %}
-                    <article class="mood-supplement-item">
-                        <div class="mood-supplement-item__copy">
-                            <strong>{{ item.name }}</strong>
-                            {% if item.active_ingredient %}<p>{{ item.active_ingredient }}</p>{% endif %}
-                            <div class="mood-supplement-item__tags">
-                                {% for label in item.concern_labels %}<span>{{ label }}</span>{% endfor %}
+                    <article class="mood-supplement-item" data-carousel-slide role="group" aria-roledescription="{% trans 'اسلاید' %}" aria-label="{{ forloop.counter }}">
+                        <div class="mood-supplement-flip" data-supplement-card>
+                            <div class="mood-supplement-flip__inner">
+                                <div class="mood-supplement-flip__front" data-card-front>
+                                    <button type="button" class="mood-supplement-flip__open" data-card-open aria-expanded="false" aria-controls="mood-supplement-details-{{ forloop.counter }}" aria-label="{% blocktrans with name=item.name %}نمایش مشخصات {{ name }}{% endblocktrans %}">
+                                        <strong>{{ item.name }}</strong>
+                                        <span class="mood-supplement-item__tags">
+                                            {% for label in item.concern_labels %}<span>{{ label }}</span>{% endfor %}
+                                        </span>
+                                    </button>
+                                </div>
+                                <div class="mood-supplement-flip__back" id="mood-supplement-details-{{ forloop.counter }}" data-card-details>
+                                    <div class="mood-supplement-flip__details-head">
+                                        <div><h4>{{ item.name }}</h4><span class="mood-supplement-item__tags">{% for label in item.concern_labels %}<span>{{ label }}</span>{% endfor %}</span></div>
+                                        <button type="button" data-card-close aria-label="{% trans 'بستن مشخصات مکمل' %}">×</button>
+                                    </div>
+                                    <dl class="mood-supplement-facts">
+                                        {% if item.active_ingredient %}<div><dt>{% trans 'مادهٔ مؤثره' %}</dt><dd>{{ item.active_ingredient }}</dd></div>{% endif %}
+                                        {% if item.category_label %}<div><dt>{% trans 'دسته‌بندی' %}</dt><dd>{{ item.category_label }}</dd></div>{% endif %}
+                                        {% if item.use_family_label %}<div><dt>{% trans 'نوع کاربرد' %}</dt><dd>{{ item.use_family_label }}</dd></div>{% endif %}
+                                        {% if item.form_label %}<div><dt>{% trans 'شکل محصول' %}</dt><dd>{{ item.form_label }}</dd></div>{% endif %}
+                                        {% if item.evidence_level_label %}<div><dt>{% trans 'سطح شواهد' %}</dt><dd>{{ item.evidence_level_label }}</dd></div>{% endif %}
+                                    </dl>
+                                    {% if item.evidence_summary %}<p class="mood-supplement-facts__summary">{{ item.evidence_summary }}</p>{% endif %}
+                                    {% if item.product_verification %}<p class="mood-supplement-facts__summary"><strong>{% trans 'راستی‌آزمایی محصول:' %}</strong> {{ item.product_verification }}</p>{% endif %}
+                                    {% if item.safety_notes or item.contraindications or item.drug_interactions or item.review_required %}
+                                        <div class="mood-supplement-safety">
+                                            <strong>{% trans 'پیش از مصرف بررسی کنید' %}</strong>
+                                            {% if item.safety_notes %}<p>{{ item.safety_notes }}</p>{% endif %}
+                                            {% if item.contraindications %}<p><b>{% trans 'موارد منع مصرف:' %}</b> {{ item.contraindications }}</p>{% endif %}
+                                            {% if item.drug_interactions %}<p><b>{% trans 'تداخل دارویی:' %}</b> {{ item.drug_interactions }}</p>{% endif %}
+                                            {% if item.review_required %}<p class="mood-supplement-item__review">{% trans 'بازبینی علمی یا اطلاعات ایمنی این مکمل کامل نیست؛ پیش از مصرف با متخصص مشورت کنید.' %}</p>{% endif %}
+                                        </div>
+                                    {% endif %}
+                                    <p class="mood-supplement-facts__disclaimer">{% trans 'به‌ویژه در صورت مصرف دارو، بارداری یا داشتن بیماری، پیش از مصرف با پزشک یا متخصص تغذیه مشورت کنید.' %}</p>
+                                </div>
                             </div>
-                            {% if item.safety_notes %}<small>{{ item.safety_notes }}</small>{% endif %}
-                            {% if item.review_required %}<small class="mood-supplement-item__review">{% trans 'این مکمل هنوز بازبینی علمی کامل نشده است؛ مصرف آن باید با بررسی متخصص همراه باشد.' %}</small>{% endif %}
                         </div>
                     </article>
                 {% endfor %}
+                </div>
+                </div>
             </div>
-        </section>
-    {% endif %}
+            {% else %}
+                <p class="mood-empty">{% trans 'در حال حاضر پیشنهادی بر اساس ارزیابی اخیر شما در دسترس نیست. ارزیابی خلق‌وخو را ثبت کنید؛ اگر شاخصی نیازمند توجه باشد، مکمل‌های مرتبط اینجا نمایش داده می‌شوند.' %}</p>
+            {% endif %}
+    </section>
 
     {% include 'account/_mood-reminder.html' %}
 
@@ -266,4 +309,5 @@
     {% if mood_entries or heart_rate_entries %}<script src="{% static 'js/vendor/chart.umd.min.js' %}"></script><script src="{% static 'js/mood-trends.js' %}"></script>{% endif %}
     <script src="{% static 'js/mood-reminder.js' %}"></script>
     <script src="{% static 'js/mood-scale.js' %}" defer></script>
+    {% if mood_supplement_suggestions %}<script src="{% static 'js/mood-supplements.js' %}" defer></script>{% endif %}
 {% endblock %}

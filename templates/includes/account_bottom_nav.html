@@ -37,6 +37,9 @@
             <span class="account-bottom-nav__chevron" aria-hidden="true">⌄</span>
         </summary>
         <ul class="account-bottom-nav__submenu" id="account-learning-nav-menu">
+            {% if not request.user.is_coach and not request.user.is_admin %}
+            <li><a href="{% url 'register:profile_coach_application' %}" class="account-bottom-nav__submenu-item {% if active_section == 'coach_application' %}is-active{% endif %}"><span>{% trans 'درخواست مربیگری' %}</span></a></li>
+            {% endif %}
             <li>
                 <a href="{% url 'register:profile_course' %}" class="account-bottom-nav__submenu-item {% if active_section == 'courses' %}is-active{% endif %}">
                     <span class="account-bottom-nav__submenu-icon" aria-hidden="true">

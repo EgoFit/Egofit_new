@@ -22,6 +22,7 @@ from account.admin_forms import (
     AdminClientDocumentForm,
     AdminClientMediaForm,
     AdminHealthRecordForm,
+    CoachSubscriptionPlanForm,
     SomatotypeAssessmentForm,
     AutomaticProgrammingForm,
     NutritionFoodItemForm,
@@ -42,7 +43,10 @@ from account.models import (
     ClientDocumentPayment,
     ClientMedia,
     CoachApplication,
+    CoachPlanPayment,
     CoachRequest,
+    CoachSubscription,
+    CoachSubscriptionPlan,
     ExerciseSuggestion,
     User,
     UserHealthRecord,
@@ -63,6 +67,7 @@ from account.access_control import has_admin_permission, has_coach_capability
 from account.services.admin_portal_service import AdminPortalService
 from account.services.admin_financial_analytics_service import AdminFinancialAnalyticsService
 from account.services.coach_application_service import CoachApplicationService
+from account.services.coach_subscription_service import CoachSubscriptionService, solar_datetime_label
 from account.services.exercise_suggestion_service import ExerciseSuggestionService
 from account.services.gym_program_service import GymProgramService
 from account.services.automatic_program_service import AutomaticProgramService
@@ -87,9 +92,12 @@ from api.utils import absolute_file_url, json_value, parse_int, request_data
 from api.v1.permissions import (
     api_admin_permission_required,
     api_coach_capability_required,
+    api_coach_feature_required,
     api_coach_required,
 )
 from cart.models import Order
+from cart.exceptions import PaymentProviderException
+from cart.zarinpal import build_payment_callback_url
 from home.models import ArticleBlogModel, Category, Episode, Season, SeriesModel
 from home.services.content_service import invalidate_blog_caches
 from home.constants import HOME_PAGE_CACHE_PREFIX
@@ -101,6 +109,7 @@ admin_portal_service = AdminPortalService()
 gym_program_service = GymProgramService()
 automatic_program_service = AutomaticProgramService()
 coach_application_service = CoachApplicationService()
+coach_subscription_service = CoachSubscriptionService()
 exercise_suggestion_service = ExerciseSuggestionService()
 
 USER_LIST_PAGE_SIZE = 25
@@ -917,6 +926,7 @@ def admin_nutrition_food_detail(request, food_id):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
+@api_coach_feature_required("auto_nutrition")
 @api_coach_capability_required("coach_view_health_records")
 @api_coach_required
 def coach_nutrition_foods(request):
@@ -1097,6 +1107,7 @@ def admin_user_nutrition_plan_generate(request, user_id):
 @api_endpoint
 @api_methods("GET")
 @api_auth_required
+@api_coach_feature_required("auto_nutrition")
 @api_coach_capability_required("coach_view_health_records")
 @api_coach_required
 def coach_athlete_nutrition_plan_targets(request, athlete_id):
@@ -1109,6 +1120,7 @@ def coach_athlete_nutrition_plan_targets(request, athlete_id):
 @api_endpoint
 @api_methods("POST")
 @api_auth_required
+@api_coach_feature_required("auto_nutrition")
 @api_coach_capability_required("coach_view_health_records")
 @api_coach_required
 def coach_athlete_nutrition_plan_generate(request, athlete_id):
@@ -1182,6 +1194,7 @@ def admin_user_nutrition_plan_archive(request, user_id):
 @api_endpoint
 @api_methods("GET", "PATCH")
 @api_auth_required
+@api_coach_feature_required("auto_nutrition")
 @api_coach_capability_required("coach_view_health_records")
 @api_coach_required
 def coach_athlete_nutrition_plan(request, athlete_id):
@@ -1198,6 +1211,7 @@ def coach_athlete_nutrition_plan(request, athlete_id):
 @api_endpoint
 @api_methods("POST")
 @api_auth_required
+@api_coach_feature_required("auto_nutrition")
 @api_coach_capability_required("coach_view_health_records")
 @api_coach_required
 def coach_athlete_nutrition_plan_publish(request, athlete_id):
@@ -1225,6 +1239,7 @@ def coach_athlete_nutrition_plan_publish(request, athlete_id):
 @api_endpoint
 @api_methods("POST")
 @api_auth_required
+@api_coach_feature_required("auto_nutrition")
 @api_coach_capability_required("coach_view_health_records")
 @api_coach_required
 def coach_athlete_nutrition_plan_archive(request, athlete_id):
@@ -1593,8 +1608,17 @@ def admin_user_analysis(request, user_id):
 @api_admin_permission_required("manage_access_groups")
 def admin_coach_role(request, user_id):
     data = request_data(request)
-    if set(data) != {"is_coach"} or not isinstance(data.get("is_coach"), bool):
-        raise ValidationError({"is_coach": "A boolean is_coach field is required."})
+    if set(data) - {"is_coach", "plan_id", "reason"} or not isinstance(data.get("is_coach"), bool):
+        raise ValidationError({"is_coach": "A boolean is_coach field is required; optional fields are plan_id and reason."})
+    grant_plan = None
+    if data["is_coach"]:
+        grant_plan = (
+            get_object_or_404(CoachSubscriptionPlan, pk=parse_int(data["plan_id"], field="plan_id"), is_active=True)
+            if data.get("plan_id")
+            else coach_subscription_service.default_admin_grant_plan()
+        )
+        if grant_plan is None:
+            return error("coach_plan_required", "An active coach plan is required for a free grant.", status=409)
     with transaction.atomic():
         # Coach and administrator are independent capabilities: an existing
         # administrator may also take the coach roster (the seeded owner account
@@ -1602,9 +1626,18 @@ def admin_coach_role(request, user_id):
         target = get_object_or_404(User.objects.select_for_update(), pk=user_id)
         if target.pk == request.user.pk:
             return error("self_role_change_denied", "You cannot change your own coach role.", status=409)
+        was_coach = target.is_coach
         target.is_coach = data["is_coach"]
         target.save(update_fields=["is_coach"])
+        if target.is_coach and not was_coach:
+            coach_subscription_service.grant_free(
+                user=target,
+                plan=grant_plan,
+                actor=request.user,
+                reason=str(data.get("reason") or "اعطای رایگان از API ادمین"),
+            )
         if not target.is_coach:
+            coach_subscription_service.revoke_active_subscriptions(target)
             User.objects.filter(coach=target).update(coach=None)
             revoke_user_tokens(target)
     _audit(request.user, "coach_role.update", object_type="user", object_id=target.pk)
@@ -2272,6 +2305,7 @@ def _validate_blog_submission(request):
 @api_methods("GET", "POST")
 @api_auth_required
 @api_coach_required
+@api_coach_feature_required("blog")
 @rate_limit(name="coach-blog-submit", limit=10, window=3600)
 def coach_articles(request):
     """A coach's own posts. New submissions stay pending until an admin approves."""
@@ -2420,6 +2454,8 @@ def _serialize_coach_application(request, application):
         "photo_url": absolute_file_url(request, application.photo) if application.photo else None,
         "status": application.status,
         "rejection_reason": application.rejection_reason,
+        "reviewed_by_id": application.reviewed_by_id,
+        "reviewed_by_name": application.reviewed_by.fullname if application.reviewed_by else None,
         "reviewed_at": json_value(application.reviewed_at),
         "created_at": json_value(application.created_at),
     }
@@ -2454,6 +2490,7 @@ def me_coach_application(request):
                 "application": _serialize_coach_application(request, application)
                 if application
                 else None,
+                "can_purchase": bool(application and application.status == CoachApplication.Status.APPROVED),
             }
         )
 
@@ -2463,9 +2500,169 @@ def me_coach_application(request):
     form = CoachApplicationForm(request.POST, request.FILES)
     if not form.is_valid():
         raise ValidationError(form.errors.get_json_data())
-    application = coach_application_service.submit(user=request.user, form=form)
+    latest = coach_application_service.get_latest_for_user(request.user)
+    if latest and latest.status == CoachApplication.Status.APPROVED:
+        return error("application_approved", "The approved application must be activated through a plan purchase.", status=409)
+    try:
+        application = coach_application_service.submit(user=request.user, form=form)
+    except ValueError as exc:
+        return error("application_conflict", str(exc), status=409)
     _audit(request.user, "coach_application.submit", object_type="coach_application", object_id=application.pk)
     return ok({"application": _serialize_coach_application(request, application)}, status=201)
+
+
+def _serialize_coach_plan(plan):
+    return {
+        "id": plan.pk,
+        "name": plan.name,
+        "description": plan.description,
+        "price_toman": plan.price_toman,
+        "duration_months": plan.duration_months,
+        "features": plan.feature_snapshot(),
+        "is_active": plan.is_active,
+        "sort_order": plan.sort_order,
+    }
+
+
+def _serialize_coach_subscription(subscription):
+    if subscription is None:
+        return None
+    return {
+        "id": subscription.pk,
+        "plan_id": subscription.plan_id,
+        "source": subscription.source,
+        "duration_months": subscription.duration_months,
+        "features": subscription.features_snapshot,
+        "starts_at": json_value(subscription.starts_at),
+        "expires_at": json_value(subscription.expires_at),
+        "starts_at_jalali": solar_datetime_label(subscription.starts_at),
+        "expires_at_jalali": solar_datetime_label(subscription.expires_at),
+        "is_active": subscription.is_active_at(),
+    }
+
+
+@api_endpoint
+@api_methods("GET")
+@api_auth_required
+def me_coach_subscription_plans(request):
+    application = coach_application_service.get_latest_for_user(request.user)
+    if not request.user.is_coach and not (
+        application and application.status == CoachApplication.Status.APPROVED
+    ):
+        return error("application_required", "An approved coach application is required.", status=403)
+    return ok({"plans": [_serialize_coach_plan(plan) for plan in coach_subscription_service.active_plans()]})
+
+
+@api_endpoint
+@api_methods("GET")
+@api_auth_required
+def me_coach_subscription(request):
+    current = coach_subscription_service.get_active_subscription(request.user)
+    latest = request.user.coach_subscriptions.order_by("-starts_at", "-pk").first()
+    return ok({
+        "current": _serialize_coach_subscription(current),
+        "latest": _serialize_coach_subscription(latest),
+        "plans": [_serialize_coach_plan(plan) for plan in coach_subscription_service.active_plans()],
+    })
+
+
+@api_endpoint
+@api_methods("POST")
+@api_auth_required
+def me_coach_subscription_checkout(request):
+    data = request_data(request)
+    plan_id = parse_int(data.get("plan_id"), field="plan_id")
+    plan = get_object_or_404(CoachSubscriptionPlan, pk=plan_id, is_active=True)
+    callback_url = build_payment_callback_url(request, url_name="api:coach_subscription_verify")
+    try:
+        result = coach_subscription_service.initiate_payment(
+            user=request.user,
+            plan=plan,
+            callback_url=callback_url,
+        )
+    except ValueError as exc:
+        return error("application_required", str(exc), status=403)
+    except PaymentProviderException as exc:
+        return error("payment_provider_error", str(exc), status=502)
+    _audit(request.user, "coach_subscription.checkout", object_type="coach_plan_payment", object_id=result.payment.pk)
+    return ok({
+        "payment_id": result.payment.pk,
+        "redirect_url": result.redirect_url,
+        "amount_toman": result.payment.amount_toman,
+        "duration_months": result.payment.duration_months,
+        "features": result.payment.features_snapshot,
+    }, status=201)
+
+
+@api_endpoint
+@api_methods("GET")
+def coach_subscription_verify(request):
+    authority = (request.GET.get("Authority") or "").strip()
+    status = (request.GET.get("Status") or "").strip().upper()
+    result = coach_subscription_service.verify_payment(authority=authority, status=status)
+    if result.state in {"paid", "already_paid"}:
+        return ok({"state": result.state, "ref_id": result.ref_id})
+    return error("payment_failed", result.message or "Payment could not be verified.", status=400)
+
+
+@api_endpoint
+@api_methods("GET", "POST")
+@api_auth_required
+@api_admin_permission_required("manage_coaches")
+def admin_coach_subscription_plans(request):
+    if request.method == "GET":
+        plans = CoachSubscriptionPlan.objects.all()
+        return ok({"plans": [_serialize_coach_plan(plan) for plan in plans]})
+    data = request_data(request)
+    form = CoachSubscriptionPlanForm(data)
+    if not form.is_valid():
+        raise ValidationError(form.errors.get_json_data())
+    plan = form.save()
+    _audit(request.user, "coach_subscription.plan.create", object_type="coach_subscription_plan", object_id=plan.pk)
+    return ok({"plan": _serialize_coach_plan(plan)}, status=201)
+
+
+@api_endpoint
+@api_methods("PATCH")
+@api_auth_required
+@api_admin_permission_required("manage_coaches")
+def admin_coach_subscription_plan_update(request, plan_id):
+    plan = get_object_or_404(CoachSubscriptionPlan, pk=plan_id)
+    data = request_data(request)
+    allowed = set(CoachSubscriptionPlanForm.Meta.fields)
+    if set(data) - allowed:
+        raise ValidationError({"detail": "Unsupported plan fields were provided."})
+    merged = {field: getattr(plan, field) for field in allowed}
+    merged.update(data)
+    form = CoachSubscriptionPlanForm(merged, instance=plan)
+    if not form.is_valid():
+        raise ValidationError(form.errors.get_json_data())
+    plan = form.save()
+    _audit(request.user, "coach_subscription.plan.update", object_type="coach_subscription_plan", object_id=plan.pk)
+    return ok({"plan": _serialize_coach_plan(plan)})
+
+
+@api_endpoint
+@api_methods("POST")
+@api_auth_required
+@api_admin_permission_required("manage_coaches")
+def admin_grant_coach_subscription(request, user_id):
+    data = request_data(request)
+    if set(data) != {"plan_id", "reason"}:
+        raise ValidationError({"detail": "plan_id and reason are required."})
+    plan = get_object_or_404(CoachSubscriptionPlan, pk=parse_int(data["plan_id"], field="plan_id"), is_active=True)
+    user = get_object_or_404(User, pk=user_id)
+    try:
+        subscription = coach_subscription_service.grant_free(
+            user=user,
+            plan=plan,
+            actor=request.user,
+            reason=str(data.get("reason") or ""),
+        )
+    except ValueError as exc:
+        raise ValidationError({"reason": str(exc)}) from exc
+    _audit(request.user, "coach_subscription.admin_grant", object_type="coach_subscription", object_id=subscription.pk)
+    return ok({"subscription": _serialize_coach_subscription(subscription)}, status=201)
 
 
 @api_endpoint
@@ -2524,11 +2721,22 @@ def admin_coach_application_review(request, application_id):
 def admin_user_role(request, user_id):
     """Set admin / coach / athlete for a user in one audited call."""
     data = request_data(request)
-    if set(data) != {"role"}:
-        raise ValidationError({"role": "A role field is required."})
+    if "role" not in data or set(data) - {"role", "plan_id", "grant_reason"}:
+        raise ValidationError({"role": "A role field is required; coach grants may include plan_id and grant_reason."})
     role = str(data.get("role") or "").strip()
     if role not in User.Role.values:
         raise ValidationError({"role": "role must be admin, coach or athlete."})
+
+    grant_plan = None
+    if role == User.Role.COACH:
+        raw_plan_id = data.get("plan_id")
+        grant_plan = (
+            get_object_or_404(CoachSubscriptionPlan, pk=parse_int(raw_plan_id, field="plan_id"), is_active=True)
+            if raw_plan_id
+            else coach_subscription_service.default_admin_grant_plan()
+        )
+        if grant_plan is None:
+            return error("coach_plan_required", "An active coach plan is required for a free grant.", status=409)
 
     with transaction.atomic():
         target = get_object_or_404(User.objects.select_for_update(), pk=user_id)
@@ -2551,6 +2759,15 @@ def admin_user_role(request, user_id):
         previous_role = target.role
         target.set_role(role)
         target.save(update_fields=["is_admin", "is_coach", "is_superuser"])
+        if role == User.Role.COACH and previous_role != User.Role.COACH:
+            coach_subscription_service.grant_free(
+                user=target,
+                plan=grant_plan,
+                actor=request.user,
+                reason=str(data.get("grant_reason") or "اعطای رایگان از API ادمین"),
+            )
+        elif role != User.Role.COACH and target.is_coach is False and previous_role == User.Role.COACH:
+            coach_subscription_service.revoke_active_subscriptions(target)
         if role == User.Role.ATHLETE:
             User.objects.filter(coach=target).update(coach=None)
         if previous_role != role:
@@ -2563,6 +2780,7 @@ def admin_user_role(request, user_id):
 @api_methods("GET", "POST")
 @api_auth_required
 @api_coach_required
+@api_coach_feature_required("movement_suggestions")
 @rate_limit(name="coach-exercise-suggestion", limit=20, window=3600)
 def coach_exercise_suggestions(request):
     if request.method == "GET":

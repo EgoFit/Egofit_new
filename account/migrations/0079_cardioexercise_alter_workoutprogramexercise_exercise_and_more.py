@@ -38,6 +38,6 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='workoutprogramexercise',
-            constraint=models.CheckConstraint(check=models.Q(models.Q(('cardio_exercise__isnull', True), ('exercise__isnull', False)), models.Q(('cardio_exercise__isnull', False), ('exercise__isnull', True)), _connector='OR'), name='workout_program_exercise_one_movement'),
+            constraint=models.CheckConstraint(condition=models.Q(models.Q(('cardio_exercise__isnull', True), ('exercise__isnull', False)), models.Q(('cardio_exercise__isnull', False), ('exercise__isnull', True)), _connector='OR'), name='workout_program_exercise_one_movement'),
         ),
     ]

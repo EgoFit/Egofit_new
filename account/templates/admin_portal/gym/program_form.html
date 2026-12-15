@@ -83,12 +83,34 @@
         <section class="admin-form-panel">
             <div class="admin-program-section-head">
                 <div>
+                    <h2>{% trans 'مکمل‌های برنامه' %}</h2>
+                    <p>{% trans 'فقط مکمل‌های مجاز برای این ورزشکار نمایش داده می‌شوند؛ افزودن هر مورد باید تأیید شود.' %}</p>
+                </div>
+            </div>
+            <div class="admin-program-supplement-picker">
+                <label for="program-supplement-choice">{% trans 'افزودن مکمل از فهرست ایمنی' %}</label>
+                <div class="admin-program-supplement-picker__controls">
+                    <select id="program-supplement-choice" class="admin-input">
+                        <option value="">{% trans 'یک مکمل انتخاب کنید' %}</option>
+                    </select>
+                    <button type="button" id="add-program-supplement" class="admin-secondary-btn admin-secondary-btn--small">{% trans 'افزودن' %}</button>
+                </div>
+            </div>
+            <div id="program-supplements" class="admin-program-supplements" aria-live="polite"></div>
+            {{ payload_form.supplements_json }}
+            {{ payload_form.supplements_json.errors }}
+        </section>
+
+        <section class="admin-form-panel">
+            <div class="admin-program-section-head">
+                <div>
                     <h2>{% trans 'روزها و حرکت‌ها' %}</h2>
                     <p>{% trans 'برای هر ردیف می‌توانید تا سه حرکت را از کتابخانه انتخاب کنید.' %}</p>
                 </div>
                 <button type="button" class="admin-secondary-btn admin-secondary-btn--small" id="add-day">+ {% trans 'روز جدید' %}</button>
             </div>
             <div id="program-days" class="admin-program-days"></div>
+            <div id="program-movement-options" data-url="{{ movement_options_url }}" hidden></div>
         </section>
 
         <section class="admin-form-panel">
@@ -109,17 +131,10 @@
 </section>
 
 {{ program_payload|json_script:"program-payload" }}
-{{ goal_catalog|json_script:"goal-catalog" }}
-{{ exercise_catalog|json_script:"exercise-catalog" }}
-{{ cardio_catalog|json_script:"cardio-catalog" }}
-{{ body_part_catalog|json_script:"body-part-catalog" }}
-{{ set_catalog|json_script:"set-catalog" }}
-{{ set_goal_catalog|json_script:"set-goal-catalog" }}
-{{ repetition_catalog|json_script:"repetition-catalog" }}
-{{ repetition_goal_catalog|json_script:"repetition-goal-catalog" }}
-{{ rest_catalog|json_script:"rest-catalog" }}
-{{ rest_goal_catalog|json_script:"rest-goal-catalog" }}
 {{ corrective_catalog|json_script:"corrective-catalog" }}
+{{ set_catalog|json_script:"corrective-set-catalog" }}
+{{ repetition_catalog|json_script:"corrective-repetition-catalog" }}
+{{ supplement_catalog|json_script:"supplement-catalog" }}
 {% endblock %}
 
 {% block extra_js %}
@@ -140,28 +155,67 @@
 
         (function () {
             const payload = JSON.parse(document.getElementById("program-payload").textContent || "{}");
-            const goals = JSON.parse(document.getElementById("goal-catalog").textContent || "[]");
-            const exercises = JSON.parse(document.getElementById("exercise-catalog").textContent || "[]");
-            const cardioExercises = JSON.parse(document.getElementById("cardio-catalog").textContent || "[]");
-            const bodyParts = JSON.parse(document.getElementById("body-part-catalog").textContent || "[]");
-            const sets = JSON.parse(document.getElementById("set-catalog").textContent || "[]");
-            const setGoals = JSON.parse(document.getElementById("set-goal-catalog").textContent || "[]");
-            const repetitions = JSON.parse(document.getElementById("repetition-catalog").textContent || "[]");
-            const repetitionGoals = JSON.parse(document.getElementById("repetition-goal-catalog").textContent || "[]");
-            const rests = JSON.parse(document.getElementById("rest-catalog").textContent || "[]");
-            const restGoals = JSON.parse(document.getElementById("rest-goal-catalog").textContent || "[]");
+            let goals = [];
+            let exercises = [];
+            let cardioExercises = [];
+            let bodyParts = [];
+            let sets = [];
+            let setGoals = [];
+            let repetitions = [];
+            let repetitionGoals = [];
+            let rests = [];
+            let restGoals = [];
             const correctives = JSON.parse(document.getElementById("corrective-catalog").textContent || "[]");
+            const correctiveSets = JSON.parse(document.getElementById("corrective-set-catalog").textContent || "[]");
+            const correctiveRepetitions = JSON.parse(document.getElementById("corrective-repetition-catalog").textContent || "[]");
+            let methods = [];
+            let methodNotes = {};
+            const supplementCatalog = JSON.parse(document.getElementById("supplement-catalog").textContent || "[]");
+            let strengthEstimates = {};
             const daysRoot = document.getElementById("program-days");
             const correctivesRoot = document.getElementById("program-correctives");
+            const supplementsRoot = document.getElementById("program-supplements");
             const daysInput = document.getElementById("id_days_json");
             const correctivesInput = document.getElementById("id_correctives_json");
+            const supplementsInput = document.getElementById("id_supplements_json");
             const editor = document.getElementById("program-editor");
+            const movementOptionsUrl = document.getElementById("program-movement-options").dataset.url;
+            const movementCatalogCache = new Map();
+            const movementRequestCache = new Map();
+            const movementRequestVersions = new Map();
+            const movementErrorCache = new Map();
+            const expandedMovementPanels = new Set();
+            let activeDayIndex = 0;
+            let editorKeyCounter = 1;
             const state = {
                 days: Array.isArray(payload.days) && payload.days.length ? payload.days : [
                     {name: "روز اول", notes: "", items: []}
                 ],
-                correctives: Array.isArray(payload.correctives) ? payload.correctives : []
+                correctives: Array.isArray(payload.correctives) ? payload.correctives : [],
+                supplements: Array.isArray(payload.supplements) ? payload.supplements.map(function (item) {
+                    const catalogEntry = supplementCatalog.find(function (entry) { return String(entry.supplement_id) === String(item.supplement_id); }) || {};
+                    return Object.assign({}, catalogEntry, item, {confirmed: item.confirmed === undefined ? Boolean(item.id) : item.confirmed});
+                }) : []
             };
+
+            state.days.forEach(function (day) {
+                (day.items || []).forEach(function (item) {
+                    if (!item._editorKey) item._editorKey = "movement-" + editorKeyCounter++;
+                });
+            });
+
+            function serializableDays() {
+                return state.days.map(function (day) {
+                    const serializedDay = Object.assign({}, day);
+                    delete serializedDay._editorKey;
+                    serializedDay.items = (day.items || []).map(function (item) {
+                        const serializedItem = Object.assign({}, item);
+                        delete serializedItem._editorKey;
+                        return serializedItem;
+                    });
+                    return serializedDay;
+                });
+            }
 
             function escapeHtml(value) {
                 return String(value || "").replace(/[&<>"']/g, function (char) {
@@ -183,13 +237,13 @@
                 return html;
             }
 
-            function exerciseOptions(selected, allowEmpty, emptyLabel, bodyPartFilter) {
+            function exerciseOptions(selected, allowEmpty, emptyLabel, bodyPartFilter, catalogData) {
                 let html = allowEmpty
                     ? '<option value="">' + escapeHtml(emptyLabel || "بدون سوپرست") + '</option>'
                     : '<option value="">حرکت را انتخاب کنید</option>';
                 const catalog = bodyPartFilter === "cardio"
-                    ? cardioExercises
-                    : exercises.filter(function (exercise) {
+                    ? ((catalogData && catalogData.cardio_catalog) || cardioExercises)
+                    : ((catalogData && catalogData.exercise_catalog) || exercises).filter(function (exercise) {
                     return !bodyPartFilter || String(exercise.body_part_id) === String(bodyPartFilter);
                 });
                 catalog.forEach(function (exercise) {
@@ -200,15 +254,15 @@
                 return html;
             }
 
-            function selectedExerciseOption(selected, allowEmpty, emptyLabel, bodyPartFilter) {
+            function selectedExerciseOption(selected, allowEmpty, emptyLabel, bodyPartFilter, catalogData) {
                 let html = allowEmpty
                     ? '<option value="">' + escapeHtml(emptyLabel || "بدون سوپرست") + '</option>'
                     : '<option value="">حرکت را انتخاب کنید</option>';
                 const selectedId = String(selected || "");
                 if (!selectedId) return html;
                 const catalog = bodyPartFilter === "cardio"
-                    ? cardioExercises
-                    : exercises.filter(function (exercise) {
+                    ? ((catalogData && catalogData.cardio_catalog) || cardioExercises)
+                    : ((catalogData && catalogData.exercise_catalog) || exercises).filter(function (exercise) {
                         return !bodyPartFilter || String(exercise.body_part_id) === String(bodyPartFilter);
                     });
                 const selectedExercise = catalog.find(function (exercise) {
@@ -223,10 +277,13 @@
                     escapeHtml(label) + '</option>';
             }
 
-            function exercisePickerMarkup(selected, allowEmpty, emptyLabel, bodyPartFilter, exerciseKey, label, className) {
+            function exercisePickerMarkup(selected, allowEmpty, emptyLabel, bodyPartFilter, exerciseKey, label, className, catalogData) {
+                const optionsMarkup = catalogData
+                    ? exerciseOptions(selected, allowEmpty, emptyLabel, bodyPartFilter, catalogData)
+                    : selectedExerciseOption(selected, allowEmpty, emptyLabel, bodyPartFilter, catalogData);
                 return '<div class="program-item-exercise-picker ' + (className || '') + '">' +
                     '<label class="program-item-body-part-filter"><span>فیلتر بخش بدن</span><select class="program-item-body-part-filter-select" data-exercise-key="' + escapeHtml(exerciseKey) + '">' + bodyPartOptions(bodyPartFilter, exerciseKey === "program-item-exercise") + '</select></label>' +
-                    '<label><span>' + escapeHtml(label) + '</span><select class="' + escapeHtml(exerciseKey) + '" data-loaded="false" data-allow-empty="' + (allowEmpty ? 'true' : 'false') + '" data-empty-label="' + escapeHtml(emptyLabel || '') + '">' + selectedExerciseOption(selected, allowEmpty, emptyLabel, bodyPartFilter) + '</select></label>' +
+                    '<label><span>' + escapeHtml(label) + '</span><select class="' + escapeHtml(exerciseKey) + '" data-loaded="true" data-allow-empty="' + (allowEmpty ? 'true' : 'false') + '" data-empty-label="' + escapeHtml(emptyLabel || '') + '">' + optionsMarkup + '</select></label>' +
                     '</div>';
             }
 
@@ -271,23 +328,101 @@
                 });
             }
 
-            function lookupOptions(items, selected, allowEmpty, emptyLabel, selectedGoalValue, goalItems) {
-                items = lookupItemsForGoal(items, selectedGoalValue, goalItems || []);
+            function lookupOptions(items, selected, allowEmpty, emptyLabel, selectedGoalValue, goalItems, selectedMethod) {
+                let indexedItems = items.map(function (item, index) {
+                    return {item: item, goal: (goalItems[index] || {}).goal, method: item.method || (goalItems[index] || {}).method};
+                });
+                if (selectedMethod) indexedItems = indexedItems.filter(function (entry) { return entry.method === selectedMethod; });
+                let filteredItems = indexedItems.map(function (entry) { return entry.item; });
+                let filteredGoals = indexedItems.map(function (entry) { return {goal: entry.goal, method: entry.method}; });
+                filteredItems = lookupItemsForGoal(filteredItems, selectedGoalValue, filteredGoals);
                 let html = allowEmpty ? '<option value="">' + escapeHtml(emptyLabel) + '</option>' : "";
                 const selectedValue = String(selected || "");
                 let selectedExists = false;
-                items.forEach(function (item) {
+                const seen = new Set();
+                filteredItems.forEach(function (item) {
                     const value = String(item.value || "");
+                    if (seen.has(value)) return;
+                    seen.add(value);
                     const isSelected = value === selectedValue ? " selected" : "";
                     selectedExists = selectedExists || value === selectedValue;
                     html += '<option value="' + escapeHtml(value) + '"' + isSelected + '>' +
                         escapeHtml(item.label || value) + '</option>';
                 });
-                if (selectedValue && !selectedExists && !selectedGoalValue) {
+                if (selectedValue && !selectedExists) {
                     html += '<option value="' + escapeHtml(selectedValue) + '" selected>' +
                         escapeHtml(selectedValue) + '</option>';
                 }
                 return html;
+            }
+
+            function movementPrescription(item, slot) {
+                const saved = item.movement_prescriptions && item.movement_prescriptions[slot];
+                if (saved) return saved;
+                const legacy = item.prescription || {};
+                return {
+                    training_method: slot === "main" ? (item.training_method || "normal") : "normal",
+                    target_load_kg: slot === "main" ? (legacy.load_kg || "") : "",
+                    target_load_percent_1rm: slot === "main" ? (legacy.load_percent_1rm || "") : "",
+                    target_rpe: slot === "main" ? (legacy.rpe ?? "") : "",
+                    target_rir: slot === "main" ? (legacy.rir ?? "") : "",
+                    instruction: ""
+                };
+            }
+
+            function methodSelect(selected, slot) {
+                let html = '<select class="program-slot-method" data-slot="' + slot + '" aria-label="روش تمرین">';
+                methods.forEach(function (method) {
+                    html += '<option value="' + escapeHtml(method.value) + '"' +
+                        (method.value === (selected || "normal") ? " selected" : "") + '>' +
+                        escapeHtml(method.label) + '</option>';
+                });
+                return html + '</select>';
+            }
+
+            function intensityMarkup(item, slot, label, exerciseId) {
+                const saved = movementPrescription(item, slot);
+                const estimate = strengthEstimates[String(exerciseId || "")] || {};
+                return '<fieldset class="admin-program-intensity" data-intensity-slot="' + slot + '" data-e1rm="' + escapeHtml(estimate.e1rm_kg || "") + '" data-increment="' + escapeHtml(estimate.load_increment_kg || "0.5") + '">' +
+                    '<legend>روش و شدت ' + escapeHtml(label) + '</legend>' +
+                    '<label>روش تمرین' + methodSelect(saved.training_method, slot) + '</label>' +
+                    '<p class="admin-program-method-guidance" data-method-guidance aria-live="polite">' + escapeHtml(saved.instruction || methodNotes[saved.training_method] || "راهنمایی برای روش انتخاب‌شده ثبت نشده است.") + '</p>' +
+                    '<label>بار هدف (کیلوگرم)<input class="program-target-load" type="number" min="0" step="0.01" inputmode="decimal" value="' + escapeHtml(saved.target_load_kg || "") + '"></label>' +
+                    '<label>بار هدف (%1RM)<input class="program-target-percent" type="number" min="0.01" max="150" step="0.01" inputmode="decimal" value="' + escapeHtml(saved.target_load_percent_1rm || "") + '"></label>' +
+                    '<p class="admin-program-intensity__estimate" data-intensity-estimate>' + (estimate.e1rm_kg ? 'برآورد 1RM ثبت‌شده: ' + escapeHtml(estimate.e1rm_kg) + ' کیلوگرم' : 'برای این حرکت برآورد 1RM ثبت نشده است؛ مقدار بار را حدس نمی‌زنیم.') + '</p>' +
+                    '<label>RPE هدف<input class="program-target-rpe" type="number" min="0" max="10" step="1" inputmode="numeric" value="' + escapeHtml(saved.target_rpe ?? "") + '"></label>' +
+                    '<label>RIR هدف<input class="program-target-rir" type="number" min="0" max="10" step="1" inputmode="numeric" value="' + escapeHtml(saved.target_rir ?? "") + '"></label>' +
+                    '</fieldset>';
+            }
+
+            function refreshIntensityEstimates(itemElement) {
+                const exerciseSelectors = {
+                    main: ".program-item-exercise",
+                    superset: ".program-item-superset",
+                    third: ".program-item-third"
+                };
+                itemElement.querySelectorAll(".admin-program-intensity").forEach(function (panel) {
+                    const selector = exerciseSelectors[panel.dataset.intensitySlot];
+                    const exerciseId = itemElement.querySelector(selector).value;
+                    const estimate = strengthEstimates[String(exerciseId || "")] || {};
+                    panel.dataset.e1rm = estimate.e1rm_kg || "";
+                    panel.dataset.increment = estimate.load_increment_kg || "0.5";
+                    const percentInput = panel.querySelector(".program-target-percent");
+                    const output = panel.querySelector("[data-intensity-estimate]");
+                    if (!estimate.e1rm_kg) {
+                        output.textContent = "برای این حرکت برآورد 1RM ثبت نشده است؛ مقدار بار را حدس نمی‌زنیم.";
+                        return;
+                    }
+                    const percentage = Number(percentInput.value);
+                    let message = "برآورد 1RM ثبت‌شده: " + estimate.e1rm_kg + " کیلوگرم";
+                    if (percentage > 0) {
+                        const increment = Number(estimate.load_increment_kg || "0.5");
+                        const raw = Number(estimate.e1rm_kg) * percentage / 100;
+                        const suggested = increment > 0 ? Math.floor(raw / increment) * increment : raw;
+                        message += " · بار پیشنهادی محاسبه‌شده: " + suggested.toFixed(2) + " کیلوگرم (برای درج، مقدار بار را بازبینی کنید)";
+                    }
+                    output.textContent = message;
+                });
             }
 
             function movementValue(item, key, fallbackKey) {
@@ -305,107 +440,394 @@
                 return html;
             }
 
-            function render() {
-                daysRoot.innerHTML = state.days.map(function (day, dayIndex) {
-                    const items = Array.isArray(day.items) ? day.items : [];
-                    const dayBodyId = "program-day-body-" + dayIndex;
-                    return '<article class="admin-program-day" data-day-index="' + dayIndex + '" data-day-id="' + escapeHtml(day.id || "") + '">' +
-                        '<div class="admin-program-day__head">' +
-                        '<button type="button" class="admin-program-day__toggle" aria-label="نمایش/جمع کردن روز" aria-expanded="true" aria-controls="' + dayBodyId + '">' +
-                        '<span class="admin-program-day__toggle-icon" aria-hidden="true">⌄</span>' +
-                        '</button>' +
-                        '<input class="program-day-name admin-program-day__name" value="' + escapeHtml(day.name || ("روز " + (dayIndex + 1))) + '" placeholder="عنوان روز">' +
-                        '<button type="button" class="admin-secondary-btn admin-secondary-btn--small remove-day">حذف روز</button>' +
-                        '</div>' +
-                        '<div class="admin-program-day__body" id="' + dayBodyId + '">' +
-                        '<textarea class="program-day-notes admin-program-day__notes" rows="2" placeholder="توضیحات روز">' + escapeHtml(day.notes) + '</textarea>' +
-                        '<div class="admin-program-items">' +
-                        items.map(function (item, itemIndex) {
-                            const supersetBodyId = "program-item-" + dayIndex + "-" + itemIndex + "-superset";
-                            const thirdBodyId = "program-item-" + dayIndex + "-" + itemIndex + "-third";
-                            return '<div class="admin-program-item' + (item.exercise_type === "cardio" ? " admin-program-item--cardio" : "") + '" data-item-index="' + itemIndex + '" data-training-method="' + escapeHtml(item.training_method || "normal") + '">' +
-                                '<div class="admin-program-item__top"><strong>حرکت ' + (itemIndex + 1) + '</strong><button type="button" class="admin-secondary-btn admin-secondary-btn--small remove-item">حذف</button></div>' +
-                                '<div class="admin-program-item__grid">' +
-                                exercisePickerMarkup(item.exercise, false, "", item.body_part_filter, "program-item-exercise", "حرکت اصلی", "program-item-exercise-picker--main") +
-                                '<label>هدف حرکت<select class="program-item-goal">' + goalOptions(item.goal) + '</select></label>' +
-                                '<div class="admin-program-item__config-label">تنظیمات حرکت اصلی</div>' +
-                                '<label>ست حرکت اصلی<select class="program-item-sets">' + lookupOptions(sets, item.sets, false, "", item.goal, setGoals) + '</select></label>' +
-                                '<label>تکرار حرکت اصلی<select class="program-item-reps">' + lookupOptions(repetitions, item.reps, false, "", item.goal, repetitionGoals) + '</select></label>' +
-                                '<label>استراحت حرکت اصلی<select class="program-item-rest">' + lookupOptions(rests, item.rest, true, "بدون استراحت", item.goal, restGoals) + '</select></label>' +
-                                '<section class="admin-program-movement admin-program-movement--collapsed">' +
-                                '<button type="button" class="admin-program-movement__toggle" aria-expanded="false" aria-controls="' + supersetBodyId + '">' +
-                                '<span><strong>حرکت دوم سوپرست</strong><small>برای افزودن یا ویرایش حرکت دوم باز کنید</small></span>' +
-                                '<span class="admin-program-movement__toggle-icon" aria-hidden="true">⌄</span>' +
-                                '</button>' +
-                                '<div class="admin-program-movement__body" id="' + supersetBodyId + '" hidden>' +
-                                '<div class="admin-program-movement__wide">' + exercisePickerMarkup(item.superset_exercise, true, "بدون سوپرست", item.superset_body_part_filter, "program-item-superset", "حرکت دوم سوپرست", "") + '</div>' +
-                                '<div class="admin-program-item__config-label">تنظیمات حرکت دوم</div>' +
-                                '<label>ست حرکت دوم<select class="program-item-superset-sets">' + lookupOptions(sets, movementValue(item, "superset_sets", "sets"), false, "", item.goal, setGoals) + '</select></label>' +
-                                '<label>تکرار حرکت دوم<select class="program-item-superset-reps">' + lookupOptions(repetitions, movementValue(item, "superset_reps", "reps"), false, "", item.goal, repetitionGoals) + '</select></label>' +
-                                '<label>استراحت حرکت دوم<select class="program-item-superset-rest">' + lookupOptions(rests, movementValue(item, "superset_rest", "rest"), true, "بدون استراحت", item.goal, restGoals) + '</select></label>' +
-                                '</div></section>' +
-                                '<section class="admin-program-movement admin-program-movement--collapsed">' +
-                                '<button type="button" class="admin-program-movement__toggle" aria-expanded="false" aria-controls="' + thirdBodyId + '">' +
-                                '<span><strong>حرکت سوم</strong><small>برای افزودن یا ویرایش حرکت سوم باز کنید</small></span>' +
-                                '<span class="admin-program-movement__toggle-icon" aria-hidden="true">⌄</span>' +
-                                '</button>' +
-                                '<div class="admin-program-movement__body" id="' + thirdBodyId + '" hidden>' +
-                                '<div class="admin-program-movement__wide">' + exercisePickerMarkup(item.third_exercise, true, "بدون حرکت سوم", item.third_body_part_filter, "program-item-third", "حرکت سوم", "") + '</div>' +
-                                '<div class="admin-program-item__config-label">تنظیمات حرکت سوم</div>' +
-                                '<label>ست حرکت سوم<select class="program-item-third-sets">' + lookupOptions(sets, movementValue(item, "third_sets", "sets"), false, "", item.goal, setGoals) + '</select></label>' +
-                                '<label>تکرار حرکت سوم<select class="program-item-third-reps">' + lookupOptions(repetitions, movementValue(item, "third_reps", "reps"), false, "", item.goal, repetitionGoals) + '</select></label>' +
-                                '<label>استراحت حرکت سوم<select class="program-item-third-rest">' + lookupOptions(rests, movementValue(item, "third_rest", "rest"), true, "بدون استراحت", item.goal, restGoals) + '</select></label>' +
-                                '</div></section>' +
-                                '<label class="admin-program-item__wide">نکته<input class="program-item-note" value="' + escapeHtml(item.note || "") + '" placeholder="نکته یا توضیح حرکت"></label>' +
-                                '</div></div>';
-                        }).join("") +
-                        '</div><button type="button" class="admin-secondary-btn admin-secondary-btn--small add-item">+ افزودن حرکت</button>' +
+            function supplementUnitOptions(item) {
+                const options = Array.isArray(item.dose_unit_options) ? item.dose_unit_options : [];
+                let html = "";
+                options.forEach(function (entry) {
+                    const value = String(entry[0] || "");
+                    html += '<option value="' + escapeHtml(value) + '"' + (value === String(item.dose_unit || "") ? " selected" : "") + '>' + escapeHtml(entry[1] || value) + '</option>';
+                });
+                if (item.dose_unit && !options.some(function (entry) { return String(entry[0]) === String(item.dose_unit); })) {
+                    html += '<option value="' + escapeHtml(item.dose_unit) + '" selected>' + escapeHtml(item.dose_unit) + '</option>';
+                }
+                return html;
+            }
+
+            function renderSupplements() {
+                const selectedIds = new Set(state.supplements.map(function (item) { return String(item.supplement_id); }));
+                const choice = document.getElementById("program-supplement-choice");
+                choice.innerHTML = '<option value="">یک مکمل انتخاب کنید</option>' + supplementCatalog
+                    .filter(function (item) { return !selectedIds.has(String(item.supplement_id)); })
+                    .map(function (item) {
+                        return '<option value="' + escapeHtml(item.supplement_id) + '">' + escapeHtml(item.name) + '</option>';
+                    }).join("");
+                supplementsRoot.innerHTML = state.supplements.map(function (item, index) {
+                    const reasons = (item.review_reasons || []).map(function (reason) { return '<li>' + escapeHtml(reason) + '</li>'; }).join("");
+                    return '<article class="admin-program-supplement-card" data-supplement-index="' + index + '">' +
+                        '<header><div><h3>' + escapeHtml(item.name || "مکمل") + '</h3><p>' + escapeHtml(item.active_ingredient || item.category_label || "") + '</p></div>' +
+                        '<button type="button" class="admin-secondary-btn admin-secondary-btn--small remove-program-supplement">حذف</button></header>' +
+                        (reasons ? '<ul class="admin-program-supplement-card__reviews">' + reasons + '</ul>' : '') +
+                        '<div class="admin-program-supplement-card__fields">' +
+                        '<label>مقدار مصرف<input class="program-supplement-dose" type="number" min="0.01" step="0.01" value="' + escapeHtml(item.dose || "") + '"></label>' +
+                        '<label>واحد مصرف<select class="program-supplement-unit">' + supplementUnitOptions(item) + '</select></label>' +
+                        '<label>دفعات مصرف<input class="program-supplement-frequency" maxlength="120" value="' + escapeHtml(item.frequency || "") + '"></label>' +
+                        '<label>زمان مصرف<input class="program-supplement-timing" maxlength="120" value="' + escapeHtml(item.timing || "") + '"></label>' +
+                        (item.review_required ? '<label class="admin-program-supplement-card__wide">یادداشت بازبینی انسانی<textarea class="program-supplement-review-note" maxlength="2000" rows="2" required>' + escapeHtml(item.review_note || "") + '</textarea></label>' : '<textarea class="program-supplement-review-note" hidden>' + escapeHtml(item.review_note || "") + '</textarea>') +
+                        '<label class="admin-program-supplement-card__confirm"><input class="program-supplement-confirm" type="checkbox" required' + (item.confirmed ? ' checked' : '') + '> تأیید می‌کنم این مکمل را پس از بررسی ایمنی به برنامه اضافه کنم.</label>' +
                         '</div></article>';
                 }).join("");
+            }
+
+            function firstCatalogValue(values, goals, goal, method) {
+                const matches = values.map(function (item, index) {
+                    return {item: item, goal: (goals[index] || {}).goal, method: item.method || (goals[index] || {}).method};
+                }).filter(function (entry) { return entry.method === method; });
+                const compatible = lookupItemsForGoal(matches.map(function (entry) { return entry.item; }), goal, matches);
+                return compatible.length ? compatible[0].value : "";
+            }
+
+            function suggestSlotPrescription(item, slot, method) {
+                const suffix = slot === "main" ? "" : slot === "superset" ? "superset_" : "third_";
+                const definitions = [
+                    [sets, setGoals, suffix + "sets"],
+                    [repetitions, repetitionGoals, suffix + "reps"],
+                    [rests, restGoals, suffix + "rest"]
+                ];
+                definitions.forEach(function (entry) {
+                    const suggestion = firstCatalogValue(entry[0], entry[1], item.goal, method);
+                    if (suggestion) item[entry[2]] = suggestion;
+                });
+            }
+
+            function movementPanelKey(item, slot) {
+                return item._editorKey + ":" + slot;
+            }
+
+            function movementFilter(item, slot) {
+                return slot === "main" ? (item.body_part_filter || "") : (item[slot + "_body_part_filter"] || "");
+            }
+
+            function applyMovementCatalogs(data) {
+                goals = data.goal_catalog || [];
+                exercises = data.exercise_catalog || [];
+                cardioExercises = data.cardio_catalog || [];
+                bodyParts = data.body_part_catalog || [];
+                sets = data.set_catalog || [];
+                setGoals = data.set_goal_catalog || [];
+                repetitions = data.repetition_catalog || [];
+                repetitionGoals = data.repetition_goal_catalog || [];
+                rests = data.rest_catalog || [];
+                restGoals = data.rest_goal_catalog || [];
+                methods = data.method_options || [];
+                methodNotes = data.method_notes || {};
+                strengthEstimates = data.strength_estimates || {};
+            }
+
+            function movementFieldsMarkup(item, slot, catalogData) {
+                const suffix = slot === "main" ? "" : slot === "superset" ? "superset_" : "third_";
+                const method = movementPrescription(item, slot).training_method || "normal";
+                const isMain = slot === "main";
+                const movementLabel = isMain ? "حرکت اصلی" : slot === "superset" ? "حرکت دوم سوپرست" : "حرکت سوم";
+                const exerciseField = isMain ? "exercise" : suffix + "exercise";
+                const exerciseFilter = movementFilter(item, slot);
+                const exerciseKey = isMain ? "program-item-exercise" : slot === "superset" ? "program-item-superset" : "program-item-third";
+                const exerciseId = item[exerciseField] || "";
+                let html = '<div class="admin-program-movement__fields admin-program-item__grid">' +
+                    '<div class="admin-program-movement__wide">' + exercisePickerMarkup(
+                        exerciseId,
+                        !isMain,
+                        isMain ? "" : slot === "superset" ? "بدون سوپرست" : "بدون حرکت سوم",
+                        exerciseFilter,
+                        exerciseKey,
+                        movementLabel,
+                        isMain ? "program-item-exercise-picker--main" : "",
+                        catalogData
+                    ) + '</div>';
+
+                if (isMain) {
+                    html += '<label>هدف حرکت<select class="program-item-goal">' + goalOptions(item.goal) + '</select></label>' +
+                        '<label class="admin-program-group-method">روش گروهی<select class="program-group-method"><option value=""' + (!item.group_method ? ' selected' : '') + '>بدون گروه</option><option value="super_set"' + (item.group_method === 'super_set' ? ' selected' : '') + '>سوپرست</option><option value="triset"' + (item.group_method === 'triset' ? ' selected' : '') + '>تری‌ست</option></select></label>';
+                }
+
+                html += '<div class="admin-program-item__config-label">تنظیمات ' + escapeHtml(movementLabel) + '</div>' +
+                    '<label>ست ' + escapeHtml(movementLabel) + '<select class="program-item-' + suffix.replace("_", "-") + 'sets">' + lookupOptions(sets, movementValue(item, suffix + "sets", "sets"), false, "", item.goal, setGoals, method) + '</select></label>' +
+                    '<label>تکرار ' + escapeHtml(movementLabel) + '<select class="program-item-' + suffix.replace("_", "-") + 'reps">' + lookupOptions(repetitions, movementValue(item, suffix + "reps", "reps"), false, "", item.goal, repetitionGoals, method) + '</select></label>' +
+                    '<label>استراحت ' + escapeHtml(movementLabel) + '<select class="program-item-' + suffix.replace("_", "-") + 'rest">' + lookupOptions(rests, movementValue(item, suffix + "rest", "rest"), true, "بدون استراحت", item.goal, restGoals, method) + '</select></label>' +
+                    intensityMarkup(item, slot, movementLabel, exerciseId);
+
+                if (isMain) {
+                    html += '<label class="admin-program-item__wide">نکته<input class="program-item-note" value="' + escapeHtml(item.note || "") + '" placeholder="نکته یا توضیح حرکت"></label>';
+                }
+                return html + '</div>';
+            }
+
+            function movementPanelStatus(panelKey) {
+                const error = movementErrorCache.get(panelKey);
+                if (error) {
+                    return '<div class="admin-program-movement__status admin-program-movement__status--error" role="alert"><span>' + escapeHtml(error) + '</span><button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-movement-retry>تلاش دوباره</button></div>';
+                }
+                return '<p class="admin-program-movement__status" role="status">در حال بارگذاری تنظیمات حرکت…</p>';
+            }
+
+            function movementPanelMarkup(item, slot, dayIndex, itemIndex) {
+                const panelKey = movementPanelKey(item, slot);
+                const bodyId = "program-" + item._editorKey + "-" + slot + "-body";
+                const isExpanded = expandedMovementPanels.has(panelKey);
+                const catalogData = movementCatalogCache.get(panelKey);
+                const exerciseNameKey = slot === "main" ? "exercise_name" : slot + "_exercise_name";
+                const selectedName = item[exerciseNameKey] || "برای انتخاب یا ویرایش حرکت باز کنید";
+                const label = slot === "main" ? "حرکت اصلی" : slot === "superset" ? "حرکت دوم سوپرست" : "حرکت سوم";
+                const optionalClass = slot === "main" ? "" : " admin-program-movement--optional";
+                let bodyMarkup = "";
+                if (catalogData) {
+                    bodyMarkup = movementFieldsMarkup(item, slot, catalogData);
+                } else if (isExpanded) {
+                    bodyMarkup = movementPanelStatus(panelKey);
+                }
+                return '<section class="admin-program-movement admin-program-movement--' + slot + optionalClass + (isExpanded ? "" : " admin-program-movement--collapsed") + '" data-slot="' + slot + '" data-panel-key="' + escapeHtml(panelKey) + '">' +
+                    '<button type="button" class="admin-program-movement__toggle" aria-expanded="' + String(isExpanded) + '" aria-controls="' + escapeHtml(bodyId) + '">' +
+                    '<span><strong>' + escapeHtml(label) + '</strong><small>' + escapeHtml(selectedName) + '</small></span>' +
+                    '<span class="admin-program-movement__toggle-icon" aria-hidden="true">⌄</span>' +
+                    '</button>' +
+                    '<div class="admin-program-movement__body" id="' + escapeHtml(bodyId) + '"' + (isExpanded ? '' : ' hidden') + (catalogData ? '' : ' aria-busy="' + String(isExpanded) + '"') + '>' + bodyMarkup + '</div>' +
+                    '</section>';
+            }
+
+            function findItemByEditorKey(editorKey) {
+                for (let dayIndex = 0; dayIndex < state.days.length; dayIndex++) {
+                    const item = (state.days[dayIndex].items || []).find(function (candidate) {
+                        return candidate._editorKey === editorKey;
+                    });
+                    if (item) return item;
+                }
+                return null;
+            }
+
+            function findMovementPanel(panelKey, fallback) {
+                if (fallback && fallback.isConnected) return fallback;
+                return daysRoot.querySelector('[data-panel-key="' + panelKey + '"]');
+            }
+
+            function loadMovementPanel(panel, force) {
+                if (!panel || !panel.isConnected) return Promise.resolve(null);
+                const itemElement = panel.closest(".admin-program-item");
+                const item = state.days[Number(itemElement.closest(".admin-program-day").dataset.dayIndex)].items[Number(itemElement.dataset.itemIndex)];
+                const slot = panel.dataset.slot;
+                const panelKey = panel.dataset.panelKey;
+                const cached = movementCatalogCache.get(panelKey);
+                const body = panel.querySelector(".admin-program-movement__body");
+                if (cached && !force) {
+                    applyMovementCatalogs(cached);
+                    body.innerHTML = movementFieldsMarkup(item, slot, cached);
+                    body.removeAttribute("aria-busy");
+                    return Promise.resolve(cached);
+                }
+                if (!force && movementRequestCache.has(panelKey)) return movementRequestCache.get(panelKey);
+
+                const version = (movementRequestVersions.get(panelKey) || 0) + 1;
+                movementRequestVersions.set(panelKey, version);
+                movementErrorCache.delete(panelKey);
+                body.setAttribute("aria-busy", "true");
+                body.innerHTML = movementPanelStatus(panelKey);
+                const bodyPartFilter = movementFilter(item, slot);
+                const exerciseType = bodyPartFilter === "cardio" ? "cardio" : "strength";
+                const url = new URL(movementOptionsUrl, window.location.href);
+                url.searchParams.set("slot", slot);
+                url.searchParams.set("exercise_type", exerciseType);
+                url.searchParams.set("body_part_id", bodyPartFilter);
+
+                const request = fetch(url.toString(), {
+                    credentials: "same-origin",
+                    headers: {"Accept": "application/json"}
+                }).then(async function (response) {
+                    let data = {};
+                    try { data = await response.json(); } catch (error) { data = {}; }
+                    if (!response.ok) throw new Error(data.error || "بارگذاری تنظیمات حرکت انجام نشد.");
+                    if (data.slot !== slot) throw new Error("پاسخ دریافتی با بخش انتخاب‌شده هماهنگ نیست.");
+                    if (movementRequestVersions.get(panelKey) !== version) return null;
+                    const latestItem = findItemByEditorKey(item._editorKey);
+                    if (!latestItem) return null;
+                    movementCatalogCache.set(panelKey, data);
+                    movementErrorCache.delete(panelKey);
+                    applyMovementCatalogs(data);
+                    const destinationPanel = findMovementPanel(panelKey, panel);
+                    if (destinationPanel) {
+                        const destinationBody = destinationPanel.querySelector(".admin-program-movement__body");
+                        destinationBody.innerHTML = movementFieldsMarkup(latestItem, slot, data);
+                        destinationBody.removeAttribute("aria-busy");
+                    }
+                    return data;
+                }).catch(function (error) {
+                    if (movementRequestVersions.get(panelKey) !== version) return null;
+                    movementErrorCache.set(panelKey, error.message || "بارگذاری تنظیمات حرکت انجام نشد.");
+                    const destinationPanel = findMovementPanel(panelKey, panel);
+                    if (destinationPanel) {
+                        const destinationBody = destinationPanel.querySelector(".admin-program-movement__body");
+                        destinationBody.innerHTML = movementPanelStatus(panelKey);
+                        destinationBody.removeAttribute("aria-busy");
+                    }
+                    return null;
+                }).finally(function () {
+                    if (movementRequestVersions.get(panelKey) === version) movementRequestCache.delete(panelKey);
+                });
+                movementRequestCache.set(panelKey, request);
+                return request;
+            }
+
+            function renderDayPager() {
+                const pageButtons = state.days.map(function (day, index) {
+                    const current = index === activeDayIndex;
+                    return '<button type="button" class="admin-program-day-pager__page" data-day-page="' + index + '"' +
+                        (current ? ' aria-current="page"' : '') + '>' +
+                        escapeHtml(day.name || ("روز " + (index + 1))) + '</button>';
+                }).join("");
+                return '<nav class="admin-program-day-pager" aria-label="صفحه‌بندی روزهای برنامه">' +
+                    '<button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-day-step="-1"' + (activeDayIndex <= 0 ? ' disabled' : '') + '>روز قبل</button>' +
+                    '<span class="admin-program-day-pager__position" aria-live="polite">روز ' + (activeDayIndex + 1) + ' از ' + state.days.length + '</span>' +
+                    '<div class="admin-program-day-pager__pages">' + pageButtons + '</div>' +
+                    '<button type="button" class="admin-secondary-btn admin-secondary-btn--small" data-day-step="1"' + (activeDayIndex >= state.days.length - 1 ? ' disabled' : '') + '>روز بعد</button>' +
+                    '</nav>';
+            }
+
+            function renderActiveDay() {
+                if (!state.days.length) state.days.push({name: "روز اول", notes: "", items: []});
+                activeDayIndex = Math.max(0, Math.min(activeDayIndex, state.days.length - 1));
+                const day = state.days[activeDayIndex];
+                const items = Array.isArray(day.items) ? day.items : [];
+                return '<article class="admin-program-day" data-day-index="' + activeDayIndex + '" data-day-id="' + escapeHtml(day.id || "") + '">' +
+                    '<div class="admin-program-day__head">' +
+                    '<span class="admin-program-day__current">روز ' + (activeDayIndex + 1) + ' از ' + state.days.length + '</span>' +
+                    '<input class="program-day-name admin-program-day__name" aria-label="عنوان روز تمرین" value="' + escapeHtml(day.name || ("روز " + (activeDayIndex + 1))) + '" placeholder="عنوان روز">' +
+                    '<button type="button" class="admin-secondary-btn admin-secondary-btn--small remove-day"' + (state.days.length <= 1 ? ' disabled' : '') + '>حذف روز</button>' +
+                    '</div>' +
+                    '<div class="admin-program-day__body">' +
+                    '<textarea class="program-day-notes admin-program-day__notes" aria-label="توضیحات روز" rows="2" placeholder="توضیحات روز">' + escapeHtml(day.notes || "") + '</textarea>' +
+                    '<div class="admin-program-items">' +
+                    items.map(function (item, itemIndex) {
+                        if (!item._editorKey) item._editorKey = "movement-" + editorKeyCounter++;
+                        return '<div class="admin-program-item' + (item.exercise_type === "cardio" ? " admin-program-item--cardio" : "") + '" data-item-index="' + itemIndex + '" data-editor-key="' + escapeHtml(item._editorKey) + '">' +
+                            '<div class="admin-program-item__top"><strong>ردیف ' + (itemIndex + 1) + '</strong><button type="button" class="admin-secondary-btn admin-secondary-btn--small remove-item">حذف حرکت</button></div>' +
+                            '<div class="admin-program-item__movements">' +
+                            movementPanelMarkup(item, "main", activeDayIndex, itemIndex) +
+                            movementPanelMarkup(item, "superset", activeDayIndex, itemIndex) +
+                            movementPanelMarkup(item, "third", activeDayIndex, itemIndex) +
+                            '</div></div>';
+                    }).join("") +
+                    '</div><button type="button" class="admin-secondary-btn admin-secondary-btn--small add-item">+ افزودن حرکت</button>' +
+                    '</div></article>';
+            }
+
+            function render() {
+                activeDayIndex = Math.max(0, Math.min(activeDayIndex, state.days.length - 1));
+                daysRoot.innerHTML = renderDayPager() + renderActiveDay();
 
                 correctivesRoot.innerHTML = state.correctives.map(function (item, index) {
                     return '<div class="admin-program-corrective" data-corrective-index="' + index + '">' +
                         '<select class="program-corrective-exercise">' + correctiveOptions(item.corrective_exercise) + '</select>' +
                         '<select class="program-corrective-phase"><option value="warmup"' + (item.phase === "warmup" ? " selected" : "") + '>حین گرم کردن</option><option value="cooldown"' + (item.phase === "cooldown" ? " selected" : "") + '>حین سرد کردن</option></select>' +
-                        '<select class="program-corrective-sets">' + lookupOptions(sets, item.sets, true, "بدون ست") + '</select>' +
-                        '<select class="program-corrective-reps">' + lookupOptions(repetitions, item.reps, true, "تکرار/مدت") + '</select>' +
+                        '<select class="program-corrective-sets">' + lookupOptions(correctiveSets, item.sets, true, "بدون ست") + '</select>' +
+                        '<select class="program-corrective-reps">' + lookupOptions(correctiveRepetitions, item.reps, true, "تکرار/مدت") + '</select>' +
                         '<input class="program-corrective-note" value="' + escapeHtml(item.note || "") + '" placeholder="نکته">' +
                         '<button type="button" class="admin-secondary-btn admin-secondary-btn--small remove-corrective">حذف</button>' +
                         '</div>';
                 }).join("");
+                renderSupplements();
+                daysRoot.querySelectorAll(".admin-program-item").forEach(refreshIntensityEstimates);
             }
 
             function collect() {
-                state.days = Array.from(daysRoot.querySelectorAll(".admin-program-day")).map(function (dayElement) {
-                    return {
+                const dayElement = daysRoot.querySelector(".admin-program-day");
+                if (dayElement) {
+                    const dayIndex = Number(dayElement.dataset.dayIndex);
+                    const previousDay = state.days[dayIndex] || {};
+                    state.days[dayIndex] = Object.assign({}, previousDay, {
                         id: dayElement.dataset.dayId || null,
                         name: dayElement.querySelector(".program-day-name").value.trim(),
                         notes: dayElement.querySelector(".program-day-notes").value.trim(),
-                        items: Array.from(dayElement.querySelectorAll(".admin-program-item")).map(function (itemElement) {
-                            return {
-                                training_method: itemElement.dataset.trainingMethod || "normal",
-                                exercise: itemElement.querySelector(".program-item-exercise").value,
-                                exercise_type: itemElement.querySelector(".program-item-body-part-filter-select[data-exercise-key='program-item-exercise']").value === "cardio" ? "cardio" : "strength",
-                                body_part_filter: itemElement.querySelector(".program-item-body-part-filter-select[data-exercise-key='program-item-exercise']").value,
-                                goal: itemElement.querySelector(".program-item-goal").value,
-                                superset_exercise: itemElement.querySelector(".program-item-superset").value,
-                                superset_body_part_filter: itemElement.querySelector(".program-item-body-part-filter-select[data-exercise-key='program-item-superset']").value,
-                                third_exercise: itemElement.querySelector(".program-item-third").value,
-                                third_body_part_filter: itemElement.querySelector(".program-item-body-part-filter-select[data-exercise-key='program-item-third']").value,
-                                sets: itemElement.querySelector(".program-item-sets").value,
-                                reps: itemElement.querySelector(".program-item-reps").value,
-                                rest: itemElement.querySelector(".program-item-rest").value,
-                                superset_sets: itemElement.querySelector(".program-item-superset-sets").value,
-                                superset_reps: itemElement.querySelector(".program-item-superset-reps").value,
-                                superset_rest: itemElement.querySelector(".program-item-superset-rest").value,
-                                third_sets: itemElement.querySelector(".program-item-third-sets").value,
-                                third_reps: itemElement.querySelector(".program-item-third-reps").value,
-                                third_rest: itemElement.querySelector(".program-item-third-rest").value,
-                                note: itemElement.querySelector(".program-item-note").value.trim()
-                            };
+                        items: Array.from(dayElement.querySelectorAll(".admin-program-item")).map(function (itemElement, itemIndex) {
+                            const previousItem = (previousDay.items || [])[itemIndex] || {};
+                            const movementPrescriptions = Object.assign({}, previousItem.movement_prescriptions || {});
+                            ["main", "superset", "third"].forEach(function (slot) {
+                                const intensityPanel = itemElement.querySelector('[data-intensity-slot="' + slot + '"]');
+                                if (!intensityPanel) return;
+                                const methodInput = intensityPanel.querySelector(".program-slot-method");
+                                if (!methodInput) return;
+                                movementPrescriptions[slot] = {
+                                    training_method: methodInput.value,
+                                    instruction: methodNotes[methodInput.value] || "",
+                                    target_load_kg: intensityPanel.querySelector(".program-target-load").value,
+                                    target_load_percent_1rm: intensityPanel.querySelector(".program-target-percent").value,
+                                    target_rpe: intensityPanel.querySelector(".program-target-rpe").value,
+                                    target_rir: intensityPanel.querySelector(".program-target-rir").value
+                                };
+                            });
+                            const mainPrescription = movementPrescriptions.main || {};
+                            const legacyPrescription = Object.assign({}, previousItem.prescription || {}, {
+                                load_kg: mainPrescription.target_load_kg === undefined ? (previousItem.prescription || {}).load_kg || "" : mainPrescription.target_load_kg,
+                                load_percent_1rm: mainPrescription.target_load_percent_1rm === undefined ? (previousItem.prescription || {}).load_percent_1rm || "" : mainPrescription.target_load_percent_1rm,
+                                rpe: mainPrescription.target_rpe === undefined ? (previousItem.prescription || {}).rpe || "" : mainPrescription.target_rpe,
+                                rir: mainPrescription.target_rir === undefined ? (previousItem.prescription || {}).rir || "" : mainPrescription.target_rir
+                            });
+                            const mainIntensityLoaded = Boolean(itemElement.querySelector('[data-intensity-slot="main"] .program-slot-method'));
+                            const storedMainPrescription = movementPrescriptions.main || previousItem.prescription || {};
+                            const mainTargetLoad = mainIntensityLoaded ? (mainPrescription.target_load_kg || "") : (storedMainPrescription.target_load_kg || storedMainPrescription.load_kg || "");
+                            const mainTargetPercent = mainIntensityLoaded ? (mainPrescription.target_load_percent_1rm || "") : (storedMainPrescription.target_load_percent_1rm || storedMainPrescription.load_percent_1rm || "");
+                            const mainTargetRpe = mainIntensityLoaded ? (mainPrescription.target_rpe || "") : (storedMainPrescription.target_rpe ?? storedMainPrescription.rpe ?? "");
+                            const mainTargetRir = mainIntensityLoaded ? (mainPrescription.target_rir || "") : (storedMainPrescription.target_rir ?? storedMainPrescription.rir ?? "");
+                            legacyPrescription.load_kg = mainTargetLoad;
+                            legacyPrescription.load_percent_1rm = mainTargetPercent;
+                            legacyPrescription.rpe = mainTargetRpe;
+                            legacyPrescription.rir = mainTargetRir;
+                            function value(selector, fallback) {
+                                const control = itemElement.querySelector(selector);
+                                return control ? control.value : (fallback === undefined || fallback === null ? "" : fallback);
+                            }
+                            function selectedName(selector, fallback) {
+                                const control = itemElement.querySelector(selector);
+                                if (!control) return fallback || "";
+                                if (!control.value) return "";
+                                return control.options[control.selectedIndex] ? control.options[control.selectedIndex].textContent.trim() : (fallback || "");
+                            }
+                            const mainFilter = value(".program-item-body-part-filter-select[data-exercise-key='program-item-exercise']", previousItem.body_part_filter || "");
+                            const supersetFilter = value(".program-item-body-part-filter-select[data-exercise-key='program-item-superset']", previousItem.superset_body_part_filter || "");
+                            const thirdFilter = value(".program-item-body-part-filter-select[data-exercise-key='program-item-third']", previousItem.third_body_part_filter || "");
+                            const mainExercise = value(".program-item-exercise", previousItem.exercise || "");
+                            const supersetExercise = value(".program-item-superset", previousItem.superset_exercise || "");
+                            const thirdExercise = value(".program-item-third", previousItem.third_exercise || "");
+                            return Object.assign({}, previousItem, {
+                                training_method: mainPrescription.training_method || previousItem.training_method || "normal",
+                                group_method: value(".program-group-method", previousItem.group_method || ""),
+                                movement_prescriptions: movementPrescriptions,
+                                prescription: legacyPrescription,
+                                target_load_kg: mainTargetLoad,
+                                target_load_percent_1rm: mainTargetPercent,
+                                target_rpe: mainTargetRpe,
+                                target_rir: mainTargetRir,
+                                exercise: mainExercise,
+                                exercise_name: selectedName(".program-item-exercise", previousItem.exercise_name),
+                                exercise_type: mainFilter === "cardio" ? "cardio" : "strength",
+                                body_part_filter: mainFilter,
+                                goal: value(".program-item-goal", previousItem.goal || ""),
+                                superset_exercise: supersetExercise,
+                                superset_exercise_name: selectedName(".program-item-superset", previousItem.superset_exercise_name),
+                                superset_body_part_filter: supersetFilter,
+                                third_exercise: thirdExercise,
+                                third_exercise_name: selectedName(".program-item-third", previousItem.third_exercise_name),
+                                third_body_part_filter: thirdFilter,
+                                sets: value(".program-item-sets", previousItem.sets),
+                                reps: value(".program-item-reps", previousItem.reps),
+                                rest: value(".program-item-rest", previousItem.rest),
+                                superset_sets: value(".program-item-superset-sets", previousItem.superset_sets),
+                                superset_reps: value(".program-item-superset-reps", previousItem.superset_reps),
+                                superset_rest: value(".program-item-superset-rest", previousItem.superset_rest),
+                                third_sets: value(".program-item-third-sets", previousItem.third_sets),
+                                third_reps: value(".program-item-third-reps", previousItem.third_reps),
+                                third_rest: value(".program-item-third-rest", previousItem.third_rest),
+                                note: value(".program-item-note", previousItem.note || "").trim()
+                            });
                         })
-                    };
-                });
+                    });
+                }
                 state.correctives = Array.from(correctivesRoot.querySelectorAll(".admin-program-corrective")).map(function (element) {
                     return {
                         corrective_exercise: element.querySelector(".program-corrective-exercise").value,
@@ -415,13 +837,27 @@
                         note: element.querySelector(".program-corrective-note").value.trim()
                     };
                 });
-                daysInput.value = JSON.stringify(state.days);
+                state.supplements = Array.from(supplementsRoot.querySelectorAll(".admin-program-supplement-card")).map(function (element) {
+                    const index = Number(element.dataset.supplementIndex);
+                    const previous = state.supplements[index] || {};
+                    return Object.assign({}, previous, {
+                        dose: element.querySelector(".program-supplement-dose").value,
+                        dose_unit: element.querySelector(".program-supplement-unit").value,
+                        frequency: element.querySelector(".program-supplement-frequency").value.trim(),
+                        timing: element.querySelector(".program-supplement-timing").value.trim(),
+                        review_note: element.querySelector(".program-supplement-review-note").value.trim(),
+                        confirmed: element.querySelector(".program-supplement-confirm").checked
+                    });
+                });
+                daysInput.value = JSON.stringify(serializableDays());
                 correctivesInput.value = JSON.stringify(state.correctives);
+                supplementsInput.value = JSON.stringify(state.supplements);
             }
 
             document.getElementById("add-day").addEventListener("click", function () {
                 collect();
                 state.days.push({name: "روز " + (state.days.length + 1), notes: "", items: []});
+                activeDayIndex = state.days.length - 1;
                 render();
             });
             document.getElementById("add-corrective").addEventListener("click", function () {
@@ -429,15 +865,63 @@
                 state.correctives.push({corrective_exercise: "", phase: "warmup", sets: "", reps: "", note: ""});
                 render();
             });
+            document.getElementById("add-program-supplement").addEventListener("click", function () {
+                collect();
+                const selectedId = document.getElementById("program-supplement-choice").value;
+                const selected = supplementCatalog.find(function (item) { return String(item.supplement_id) === String(selectedId); });
+                if (!selected || state.supplements.some(function (item) { return String(item.supplement_id) === String(selected.supplement_id); })) return;
+                state.supplements.push(Object.assign({}, selected, {
+                    source: "manual",
+                    dose: selected.dose || "",
+                    confirmed: false,
+                    review_note: ""
+                }));
+                render();
+            });
+            supplementsRoot.addEventListener("click", function (event) {
+                const remove = event.target.closest(".remove-program-supplement");
+                if (!remove) return;
+                collect();
+                state.supplements.splice(Number(remove.closest(".admin-program-supplement-card").dataset.supplementIndex), 1);
+                render();
+            });
             daysRoot.addEventListener("click", function (event) {
-                const disclosureToggle = event.target.closest(".admin-program-day__toggle, .admin-program-movement__toggle");
+                const pageButton = event.target.closest("[data-day-page]");
+                const pageStep = event.target.closest("[data-day-step]");
+                if (pageButton || pageStep) {
+                    collect();
+                    activeDayIndex = pageButton
+                        ? Number(pageButton.dataset.dayPage)
+                        : activeDayIndex + Number(pageStep.dataset.dayStep);
+                    activeDayIndex = Math.max(0, Math.min(activeDayIndex, state.days.length - 1));
+                    render();
+                    const currentPage = daysRoot.querySelector('[data-day-page="' + activeDayIndex + '"]');
+                    if (currentPage) currentPage.focus({preventScroll: true});
+                    return;
+                }
+
+                const retryButton = event.target.closest("[data-movement-retry]");
+                if (retryButton) {
+                    loadMovementPanel(retryButton.closest(".admin-program-movement"), true);
+                    return;
+                }
+
+                const disclosureToggle = event.target.closest(".admin-program-movement__toggle");
                 if (disclosureToggle) {
                     const target = document.getElementById(disclosureToggle.getAttribute("aria-controls"));
                     if (!target) return;
                     const isExpanded = disclosureToggle.getAttribute("aria-expanded") === "true";
+                    const section = disclosureToggle.closest(".admin-program-movement");
+                    const panelKey = section.dataset.panelKey;
                     disclosureToggle.setAttribute("aria-expanded", String(!isExpanded));
                     target.hidden = isExpanded;
-                    disclosureToggle.closest(".admin-program-day, .admin-program-movement").classList.toggle("is-collapsed", isExpanded);
+                    section.classList.toggle("is-collapsed", isExpanded);
+                    if (isExpanded) {
+                        expandedMovementPanels.delete(panelKey);
+                    } else {
+                        expandedMovementPanels.add(panelKey);
+                        loadMovementPanel(section, false);
+                    }
                     return;
                 }
                 const day = event.target.closest(".admin-program-day");
@@ -447,15 +931,31 @@
                 collect();
                 const dayIndex = Number(day.dataset.dayIndex);
                 if (action.classList.contains("remove-day")) {
-                    if (state.days.length > 1) state.days.splice(dayIndex, 1);
+                    if (state.days.length > 1) {
+                        (state.days[dayIndex].items || []).forEach(function (item) {
+                            ["main", "superset", "third"].forEach(function (slot) {
+                                const panelKey = movementPanelKey(item, slot);
+                                movementCatalogCache.delete(panelKey);
+                                movementRequestVersions.set(panelKey, (movementRequestVersions.get(panelKey) || 0) + 1);
+                                movementRequestCache.delete(panelKey);
+                                movementErrorCache.delete(panelKey);
+                                expandedMovementPanels.delete(panelKey);
+                            });
+                        });
+                        state.days.splice(dayIndex, 1);
+                        activeDayIndex = Math.min(activeDayIndex, state.days.length - 1);
+                    }
                 } else if (action.classList.contains("add-item")) {
-                    state.days[dayIndex].items.push({
+                    const newItem = {
                         exercise: "",
                         exercise_type: "strength",
+                        exercise_name: "",
                         body_part_filter: "",
                         superset_exercise: "",
+                        superset_exercise_name: "",
                         superset_body_part_filter: "",
                         third_exercise: "",
+                        third_exercise_name: "",
                         third_body_part_filter: "",
                         sets: "",
                         reps: "",
@@ -466,10 +966,24 @@
                         third_sets: "",
                         third_reps: "",
                         third_rest: "",
-                        note: ""
-                    });
+                        note: "",
+                        group_method: ""
+                    };
+                    newItem._editorKey = "movement-" + editorKeyCounter++;
+                    state.days[dayIndex].items.push(newItem);
                 } else if (action.classList.contains("remove-item")) {
                     const itemIndex = Number(action.closest(".admin-program-item").dataset.itemIndex);
+                    const removedItem = state.days[dayIndex].items[itemIndex];
+                    if (removedItem) {
+                        ["main", "superset", "third"].forEach(function (slot) {
+                            const panelKey = movementPanelKey(removedItem, slot);
+                            movementCatalogCache.delete(panelKey);
+                            movementRequestVersions.set(panelKey, (movementRequestVersions.get(panelKey) || 0) + 1);
+                            movementRequestCache.delete(panelKey);
+                            movementErrorCache.delete(panelKey);
+                            expandedMovementPanels.delete(panelKey);
+                        });
+                    }
                     state.days[dayIndex].items.splice(itemIndex, 1);
                 }
                 render();
@@ -490,21 +1004,31 @@
                 select.dataset.loaded = "true";
             });
             daysRoot.addEventListener("change", function (event) {
+                if (event.target.matches(".program-day-name")) {
+                    collect();
+                    const currentPage = daysRoot.querySelector('[data-day-page="' + activeDayIndex + '"]');
+                    if (currentPage) currentPage.textContent = event.target.value.trim() || ("روز " + (activeDayIndex + 1));
+                    return;
+                }
                 if (event.target.matches(".program-item-body-part-filter-select")) {
                     collect();
                     const itemElement = event.target.closest(".admin-program-item");
                     const dayElement = event.target.closest(".admin-program-day");
                     const item = state.days[Number(dayElement.dataset.dayIndex)].items[Number(itemElement.dataset.itemIndex)];
+                    const section = event.target.closest(".admin-program-movement");
                     const exerciseKey = {
                         "program-item-exercise": "exercise",
                         "program-item-superset": "superset_exercise",
                         "program-item-third": "third_exercise",
                     }[event.target.dataset.exerciseKey];
+                    const nameKey = exerciseKey === "exercise" ? "exercise_name" : exerciseKey.replace("_exercise", "") + "_exercise_name";
                     const filterKey = exerciseKey === "exercise" ? "body_part_filter" : exerciseKey.replace("_exercise", "") + "_body_part_filter";
                     item[filterKey] = event.target.value;
                     item[exerciseKey] = "";
+                    item[nameKey] = "";
                     if (exerciseKey === "exercise") {
                         item.exercise_type = event.target.value === "cardio" ? "cardio" : "strength";
+                        itemElement.classList.toggle("admin-program-item--cardio", item.exercise_type === "cardio");
                         if (item.exercise_type === "cardio") {
                             item.goal = "cardio";
                             ["sets", "reps", "rest"].forEach(function (key) { item[key] = ""; });
@@ -513,11 +1037,59 @@
                             ["superset_sets", "superset_reps", "superset_rest", "third_sets", "third_reps", "third_rest"].forEach(function (key) {
                                 item[key] = "";
                             });
+                            item.superset_exercise_name = "";
+                            item.third_exercise_name = "";
                         }
                     }
-                    render();
+                    movementCatalogCache.delete(section.dataset.panelKey);
+                    movementErrorCache.delete(section.dataset.panelKey);
+                    loadMovementPanel(section, true);
                     return;
                 }
+                if (event.target.matches(".program-slot-method")) {
+                    collect();
+                    const itemElement = event.target.closest(".admin-program-item");
+                    const dayElement = event.target.closest(".admin-program-day");
+                    const item = state.days[Number(dayElement.dataset.dayIndex)].items[Number(itemElement.dataset.itemIndex)];
+                    const slot = event.target.dataset.slot;
+                    item.movement_prescriptions[slot].training_method = event.target.value;
+                    suggestSlotPrescription(item, slot, event.target.value);
+                    const fieldPrefix = slot === "main" ? "" : slot === "superset" ? "superset_" : "third_";
+                    const fieldConfigs = [
+                        ["sets", sets, setGoals],
+                        ["reps", repetitions, repetitionGoals],
+                        ["rest", rests, restGoals]
+                    ];
+                    fieldConfigs.forEach(function (config) {
+                        const fieldName = fieldPrefix + config[0];
+                        const selector = ".program-item-" + fieldName.replace("_", "-");
+                        const control = itemElement.querySelector(selector);
+                        if (!control) return;
+                        control.innerHTML = lookupOptions(config[1], item[fieldName] || "", config[0] === "rest", config[0] === "rest" ? "بدون استراحت" : "", item.goal, config[2], event.target.value);
+                        control.value = item[fieldName] || control.value;
+                    });
+                    const instruction = methodNotes[event.target.value] || "راهنمایی برای روش انتخاب‌شده ثبت نشده است.";
+                    itemElement.querySelector('[data-intensity-slot="' + slot + '"] [data-method-guidance]').textContent = instruction;
+                    collect();
+                    return;
+                }
+                if (event.target.matches(".program-item-exercise, .program-item-superset, .program-item-third")) {
+                    collect();
+                    const itemElement = event.target.closest(".admin-program-item");
+                    const dayElement = event.target.closest(".admin-program-day");
+                    const item = state.days[Number(dayElement.dataset.dayIndex)].items[Number(itemElement.dataset.itemIndex)];
+                    const slot = event.target.closest(".admin-program-movement").dataset.slot;
+                    const nameKey = slot === "main" ? "exercise_name" : slot + "_exercise_name";
+                    const summary = itemElement.querySelector('.admin-program-movement[data-slot="' + slot + '"] .admin-program-movement__toggle small');
+                    const selectedLabel = event.target.value && event.target.options[event.target.selectedIndex]
+                        ? event.target.options[event.target.selectedIndex].textContent.trim()
+                        : "";
+                    item[nameKey] = selectedLabel;
+                    if (summary) summary.textContent = selectedLabel || "برای انتخاب یا ویرایش حرکت باز کنید";
+                    refreshIntensityEstimates(itemElement);
+                    return;
+                }
+                if (event.target.matches(".program-group-method")) return;
                 if (!event.target.matches(".program-item-goal")) return;
                 collect();
                 const itemElement = event.target.closest(".admin-program-item");
@@ -529,6 +1101,11 @@
                     "third_sets", "third_reps", "third_rest"
                 ].forEach(function (key) { item[key] = ""; });
                 render();
+            });
+            daysRoot.addEventListener("input", function (event) {
+                if (event.target.matches(".program-target-percent")) {
+                    refreshIntensityEstimates(event.target.closest(".admin-program-item"));
+                }
             });
             correctivesRoot.addEventListener("click", function (event) {
                 if (!event.target.closest(".remove-corrective")) return;

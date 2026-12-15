@@ -1455,7 +1455,7 @@
     grid-template-columns: minmax(0, 1fr);
 }
 
-.admin-program-item--cardio .admin-program-movement {
+.admin-program-item--cardio .admin-program-movement--optional {
     display: none;
 }
 
@@ -1614,6 +1614,9 @@
     display: grid;
     gap: 5px;
     width: min(220px, calc(100vw - 24px));
+    max-height: min(65vh, 480px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     box-sizing: border-box;
     padding: 8px;
     border: 1px solid rgba(148, 163, 184, 0.2);
@@ -1623,7 +1626,8 @@
     backdrop-filter: blur(18px) saturate(140%);
     -webkit-backdrop-filter: blur(18px) saturate(140%);
     list-style: none;
-    margin: 0;
+    margin-bottom: 5px;
+    margin-right: -110px;
 }
 
 .admin-bottom-nav__group:not([open]) > .admin-bottom-nav__submenu {
@@ -4008,7 +4012,7 @@
 .admin-program-movement__body {
     display: grid;
     gap: 10px;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(1, minmax(0, 1fr));
 }
 
 .admin-program-movement__wide {
@@ -6450,3 +6454,379 @@
 .dark .muscle-volume-table td:nth-child(3),
 .dark .muscle-volume-table td:nth-child(4),
 .dark .muscle-volume-table td:nth-child(5) { background: rgba(30, 41, 59, .5); }
+
+.admin-program-screen .admin-program-group-method {
+    align-content: start;
+}
+
+.admin-program-screen .admin-program-intensity {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    min-width: 0;
+    margin: 0;
+    padding: 12px;
+    border: 1px solid #dbe2ea;
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(238, 242, 255, .8), rgba(248, 250, 252, .94));
+}
+
+.admin-program-screen .admin-program-intensity legend {
+    padding-inline: 7px;
+    color: #3346a8;
+    font-size: .76rem;
+    font-weight: 850;
+}
+
+.admin-program-screen .admin-program-intensity label {
+    min-width: 0;
+}
+
+.admin-program-screen .admin-program-intensity .admin-program-method-guidance,
+.admin-program-screen .admin-program-intensity__estimate {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: #475569;
+    font-size: .72rem;
+    line-height: 1.8;
+}
+
+.admin-program-screen .admin-program-intensity__estimate {
+    color: #3346a8;
+    font-weight: 750;
+}
+
+.admin-program-screen .admin-program-supplement-picker {
+    display: grid;
+    gap: 8px;
+    max-width: 760px;
+    color: #475569;
+    font-size: .8rem;
+    font-weight: 750;
+}
+
+.admin-program-screen .admin-program-supplement-picker__controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.admin-program-screen .admin-program-supplement-picker__controls select {
+    flex: 1 1 260px;
+    min-width: 0;
+}
+
+.admin-program-screen .admin-program-supplements {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+    gap: 12px;
+}
+
+.admin-program-screen .admin-program-supplement-card {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    padding: 14px;
+    border: 1px solid #dbe2ea;
+    border-radius: 16px;
+    background: linear-gradient(145deg, #fff, #f6f8fc);
+    box-shadow: 0 8px 22px rgba(15, 23, 42, .06);
+}
+
+.admin-program-screen .admin-program-supplement-card > header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.admin-program-screen .admin-program-supplement-card h3,
+.admin-program-screen .admin-program-supplement-card p {
+    margin: 0;
+}
+
+.admin-program-screen .admin-program-supplement-card h3 {
+    color: #172554;
+    font-size: .95rem;
+}
+
+.admin-program-screen .admin-program-supplement-card p,
+.admin-program-screen .admin-program-supplement-card__reviews {
+    color: #64748b;
+    font-size: .75rem;
+    line-height: 1.8;
+}
+
+.admin-program-screen .admin-program-supplement-card__reviews {
+    margin: 0;
+    padding-inline-start: 1.2rem;
+    color: #92400e;
+}
+
+.admin-program-screen .admin-program-supplement-card__fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.admin-program-screen .admin-program-supplement-card__fields label {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    color: #475569;
+    font-size: .73rem;
+    font-weight: 750;
+}
+
+.admin-program-screen .admin-program-supplement-card__fields input:not([type="checkbox"]),
+.admin-program-screen .admin-program-supplement-card__fields select,
+.admin-program-screen .admin-program-supplement-card__fields textarea {
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 10px;
+    border: 1px solid #dbe2ea;
+    border-radius: 10px;
+    background: #fff;
+    color: #111827;
+    font: inherit;
+}
+
+.admin-program-screen .admin-program-supplement-card__wide,
+.admin-program-screen .admin-program-supplement-card__confirm {
+    grid-column: 1 / -1;
+}
+
+.admin-program-screen .admin-program-supplement-card__confirm {
+    display: flex !important;
+    grid-template-columns: auto 1fr;
+    align-items: flex-start;
+    gap: 8px;
+    color: #166534 !important;
+}
+
+.admin-program-screen .admin-program-supplement-card__confirm input {
+    flex: 0 0 auto;
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+    accent-color: #15803d;
+}
+
+.admin-program-screen :is(input, select, textarea, button, a):focus-visible {
+    outline: 3px solid rgba(52, 84, 209, .42);
+    outline-offset: 2px;
+}
+
+.workout-prescription-detail {
+    display: block;
+    margin-top: 5px;
+    color: #334155;
+    font-size: .76rem;
+    line-height: 1.8;
+}
+
+.workout-prescription-detail strong {
+    color: #263b91;
+}
+
+.dark .admin-program-screen .admin-program-day,
+.dark .admin-program-screen .admin-program-item,
+.dark .admin-program-screen .admin-program-supplement-card {
+    border-color: rgba(148, 163, 184, .22);
+    background: linear-gradient(145deg, rgba(15, 23, 42, .96), rgba(30, 41, 59, .9));
+}
+
+.dark .admin-program-screen .admin-program-intensity {
+    border-color: rgba(129, 140, 248, .32);
+    background: linear-gradient(135deg, rgba(49, 46, 129, .23), rgba(15, 23, 42, .76));
+}
+
+.dark .admin-program-screen .admin-program-intensity legend,
+.dark .admin-program-screen .admin-program-intensity__estimate,
+.dark .workout-prescription-detail strong {
+    color: #a5b4fc;
+}
+
+.dark .admin-program-screen .admin-program-intensity .admin-program-method-guidance,
+.dark .admin-program-screen .admin-program-intensity__estimate,
+.dark .admin-program-screen .admin-program-supplement-card h3,
+.dark .admin-program-screen .admin-program-supplement-card p,
+.dark .workout-prescription-detail {
+    color: #cbd5e1;
+}
+
+.admin-program-screen .admin-program-item__movements {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+}
+
+.admin-program-screen .admin-program-movement,
+.admin-program-screen .admin-program-movement__body,
+.admin-program-screen .admin-program-movement__fields,
+.admin-program-screen .admin-program-movement__fields > * {
+    min-width: 0;
+}
+
+.admin-program-screen .admin-program-movement__fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+}
+
+.admin-program-screen .admin-program-movement__fields > .admin-program-movement__wide,
+.admin-program-screen .admin-program-movement__fields > .admin-program-item__wide,
+.admin-program-screen .admin-program-movement__fields > .admin-program-item__config-label,
+.admin-program-screen .admin-program-movement__fields > .admin-program-intensity {
+    grid-column: 1 / -1;
+}
+
+.admin-program-screen .admin-program-movement__fields label {
+    min-width: 0;
+}
+
+.admin-program-screen .admin-program-movement__fields select,
+.admin-program-screen .admin-program-movement__fields input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+}
+
+.admin-program-screen .admin-program-intensity {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr));
+}
+
+.admin-program-day-pager {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    background: #f8fafc;
+}
+
+.admin-program-day-pager__position {
+    color: #334155;
+    font-size: .82rem;
+    font-weight: 800;
+    white-space: nowrap;
+}
+
+.admin-program-day-pager__pages {
+    display: flex;
+    flex: 1 1 220px;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    padding: 3px;
+    scrollbar-width: thin;
+}
+
+.admin-program-day-pager__page {
+    flex: 0 0 auto;
+    max-width: 220px;
+    min-height: 38px;
+    overflow: hidden;
+    padding: 7px 12px;
+    border: 1px solid #dbe2ea;
+    border-radius: 10px;
+    background: #fff;
+    color: #334155;
+    font: inherit;
+    font-size: .78rem;
+    font-weight: 750;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.admin-program-day-pager__page[aria-current="page"] {
+    border-color: #3454d1;
+    background: #3454d1;
+    color: #fff;
+}
+
+.admin-program-day__current {
+    flex: 0 0 auto;
+    color: #3454d1;
+    font-size: .8rem;
+    font-weight: 850;
+}
+
+.admin-program-movement__toggle small {
+    overflow: hidden;
+    max-width: min(68vw, 640px);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.admin-program-movement__status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 0;
+    padding: 12px;
+    border-radius: 10px;
+    background: #eff6ff;
+    color: #1e3a8a;
+    font-size: .82rem;
+}
+
+.admin-program-movement__status--error {
+    background: #fef2f2;
+    color: #991b1b;
+}
+
+.dark .admin-program-day-pager {
+    border-color: rgba(148, 163, 184, .22);
+    background: rgba(15, 23, 42, .75);
+}
+
+.dark .admin-program-day-pager__position {
+    color: #e2e8f0;
+}
+
+.dark .admin-program-day-pager__page {
+    border-color: rgba(148, 163, 184, .3);
+    background: #1e293b;
+    color: #e2e8f0;
+}
+
+.dark .admin-program-day-pager__page[aria-current="page"] {
+    border-color: #93a9f3;
+    background: #3454d1;
+    color: #fff;
+}
+
+.dark .admin-program-movement__status {
+    background: rgba(30, 58, 138, .24);
+    color: #bfdbfe;
+}
+
+.dark .admin-program-movement__status--error {
+    background: rgba(153, 27, 27, .2);
+    color: #fecaca;
+}
+
+@media (max-width: 760px) {
+    .admin-program-screen .admin-program-intensity {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 480px) {
+    .admin-program-screen .admin-program-intensity,
+    .admin-program-screen .admin-program-supplement-card__fields {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .admin-program-screen .admin-program-intensity .admin-program-method-guidance,
+    .admin-program-screen .admin-program-intensity__estimate,
+    .admin-program-screen .admin-program-supplement-card__wide,
+    .admin-program-screen .admin-program-supplement-card__confirm {
+        grid-column: auto;
+    }
+}

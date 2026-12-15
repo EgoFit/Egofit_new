@@ -32,6 +32,8 @@ from account.admin_forms import (
     AdminExerciseSuggestionReviewForm,
     AdminPersonalInfoForm,
     AdminRoleSetForm,
+    CoachSubscriptionGrantForm,
+    CoachSubscriptionPlanForm,
     AdminCoachRoleToggleForm,
     AdminRoleToggleForm,
     AdminUserCoachForm,
@@ -66,6 +68,7 @@ from account.models import (
     ClientDocument,
     ClientMedia,
     CoachApplication,
+    CoachSubscriptionPlan,
     CoachResumeProfile,
     CoachRequest,
     ExerciseSuggestion,
@@ -99,6 +102,7 @@ from account.selectors.user_selector import UserSelector
 from account.services.admin_portal_service import AdminPortalService
 from account.services.admin_financial_analytics_service import AdminFinancialAnalyticsService
 from account.services.coach_application_service import CoachApplicationService
+from account.services.coach_subscription_service import CoachSubscriptionService
 from account.services.exercise_suggestion_service import ExerciseSuggestionService
 from account.services.health_alert_service import HealthAlertService
 from account.services.mood_service import MoodService
@@ -109,6 +113,7 @@ from account.utils import normalize_digits
 
 admin_portal_service = AdminPortalService()
 coach_application_service = CoachApplicationService()
+coach_subscription_service = CoachSubscriptionService()
 exercise_suggestion_service = ExerciseSuggestionService()
 health_alert_service = HealthAlertService()
 mood_service = MoodService()
@@ -131,6 +136,7 @@ class AdminPageMixin(AdminRequiredMixin):
         context.setdefault("active_section", self.active_section)
         context.setdefault("portal_role", "admin")
         context.setdefault("is_coach_only", False)
+        context["coach_subscription_plans"] = list(coach_subscription_service.active_plans())
         return context
 
 
@@ -150,6 +156,8 @@ class StaffPageMixin(StaffRequiredMixin):
         coach_mode = getattr(self.request, "portal_access_mode", None) == "coach"
         context["portal_role"] = "coach" if coach_mode else staff_portal_role(self.request.user)
         context["is_coach_only"] = coach_mode or is_coach_only(self.request.user)
+        if self.request.user.is_admin and has_admin_permission(self.request.user, "manage_access_groups"):
+            context["coach_subscription_plans"] = list(coach_subscription_service.active_plans())
         return context
 
 
@@ -2661,11 +2669,27 @@ class AdminCoachRoleToggleView(AdminRequiredMixin, View):
         form = AdminCoachRoleToggleForm(request.POST)
         if form.is_valid():
             try:
-                admin_portal_service.toggle_coach_role(
-                    actor=request.user,
-                    target=target_user,
-                    make_coach=form.cleaned_data["is_coach"],
-                )
+                make_coach = form.cleaned_data["is_coach"]
+                with transaction.atomic():
+                    if make_coach and not target_user.is_coach:
+                        plan = form.cleaned_data.get("subscription_plan") or coach_subscription_service.default_admin_grant_plan()
+                        if plan is None:
+                            raise ValueError("ابتدا یک بسته فعال برای پنل مربی تعریف کنید.")
+                        admin_portal_service.toggle_coach_role(actor=request.user, target=target_user, make_coach=True)
+                        coach_subscription_service.grant_free(
+                            user=target_user,
+                            plan=plan,
+                            actor=request.user,
+                            reason=form.cleaned_data.get("grant_reason") or "اعطای رایگان از طریق تغییر نقش توسط ادمین",
+                        )
+                    else:
+                        admin_portal_service.toggle_coach_role(
+                            actor=request.user,
+                            target=target_user,
+                            make_coach=make_coach,
+                        )
+                        if not make_coach:
+                            coach_subscription_service.revoke_active_subscriptions(target_user)
                 messages.success(request, _("نقش مربی کاربر به‌روزرسانی شد."))
             except ValueError as exc:
                 messages.error(request, str(exc))
@@ -2839,6 +2863,14 @@ class AdminRoleSetView(AdminRequiredMixin, View):
             messages.error(request, _("حداقل یک ادمین کامل و فعال باید در سیستم باقی بماند."))
             return redirect(f"{reverse('register:admin_search')}?query={target_user.fullname}")
 
+        was_coach = target_user.is_coach
+        plan = form.cleaned_data.get("subscription_plan")
+        if role == User.Role.COACH and not was_coach and plan is None:
+            plan = coach_subscription_service.default_admin_grant_plan()
+        if role == User.Role.COACH and not was_coach and plan is None:
+            messages.error(request, _("برای اعطای نقش مربی، ابتدا یک بسته فعال تعریف کنید."))
+            return redirect(f"{reverse('register:admin_search')}?query={target_user.fullname}")
+
         with transaction.atomic():
             target_user.set_role(role)
             update_fields = ["is_admin", "is_coach", "is_superuser"]
@@ -2846,10 +2878,97 @@ class AdminRoleSetView(AdminRequiredMixin, View):
                 target_user.can_use_automatic_programming = False
                 update_fields.append("can_use_automatic_programming")
             target_user.save(update_fields=update_fields)
-            if role != User.Role.COACH and role != User.Role.ADMIN:
+            if role == User.Role.COACH and not was_coach:
+                coach_subscription_service.grant_free(
+                    user=target_user,
+                    plan=plan,
+                    actor=request.user,
+                    reason=form.cleaned_data.get("grant_reason") or "اعطای رایگان از طریق تغییر نقش توسط ادمین",
+                )
+            elif role != User.Role.COACH and was_coach:
+                coach_subscription_service.revoke_active_subscriptions(target_user)
+            if role != User.Role.COACH:
                 User.objects.filter(coach=target_user).update(coach=None)
         messages.success(request, _("نقش کاربر با موفقیت تغییر کرد."))
         return redirect(f"{reverse('register:admin_search')}?query={target_user.fullname}")
+
+
+class AdminCoachSubscriptionPlansView(AdminPageMixin, TemplateView):
+    admin_permission_required = "manage_coaches"
+    template_name = "admin_portal/coach_subscription_plans.html"
+    active_section = "coach_subscription_plans"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["plans"] = CoachSubscriptionPlan.objects.all()
+        return context
+
+
+class AdminCoachSubscriptionPlanEditView(AdminRequiredMixin, View):
+    admin_permission_required = "manage_coaches"
+    template_name = "admin_portal/coach_subscription_plan_form.html"
+
+    def _render(self, request, form, plan=None):
+        return render(
+            request,
+            self.template_name,
+            {
+                "form": form,
+                "plan": plan,
+                "active_section": "coach_subscription_plans",
+                "portal_role": "admin",
+                "is_coach_only": False,
+            },
+        )
+
+    def get(self, request, pk=None):
+        plan = get_object_or_404(CoachSubscriptionPlan, pk=pk) if pk else None
+        return self._render(request, CoachSubscriptionPlanForm(instance=plan), plan)
+
+    def post(self, request, pk=None):
+        plan = get_object_or_404(CoachSubscriptionPlan, pk=pk) if pk else None
+        form = CoachSubscriptionPlanForm(request.POST, instance=plan)
+        if form.is_valid():
+            saved = form.save()
+            messages.success(request, _("تنظیمات بسته ذخیره شد."))
+            return redirect("register:admin_coach_subscription_plans")
+        return self._render(request, form, plan)
+
+
+class AdminCoachSubscriptionGrantView(AdminRequiredMixin, View):
+    admin_permission_required = "manage_coaches"
+    template_name = "admin_portal/coach_subscription_grant.html"
+
+    def _render(self, request, target_user, form):
+        return render(
+            request,
+            self.template_name,
+            {
+                "target_user": target_user,
+                "form": form,
+                "active_section": "coach_subscription_plans",
+                "portal_role": "admin",
+                "is_coach_only": False,
+            },
+        )
+
+    def get(self, request, user_id):
+        target_user = get_object_or_404(User, pk=user_id)
+        return self._render(request, target_user, CoachSubscriptionGrantForm())
+
+    def post(self, request, user_id):
+        target_user = get_object_or_404(User, pk=user_id)
+        form = CoachSubscriptionGrantForm(request.POST)
+        if form.is_valid():
+            coach_subscription_service.grant_free(
+                user=target_user,
+                plan=form.cleaned_data["plan"],
+                actor=request.user,
+                reason=form.cleaned_data["reason"],
+            )
+            messages.success(request, _("دسترسی مربی به‌صورت رایگان و زمان‌دار فعال شد."))
+            return redirect("register:admin_user_hub", user_id=target_user.pk)
+        return self._render(request, target_user, form)
 
 
 class AdminCoachApplicationsView(AdminPageMixin, TemplateView):
